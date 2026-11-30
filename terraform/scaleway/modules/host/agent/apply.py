@@ -127,9 +127,7 @@ METADATA_ADDRESSES = {
     "scaleway": "169.254.42.42",
     "azure": "169.254.169.254",
 }
-# Further addresses a cloud serves its VMs from, with the ports to keep services off: Azure's
-# host endpoint serves the VM agent and the extensions on 80 and 32526, and is also the DNS
-# resolver every container on the VM uses, so port 53 stays open.
+# Azure's host endpoint serves its VM agent on these ports and DNS, which containers need, on 53.
 HOST_ENDPOINTS = {"azure": (("168.63.129.16", "80,32526"),)}
 # A Linux interface name; it is an iptables argument, so it may not start with `-`.
 _INTERFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
