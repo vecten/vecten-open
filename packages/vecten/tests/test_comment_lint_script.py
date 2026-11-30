@@ -56,14 +56,17 @@ def test_the_one_open_release_branch_is_the_base(comment_lint):
 
 
 @pytest.mark.parametrize(
-    ("refs", "named"),
-    [([], "found none"), (["origin/release/0.1.1", "origin/release/0.2.0"], "0.1.1, ")],
+    ("refs", "named", "hint"),
+    [
+        ([], "found none", "git fetch origin"),
+        (["origin/release/0.1.1", "origin/release/0.2.0"], "0.1.1, ", "git fetch --prune"),
+    ],
 )
-def test_anything_but_one_release_branch_is_refused(comment_lint, refs, named):
+def test_anything_but_one_release_branch_is_refused(comment_lint, refs, named, hint):
     with pytest.raises(comment_lint.CommentLintError) as raised:
         comment_lint.pick_release_branch(refs)
     assert named in str(raised.value)
-    assert "git fetch --prune" in str(raised.value) and "BASE=" in str(raised.value)
+    assert hint in str(raised.value) and "BASE=" in str(raised.value)
 
 
 def test_a_comment_the_branch_adds_is_linted_and_can_fail(comment_lint, repo, windbag):

@@ -32,9 +32,13 @@ def pick_release_branch(refs: Sequence[str]) -> str:
     """The one open release branch; stale or missing refs are refused, never guessed between."""
     if len(refs) == 1:
         return refs[0]
-    found = ", ".join(refs) if refs else "found none"
+    if not refs:
+        raise CommentLintError(
+            "expected one open release branch under origin/release/, found none. "
+            "Run git fetch origin, or pass BASE=<commit>."
+        )
     raise CommentLintError(
-        f"expected one open release branch under origin/release/, {found}. "
+        f"expected one open release branch under origin/release/, found {', '.join(refs)}. "
         "Run git fetch --prune to drop merged ones, or pass BASE=<commit>."
     )
 
