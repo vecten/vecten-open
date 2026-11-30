@@ -1,0 +1,458 @@
+## ADDED Requirements
+
+### Requirement: Azure resources carry the environment's tags
+
+Every resource that accepts tags, of those `bootstrap` and the Terraform module create on Azure, SHALL carry the tags `vecten:project` and `vecten:env` with the project's and the environment's names, so leftovers, soft-deleted vaults among them, are found by tag. Private DNS zones and their network links SHALL carry none, because Azure drops tag names holding a colon on them, which would leave every plan unclean; they sit in the environment's tagged resource group.
+
+#### Scenario: Leftovers found by tag
+
+- **WHEN** an environment is destroyed and the subscription's resources are listed by the `vecten:project` and `vecten:env` tags
+- **THEN** every resource the environment still holds is found, either by its own tags or through its tagged resource group, and so is every vault it left soft-deleted
+
+#### Scenario: Clean plan after apply
+
+- **WHEN** `deploy --env prod` runs a second time on Azure with nothing changed
+- **THEN** the plan proposes no change, including no tag change on the private DNS zone or its link
+
+### Requirement: Azure bounds what the deploy identity can grant
+
+On Azure the deploy identity's Role Based Access Control Administrator assignment on the environment's group SHALL be conditioned to the four data roles hosts need (Key Vault Secrets User and Officer, Storage Blob Data Reader and Contributor) for service principals, so CI cannot grant control or remove its Contributor or that assignment. Bootstrap writes the condition before the host identities exist, so the runbook SHALL say those roles can go to any service principal of the tenant.
+
+#### Scenario: Host role assigned
+
+- **WHEN** the apply workflow's Terraform assigns Key Vault Secrets User on a scope's vault to a host's identity
+- **THEN** the assignment is created
+
+#### Scenario: Wider role refused
+
+- **WHEN** the deploy identity tries to assign Owner, Contributor, Key Vault Administrator, Storage Blob Data Owner or Role Based Access Control Administrator, to assign one of the four roles to a user or a group, or to assign one outside the environment's group
+- **THEN** Azure refuses the assignment
+
+#### Scenario: Own boundary
+
+- **WHEN** the deploy identity tries to delete its own Contributor or Role Based Access Control Administrator assignment
+- **THEN** Azure refuses the deletion
+
+## MODIFIED Requirements
+
+### Requirement: Supported clouds
+
+A cloud outside `aws`, `scaleway` and `azure` SHALL be refused by name before any Terraform runs.
+
+#### Scenario: Unsupported cloud
+
+- **WHEN** `vecten.toml` names a cloud outside the three
+- **THEN** the deploy exits with an error listing the supported clouds before any Terraform runs
+
+### Requirement: Provider interface
+
+Every provider SHALL offer the same eight operations: `bootstrap` an environment for CI, `provision` an environment and return its outputs, `destroy` it, `put_secret`, `get_secret`, `connection(env, db)` for `db` one of `warehouse`, `airflow` and `mcp_state`, `log_target` for an environment, and `ship(env, component, project_dir)` to place the content bundle on the component's host and start its profile. Providers SHALL exist for `aws`, `scaleway`, `azure` and `local`.
+
+#### Scenario: Contract across providers
+
+- **WHEN** the provider contract tests run
+- **THEN** all four providers pass the same test set with their cloud SDKs mocked
+
+#### Scenario: Connection per database
+
+- **WHEN** `connection` is asked for `airflow` and for `mcp_state` in the same environment
+- **THEN** both point at the environment's `state` instance
+- **AND** each names its own database and its own role
+
+### Requirement: Ship reaches the VM without SSH open to the internet
+
+`ship(env, component, project_dir)` SHALL place the content bundle on the component's VM, build the project image layer there, run the in-database setup script when the component owns a database, and start that component's profile, without opening SSH to the internet: AWS through SSM Run Command; Azure through a managed Run Command on the VM; Scaleway, which offers no run-command API, by a pull. On Azure the bundle SHALL be uploaded under `bundles/<host>/` in the environment's container, the command SHALL fetch it and run the same VM agent as on AWS, and the command's output and error SHALL be written as blobs by the host's identity under the host's first component's prefix, so the CLI reads the agent's whole output rather than the 4 KB Azure returns inline; Azure runs several commands on one VM at once, so before it starts a Run Command on a host the CLI SHALL wait, within the window, for any earlier vecten Run Command on that host to finish. On Scaleway CI SHALL upload the bundle under `bundles/<host>/` in the environment's bucket and rewrite that host's pointer object to name its commit; a watcher that the VM's user data installs SHALL pull the bundle the pointer names, ship it with the same VM agent as on AWS, and write a status object with the outcome under the host's first component's prefix, which CI waits for, bounded by a window, before it polls the component's URL.
+
+#### Scenario: Ship platform on AWS
+
+- **WHEN** `ship` runs for the `platform` component of an AWS environment
+- **THEN** the project is on that VM and the `platform` profile is running, with no inbound port other than 80 and 443 open
+- **AND** the command returns only after `airflow.<domain>` answers
+
+#### Scenario: Ship platform on Azure
+
+- **WHEN** `ship` runs for the `platform` component of an Azure environment
+- **THEN** the bundle is under `bundles/platform/` in the environment's container, a Run Command on the platform VM has run the agent, and its output and error are blobs under `platform/`
+- **AND** the command returns only after the Run Command reports success and `airflow.<domain>` answers, with no inbound port other than 80 and 443 open
+
+#### Scenario: Azure host not ready
+
+- **WHEN** `ship` runs for an Azure host whose VM agent or role assignments are not yet in effect, as right after the apply that created it
+- **THEN** `ship` retries within the window, and exits non-zero naming the host if the command never succeeds, never reporting success
+
+#### Scenario: Ship mcp on Scaleway
+
+- **WHEN** `ship` runs for the `mcp` component of a Scaleway environment
+- **THEN** the bundle is uploaded under `bundles/mcp/` in the environment's bucket and the `mcp` host's pointer names its commit, the VM's watcher pulls it, restarts the `mcp` profile and writes its status object
+- **AND** the command returns only after the status object reports success and `mcp.<domain>` answers
+
+#### Scenario: Scaleway watcher never answers
+
+- **WHEN** `ship` runs for a Scaleway host whose watcher writes no status object within the window, because the VM is still booting or holds no key yet
+- **THEN** `ship` exits non-zero naming the host, and never reports success
+
+### Requirement: Environment shape
+
+Every environment SHALL have: the Postgres instances the profile requires; one VM per host with its own cloud identity; a secrets store and the identities GitHub Actions deploys and plans with, both created by `bootstrap`, which are an OIDC trust on AWS, user-assigned managed identities with GitHub federated credentials on Azure and, on Scaleway, whose IAM offers no OIDC federation, scoped API keys stored as GitHub secrets; an object storage bucket with a prefix per component, which on Azure is one Blob container in a storage account of the environment; DNS records for both hostnames with TLS on each VM; and one network with inbound 80 and 443 only.
+
+#### Scenario: Deployed environment on any cloud
+
+- **WHEN** `deploy --env prod` completes on any supported cloud
+- **THEN** every listed item exists for `prod`
+- **AND** the only inbound ports open to the internet are 80 and 443, with 80 serving only the certificate challenge and a redirect
+
+#### Scenario: Snowflake warehouse
+
+- **WHEN** the project's warehouse is Snowflake
+- **THEN** the `state` instance is still provisioned and no `warehouse` instance exists
+
+#### Scenario: Two hosts, two certificates
+
+- **WHEN** both components are deployed under the `standard` profile
+- **THEN** each VM holds a Let's Encrypt certificate for its own hostname
+
+### Requirement: Managed Postgres names the impersonated person in its log
+
+When `mcp` is a component and the warehouse is Postgres, the setup script SHALL create the `impersonator` login role with its credential at `mcp/impersonator` beside the `provisioner`. On AWS and Azure the `warehouse` instance SHALL be configured with a `log_line_prefix` that includes `%u` and `%a`, so every log line carries the session user and the application name. Scaleway's Managed Databases accept no `log_line_prefix`, so on Scaleway the instance SHALL keep the engine's settings, and the person SHALL be named by `application_name` in `pg_stat_activity` and by the MCP audit.
+
+#### Scenario: Log line for an impersonated query
+
+- **WHEN** a person's query runs through the MCP on a Postgres warehouse deployed on AWS or Azure
+- **THEN** the corresponding log line shows `impersonator` as the user and the person's warehouse name as the application name
+
+#### Scenario: Impersonated query on Scaleway
+
+- **WHEN** a person's query runs through the MCP on a Postgres warehouse deployed on Scaleway
+- **THEN** `pg_stat_activity` shows `impersonator` as the user and the person's warehouse name as the application name, and the MCP audit records the query under the person
+
+#### Scenario: Impersonator provisioned by the setup script
+
+- **WHEN** a Postgres project with `mcp` is shipped
+- **THEN** `impersonator` exists with `LOGIN NOINHERIT` and no other attribute, holds no membership, and its credential is in the secrets store at `mcp/impersonator`
+
+### Requirement: Secrets and bucket prefixes are scoped per VM
+
+Each VM SHALL run under its own cloud identity. Every secret SHALL have an environment-variable-style name whose prefix picks its scope: `MCP_*` the `mcp` scope, `DEPLOY_*` the `deploy` scope, `ADMIN_*` the `admin` scope, `SETUP_*` the `setup` scope and any other name the `platform` scope, stored in the cloud secrets store as `vecten/<project>/<env>/<scope>/<NAME>`; on Scaleway that is the secret `<NAME>` at the path `/vecten/<project>/<env>/<scope>`; on Azure, which grants read per vault rather than per name prefix, each scope SHALL have a Key Vault of its own, `<prefix>-<scope>`, holding `<NAME>` with every `_` replaced by `-`, which is reversible because a secret name holds no `-`; Key Vault compares names without regard to case, so on Azure a name holding a lower-case letter or longer than 127 characters SHALL be refused naming the rule. The `setup` scope holds the database instances' admin credentials where the cloud does not manage them (Scaleway and Azure), and only the setup host reads it. The credentials this spec calls `mcp/provisioner` and `mcp/impersonator` are `MCP_PROVISIONER_PASSWORD` and `MCP_IMPERSONATOR_PASSWORD` in the `mcp` scope. The platform VM's identity SHALL read secrets in the `platform` scope only and write only the `platform/` bucket prefix; the MCP VM's identity SHALL read the `mcp` scope only, write only the `mcp/` prefix, and read the built-commit marker `platform/dbt/built_commit`. On Azure each prefix rule SHALL be a role assignment on the environment's container with a condition on the blob path and on the prefix a listing request names, so a host lists only inside its own prefix. Under `minimal` the one VM SHALL hold both. No VM SHALL read the `deploy` or `admin` scope; the CI deploy identity reads and writes every scope. The setup host SHALL also create, write and read back exactly the generated credentials named in "Databases are private and set up from the VM". Bundles SHALL be written only by CI. A contract test SHALL assert the boundary on every provider.
+
+#### Scenario: Secret name picks the scope
+
+- **WHEN** `vecten secret set MCP_ALERT_TOKEN --env prod` and `vecten secret set HUBSPOT_API_KEY --env prod` run for project `acme` on AWS
+- **THEN** the first is stored as `vecten/acme/prod/mcp/MCP_ALERT_TOKEN` and the second as `vecten/acme/prod/platform/HUBSPOT_API_KEY`
+
+#### Scenario: Secret name on Azure
+
+- **WHEN** `vecten secret set HUBSPOT_API_KEY --env prod` runs on Azure
+- **THEN** the value is stored as `HUBSPOT-API-KEY` in the environment's `platform` vault, and `vecten secret list --env prod` prints `HUBSPOT_API_KEY`
+
+#### Scenario: Lower-case secret name on Azure
+
+- **WHEN** `vecten secret set hubspot_key --env prod` runs on Azure
+- **THEN** the command exits non-zero naming the upper-case rule, and nothing is written
+
+#### Scenario: No VM reads deploy credentials
+
+- **WHEN** code on any VM asks the secrets store for `DEPLOY_SNOWFLAKE_PRIVATE_KEY` or an `ADMIN_*` password
+- **THEN** the request is refused by the cloud
+
+#### Scenario: DAG code reads the provisioner credential
+
+- **WHEN** code on the platform VM asks the secrets store for `mcp/provisioner` or `mcp/impersonator`
+- **THEN** the request is refused by the cloud
+
+#### Scenario: Platform VM writes the MCP bundle
+
+- **WHEN** code on the platform VM writes to the `mcp/` bucket prefix
+- **THEN** the write is refused by the cloud
+
+#### Scenario: MCP VM reads past the built commit on Azure
+
+- **WHEN** code on an Azure MCP VM reads `platform/dbt/built_commit` and then another blob under `platform/dbt/`
+- **THEN** the first read succeeds and the second is refused by Azure
+
+#### Scenario: Listing outside the host's prefix on Azure
+
+- **WHEN** code on an Azure platform VM lists the environment's container with no prefix, or with the prefix `mcp/`
+- **THEN** Azure refuses the listing
+
+### Requirement: Databases are private and set up from the VM
+
+No managed Postgres instance SHALL be reachable from the internet, unless `database_public_cidrs` in tfvars opts in, and then only from the address ranges it lists. On Azure an instance SHALL be created in public-access mode with public network access disabled and reached through a private endpoint in the environment's network, because Azure fixes a server's network mode at creation and a server joined to a subnet can never open a public endpoint; the opt-in SHALL enable public access with a firewall rule per listed range, and clearing it SHALL disable public access again, both as in-place updates. The databases, their owner roles, `loader`, `analyst`, `provisioner`, `impersonator`, the `REVOKE CONNECT` on every database and the provisioner's default privileges SHALL be created by an idempotent setup script that `ship` runs on the setup host with each instance's master credential, never by the Terraform module and never from a GitHub-hosted runner. The setup host SHALL be the MCP VM when `mcp` is a component, else the platform VM, and the one VM under `minimal`; it SHALL be the only VM that reads the instances' master credentials, so the VM running DAG code holds none when an MCP VM exists, and `ship` SHALL ship it before the other hosts. The setup host SHALL generate the database credentials the stack uses, `AIRFLOW_DB_PASSWORD`, `LOADER_PASSWORD`, `MCP_STATE_DB_PASSWORD`, `MCP_PROVISIONER_PASSWORD` and `MCP_IMPERSONATOR_PASSWORD`, each when its component and warehouse are present, store them in the secrets store and read them back on later ships, so a replaced instance gets the same credentials; its identity SHALL create, write and read exactly those names. On AWS the `log_line_prefix` SHALL be set by the module in the instance's parameter group, because RDS accepts server parameters only there; on Azure by the module as a server configuration; the Scaleway module sets none.
+
+#### Scenario: Instance from the internet
+
+- **WHEN** a connection is attempted to either instance from outside the environment's network while `database_public_cidrs` is empty
+- **THEN** it is refused
+
+#### Scenario: Opt-in on Azure changes the server in place
+
+- **WHEN** `database_public_cidrs` is set, or later emptied, on an Azure environment and `deploy --env prod` runs
+- **THEN** the plan updates the Flexible Server in place and adds or removes its firewall rules, and destroys or replaces no instance
+
+#### Scenario: Setup is repeatable
+
+- **WHEN** `ship` runs the setup script a second time
+- **THEN** every role, database and privilege is unchanged and the script exits 0
+
+#### Scenario: Master credential on the setup host only
+
+- **WHEN** a project with both components is deployed under `standard`
+- **THEN** the MCP VM's identity reads the instances' master secrets and writes the generated credentials
+- **AND** the platform VM's identity is refused on the master secrets
+
+### Requirement: Admin access goes through a tunnel or an opt-in endpoint
+
+Admin access from a laptop SHALL go through a tunnel the cloud offers, SSM port forwarding on AWS. Scaleway offers no SSH and no run-command API to tunnel through; Azure's Run Command carries no stream, and its tunnel service, Bastion, is billed per environment at several times a small environment's cost; so admin access on both SHALL go through the instances' public endpoint and SHALL accept SCRAM authentication only; on Scaleway it SHALL verify the server against the instance's own certificate authority, and on Azure, whose server certificates chain to a public root, it SHALL verify the server's name and chain (`verify-full`) against the public certificate authorities the system trusts. On every cloud a public endpoint with an address allow-list SHALL be an explicit opt-in in tfvars, `database_public_cidrs`, and the first deploy after the opt-in is cleared SHALL leave no public endpoint.
+
+#### Scenario: Admin from the laptop on AWS
+
+- **WHEN** `vecten user add-admin jane --env prod` runs on AWS
+- **THEN** it reaches the `warehouse` instance through the cloud's tunnel and the master credential, and no public endpoint exists
+
+#### Scenario: Admin on Scaleway without the opt-in
+
+- **WHEN** `vecten user add-admin jane --env prod` runs on Scaleway while `database_public_cidrs` is empty
+- **THEN** it exits non-zero naming `database_public_cidrs`, and creates nothing
+
+#### Scenario: Admin on Scaleway with the opt-in
+
+- **WHEN** `vecten user add-admin jane --env prod` runs on Scaleway after a deploy with `database_public_cidrs` listing the laptop's address
+- **THEN** it connects to the `warehouse` instance's public endpoint with the server verified against the instance's certificate authority and SCRAM authentication, and the endpoint admits only the listed ranges
+
+#### Scenario: Admin on Azure without the opt-in
+
+- **WHEN** `vecten user add-admin jane --env prod` runs on Azure while `database_public_cidrs` is empty
+- **THEN** it exits non-zero naming `database_public_cidrs`, and creates nothing
+
+#### Scenario: Admin on Azure with the opt-in
+
+- **WHEN** `vecten user add-admin jane --env prod` runs on Azure after a deploy with `database_public_cidrs` listing the laptop's address
+- **THEN** it connects to the `warehouse` instance's public endpoint with `verify-full` against the system's public certificate authorities and SCRAM authentication, and the endpoint admits only the listed ranges
+
+#### Scenario: Opt-in cleared
+
+- **WHEN** `database_public_cidrs` is emptied and `deploy --env prod` runs
+- **THEN** no instance of the environment has a public endpoint
+
+### Requirement: Backups, deletion protection and a final snapshot
+
+Every managed Postgres instance SHALL have automated backups kept seven days, with point-in-time recovery where the cloud offers it (AWS and Azure; Scaleway's Managed Databases keep daily backups instead), and `prod` instances SHALL have deletion protection where the cloud offers it. Scaleway's Managed Databases and Azure's Flexible Servers offer none (an Azure resource lock would need rights that let CI lift its own guard), so there `deploy` SHALL refuse with exit 4, naming the instance and applying nothing, a cloud-root plan that deletes or replaces a database instance, and the final snapshot `destroy` takes is the databases' guard on destroy; the runbook SHALL describe replacing an instance by hand after a snapshot. `destroy` SHALL take a final snapshot of each instance and print its identifier before destroying, unless `--delete-data <env>` is given with the environment name. Where the cloud deletes snapshots on a date of its own (Scaleway keeps one at most 365 days and accepts no later date), `destroy` SHALL report that date and how to keep the data longer. Azure deletes a dropped server's backups within days, so there the final snapshot SHALL be a logical dump: `destroy` SHALL run `pg_dump` in custom format for each database on each instance on the setup host, through Run Command with the master credential, and stream each dump into the `backups` container of a storage account in the state resource group, which outlives the environment and on which no CI identity holds a role, under `<project>/<env>/<timestamp>/`, through a token `destroy` mints under the operator's login that can create and write blobs under that path only, for a few hours, and can neither read nor delete; the printed identifiers SHALL be the dumps' blob paths, and there is no expiry date to report. If the setup host does not answer or a dump fails, `destroy` SHALL exit 4 naming the instance and destroy nothing. The runbook SHALL state the dump's measured rate and the manual path for a warehouse too large to dump within the command's window. Before any snapshot, `destroy` SHALL refuse with exit 4 while another run holds a root's Terraform state lock, naming who holds it, since when and the lock object. The runbook SHALL hold a restore section; on Azure it restores with `pg_restore` of the dumps into a server `deploy` created, rather than from a point in time or a snapshot.
+
+#### Scenario: Destroy keeps a snapshot
+
+- **WHEN** `destroy --env prod --confirm prod` runs
+- **THEN** a final snapshot of each instance exists and its identifier is printed before resources are destroyed
+
+#### Scenario: Scaleway final snapshots expire
+
+- **WHEN** `destroy --env prod --confirm prod` runs on Scaleway
+- **THEN** the result names the date Scaleway deletes each final snapshot, and the message says to restore a snapshot and take a new one to keep the data past it
+
+#### Scenario: Azure final dump
+
+- **WHEN** `destroy --env prod --confirm prod` runs on Azure for a Postgres project with both components under `standard`
+- **THEN** a dump of `warehouse`, of `airflow` and of `mcp_state` exists under `<project>/prod/<timestamp>/` in the `backups` container, each blob path is printed before resources are destroyed, and the backups account remains after the destroy
+
+#### Scenario: Azure dump fails
+
+- **WHEN** `destroy --env prod --confirm prod` runs on Azure and the setup host does not answer, or a dump exits non-zero
+- **THEN** the command exits 4 naming the instance, and nothing is destroyed
+
+#### Scenario: Overlapping destroy
+
+- **WHEN** `destroy --env prod --confirm prod` starts while an earlier destroy of `prod` still holds the state lock
+- **THEN** it exits 4 having taken no snapshot and run no Terraform
+
+#### Scenario: Explicit data deletion
+
+- **WHEN** `destroy --env sandbox --confirm sandbox --delete-data sandbox` runs
+- **THEN** no snapshot is taken
+
+#### Scenario: Database replacement refused on Scaleway
+
+- **WHEN** `deploy --env prod` runs on Scaleway and the plan replaces or deletes a database instance
+- **THEN** the command exits 4 naming the instance, and nothing is applied
+
+#### Scenario: Database replacement refused on Azure
+
+- **WHEN** `deploy --env prod` runs on Azure and the plan replaces or deletes a Flexible Server
+- **THEN** the command exits 4 naming the instance, and nothing is applied
+
+#### Scenario: Restore
+
+- **WHEN** the restore section of the runbook is followed for `warehouse`
+- **THEN** the instance is restored to the chosen point in time on AWS or Azure, or to the chosen snapshot on Scaleway, and the `state` instance is untouched
+
+#### Scenario: Restore after a destroy
+
+- **WHEN** the restore section is followed after `destroy` under `standard` with the `mcp` component
+- **THEN** `warehouse` and `state` are both restored from what `destroy` kept, the final snapshots on AWS and Scaleway and the dumps with `pg_restore` on Azure, and the MCP starts against them
+
+#### Scenario: Restored RDS instance without a managed master secret
+
+- **WHEN** Terraform is pointed at a restored AWS instance whose RDS-managed master secret is not turned on
+- **THEN** Terraform refuses, naming the instance and the command that turns the secret on
+
+### Requirement: Secrets never sit in Terraform state
+
+The managed Postgres master password SHALL be managed by the cloud where offered (RDS on AWS). Otherwise (Scaleway and Azure) Terraform SHALL generate it in memory during the apply, from an ephemeral resource, and hand it to the instance and to its `SETUP_*` secret through write-only arguments, so neither the state nor a plan holds it; raising the instance's password version in tfvars SHALL set a new password on the instance and in its secret together. On Scaleway and Azure the secret SHALL be the truth: after every apply `deploy` SHALL set each instance's administrator to the password its `SETUP_*` secret holds, through the cloud's database API, before it ships and, on Scaleway, before it hands any VM its key. The provisioner and impersonator credentials SHALL be generated by the setup script on the VM, never by Terraform. The state bucket SHALL be private and versioned, and encrypted where the cloud offers it. The Snowflake Terraform credential, `DEPLOY_SNOWFLAKE_USER` and `DEPLOY_SNOWFLAKE_PRIVATE_KEY` in the `deploy` scope, SHALL live in the cloud secrets store and be read by the apply workflow under its deploy identity.
+
+#### Scenario: State inspected
+
+- **WHEN** the Terraform state is read
+- **THEN** it holds no database password, provisioner or impersonator credential, and on Scaleway no VM key
+
+#### Scenario: Scaleway apply stopped between the instance and its secret
+
+- **WHEN** a Scaleway apply sets an instance's admin password and fails before writing its `SETUP_*` secret version, and the next `deploy --env prod` writes the secret version with a new password
+- **THEN** after that deploy the instance and the secret hold the same password
+
+#### Scenario: Azure apply stopped between the instance and its secret
+
+- **WHEN** an Azure apply sets an instance's admin password and fails before writing its `SETUP_*` secret version, and the next `deploy --env prod` writes the secret version with a new password
+- **THEN** after that deploy the instance and the secret hold the same password
+
+### Requirement: Sizing tiers
+
+A `size` of `small`, `medium` or `large`, derived from `users`, SHALL select, from a table in the package, the MCP VM class, the `warehouse` instance class and storage, the Snowflake warehouse size, and the per-tier connection budget on each cloud. The platform VM SHALL default to `small`, because it scales with concurrent syncs, not users, and SHALL be overridable in tfvars. The `state` instance SHALL be the smallest class that holds the state databases' connections, on every tier: `db.t4g.micro` on AWS, `DB-PLAY2-NANO` on Scaleway, whose smaller `DB-PLAY2-PICO` admits too few, and `B_Standard_B2s` on Azure, whose smaller `B_Standard_B1ms` admits 50 connections. Under `minimal` on a Postgres project with the platform, the `state` instance holds the warehouse and SHALL take the tier's warehouse storage and the tier's minimal class, which is the warehouse class on AWS and on Scaleway and Azure the warehouse class or, where that class is smaller than the state class, the state class, because the tier's connection budget is sized for that class and the state databases share it. Under `minimal` the one VM SHALL have at least 8 GB (`DEV1-L` on Scaleway), and a project under `minimal` SHALL cost no more than the same project under `standard`.
+
+#### Scenario: Tier applied
+
+- **WHEN** `deploy --env prod` runs with `size = "medium"` for a project with both components
+- **THEN** the MCP VM and the `warehouse` instance are the medium entries of the package table for that cloud
+- **AND** the platform VM is the small entry and the `state` instance the cloud's state class
+
+#### Scenario: Connection budget
+
+- **WHEN** the `large` tier is deployed with its documented user count
+- **THEN** the pool caps sum to less than the instance's connection limit
+
+### Requirement: Pools fit the connection budget, storage grows
+
+Per-person connection pools and the Airflow pool SHALL be capped so their sum fits the tier's connection budget. Storage auto-grow SHALL be enabled on AWS and Azure; Scaleway SHALL get a fixed volume per tier. Changing `size` and running `deploy` SHALL resize in place.
+
+#### Scenario: Resize
+
+- **WHEN** `size` changes from `small` to `medium` and `deploy --env prod` runs
+- **THEN** the plan shows the VM and instance class changes and no resource is destroyed
+
+### Requirement: Per-cloud services
+
+Each module SHALL use these services: AWS: EC2 with Elastic IP, RDS, Secrets Manager, S3, Route 53. Scaleway: Instance with flexible IP, Managed Database for PostgreSQL, Secret Manager, Object Storage, Domains and DNS. Azure: Virtual Machine with a static public IP, Azure Database for PostgreSQL flexible server, Key Vault, Blob Storage, Azure DNS.
+
+#### Scenario: AWS resources
+
+- **WHEN** the AWS module is applied
+- **THEN** each VM is an EC2 instance with an Elastic IP, Postgres is RDS, secrets are in Secrets Manager, the bucket is S3 and the records are in Route 53
+
+#### Scenario: Scaleway resources
+
+- **WHEN** the Scaleway module is applied
+- **THEN** each VM is an Instance with a flexible IP, Postgres is Managed Database for PostgreSQL, secrets are in Secret Manager, the bucket is Object Storage and the records are in Domains and DNS
+
+#### Scenario: Azure resources
+
+- **WHEN** the Azure module is applied
+- **THEN** each VM is a Virtual Machine with a static public IP, Postgres is a flexible server, secrets are in Key Vault, the bucket is a Blob container and the records are in Azure DNS
+
+### Requirement: Identical module outputs
+
+Every cloud module SHALL expose the same set of Terraform outputs, and the provider SHALL build connection strings and locate each VM, the bucket and the secrets store from those outputs alone.
+
+#### Scenario: Output parity
+
+- **WHEN** the three modules' outputs are compared
+- **THEN** the output names and types are identical
+
+#### Scenario: Connection string from outputs
+
+- **WHEN** the provider is asked for the `warehouse` connection of a deployed environment
+- **THEN** it is built from module outputs without querying the cloud API
+
+### Requirement: Provisioner and admin roles
+
+When `mcp` is a component, the setup script `ship` runs SHALL create the `provisioner` role with the scope the identity contract states and store its credential in the secrets store at `mcp/provisioner`. `admin_<firstname>` warehouse accounts SHALL be created only by `vecten user add-admin <firstname>` over the master credential, through the admin access path "Admin access goes through a tunnel or an opt-in endpoint" states, never by the `mcp` component.
+
+#### Scenario: Provisioner after ship
+
+- **WHEN** `ship` completes for a project with `mcp` in `components`
+- **THEN** the warehouse holds a `provisioner` role with no grant beyond the identity contract's scope
+- **AND** its credential is readable only from `mcp/provisioner` by the MCP VM's identity
+
+#### Scenario: Admin account
+
+- **WHEN** `vecten user add-admin jane` runs with the master credential available
+- **THEN** the warehouse holds `admin_jane` with full administrative rights: `rds_superuser` on AWS, `azure_pg_admin` on Azure, and on Scaleway, whose Managed Databases grant no superuser, membership in the roles that own and load every warehouse object
+- **AND** the `mcp` component has no record of it
+
+#### Scenario: Platform-only project
+
+- **WHEN** `ship` runs for a project without `mcp` in `components`
+- **THEN** no `provisioner` role is created
+
+### Requirement: Per-environment configuration and state
+
+Each environment SHALL have its own `deploy/envs/<env>.tfvars`, carrying domain and DNS zone, region, GitHub repository, components and profile, and the Snowflake account for Snowflake projects, and its own Terraform state in a per-environment bucket in the chosen cloud's object storage. On Scaleway that bucket SHALL sit in a state project of its own, apart from the environment's resources project, so that no VM key, which reaches the resources project only, can reach the state; `bootstrap` SHALL claim each project by a marker in its description and refuse a project of the expected name that carries another. On Azure the state storage account SHALL sit in a state resource group of its own, apart from the environment's resource group, with shared-key access disabled so every access goes through an identity, and no host identity SHALL hold a role on it. `prod` is filled from the deploy answers by `init` or `init --deploy`; other environments copy it.
+
+#### Scenario: Prod from the deploy answers
+
+- **WHEN** the deploy layer has been rendered by `init` or `init --deploy`
+- **THEN** `deploy/envs/prod.tfvars` is complete and `deploy --env prod` needs no edit to it
+
+#### Scenario: Host reads the state on Azure
+
+- **WHEN** code on an Azure VM asks for the environment's Terraform state blob
+- **THEN** Azure refuses the read
+
+### Requirement: CI deploys over OIDC where the cloud offers it, applying only on dispatch
+
+The rendered GitHub Actions workflows SHALL authenticate to the chosen cloud through OIDC with no long-lived keys where the cloud offers OIDC federation (AWS and Azure). On Azure the deploy and plan identities SHALL be user-assigned managed identities with GitHub federated credentials, needing no app registration and no tenant-level object, and no GitHub secret SHALL hold an Azure credential. Scaleway IAM offers none, so there `bootstrap` SHALL store scoped API keys as GitHub secrets: the deploy key as secrets of the GitHub environment, which GitHub hands only to jobs that declare it, and the plan key as repository secrets. Neither key SHALL hold IAM rights, both SHALL expire, a rerun of `bootstrap` SHALL rotate them, and a workflow SHALL hand a key only to the step that runs `vecten`. Pull requests and pushes to main SHALL run the plan only, under a read-only plan identity that reads no secret and writes nothing but the Terraform state lock, except as this requirement states for Azure, and SHALL plan the cloud root only; a Snowflake root is planned when the apply workflow is dispatched. On Azure Terraform's backend locks by leasing the state blob itself, so the plan identity's lease right SHALL be limited to the environment's state blobs and to listings under their key, and it can therefore also overwrite the state blob; the state account's blob versioning SHALL keep every earlier version recoverable. The Scaleway plan identity reads nothing outside the state, and the Azure plan identity cannot read Key Vault secret values, which Terraform reads to refresh a secret, so pull-request plans on both SHALL run without a refresh. The apply workflow, which applies and then ships each component, SHALL run only when dispatched, under the deploy identity, which trusts only jobs that declare the environment. Only the chosen cloud's workflows SHALL be rendered. Apply, deploy and ship runs SHALL share one concurrency group per environment, so two runs never apply or ship to the same environment at once.
+
+#### Scenario: Pull request
+
+- **WHEN** a pull request changes `deploy/`
+- **THEN** the plan workflow runs under the plan identity and posts the plan of the cloud root, and nothing is applied
+
+#### Scenario: Push to main
+
+- **WHEN** a change is pushed or merged to main
+- **THEN** the plan workflow runs and nothing is applied
+
+#### Scenario: Dispatched deploy
+
+- **WHEN** `vecten deploy --env prod` dispatches the apply workflow
+- **THEN** the plan is applied and every component in `components` is shipped
+
+#### Scenario: Two dispatches for one environment
+
+- **WHEN** `vecten deploy --env prod` is dispatched while an earlier prod apply is still running
+- **THEN** the second run waits for the first to finish and never runs Terraform at the same time
+
+#### Scenario: Credentials in the repository
+
+- **WHEN** the rendered workflows and secrets of an AWS or Azure project are inspected
+- **THEN** no cloud access key, client secret or service account key is stored; trust is OIDC only
+
+#### Scenario: Credentials in the repository on Scaleway
+
+- **WHEN** the rendered workflows and secrets of a Scaleway project are inspected
+- **THEN** the only cloud keys are the deploy key in the GitHub environment's secrets and the plan key in the repository's secrets, both expiring and neither holding IAM rights
+- **AND** the plan job declares no environment, and each key reaches only the step that runs `vecten`
+
+#### Scenario: Azure plan identity outside the state blob
+
+- **WHEN** the Azure plan identity writes a blob in the state container other than its environment's state, or reads a Key Vault secret
+- **THEN** Azure refuses the request
+
+### Requirement: The dbt DAG records the commit it built
+
+The rendered dbt DAG SHALL run from the shipped bundle and, after a green build, SHALL write the bundle's commit as the environment's built commit to a location the MCP host may read, so the `mcp` component can tell which model matches the warehouse. On every cloud that location SHALL be `platform/dbt/built_commit` in the environment's bucket.
+
+#### Scenario: Built commit advances
+
+- **WHEN** the dbt DAG completes a green build from the bundle at commit `a3f9c2e`
+- **THEN** the built commit for the environment reads `a3f9c2e`
+
+#### Scenario: Red build
+
+- **WHEN** the dbt DAG fails
+- **THEN** the built commit is unchanged
