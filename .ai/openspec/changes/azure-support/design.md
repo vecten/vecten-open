@@ -451,7 +451,11 @@ they change:
   Vault secrets, so `cloud_only_plans_refresh = False`.
 - **S7.** The pinned Airflow image carries the Microsoft Azure provider; `wasb` writes under
   `platform/logs`; containers reach instance metadata.
-- **S8.** See `spikes/S8.md`.
+- **S8.** Terraform under `ARM_USE_OIDC` outlives a 75-minute job, and so does `az`'s cached
+  ARM token; `az` cannot get a token for another resource that late. In CI, `vecten` signs
+  in with a fresh GitHub token for each Azure token (`ClientAssertionCredential`) rather
+  than through `az`. GitHub's immutable subject is the default for new repositories, so
+  federated credentials cover both subject forms.
 - **S9.** New subscriptions have no B-series v2 VM quota. PR 7 picks VM families with quota
   or the runbook asks for B-series quota first.
 
