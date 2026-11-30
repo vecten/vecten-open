@@ -7,8 +7,9 @@ For the person who runs `vecten deploy`: what an environment on Azure is made of
 An Azure environment runs the project in one subscription, in two resource groups. The
 environment group holds a virtual machine per component (one for both under the `minimal`
 profile), each with a managed identity of its own; Azure Database for PostgreSQL flexible
-servers reached through private endpoints; a Key Vault per secret scope (the prefix of a secret's
-name picks its scope: `platform`, `mcp`, `setup`, `admin` or `deploy`); a storage account for
+servers reached through private endpoints; a Key Vault per secret scope (a secret's name picks its
+scope: `MCP_*` goes to `mcp`, `SETUP_*` to `setup`, `ADMIN_*` to `admin`, `DEPLOY_*` to `deploy`
+and any other name to `platform`, so each VM reads only the vaults it needs); a storage account for
 the bundles each ship delivers, dbt's artifacts and Airflow's logs; and `airflow.<domain>` and `mcp.<domain>` in Azure DNS with Let's
 Encrypt certificates. The state group holds the Terraform state account, a backups account for
 the final dumps `vecten destroy` takes, and the two identities GitHub Actions signs in as.
