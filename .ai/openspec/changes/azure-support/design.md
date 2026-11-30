@@ -335,9 +335,12 @@ It implements the `ControlPlane` protocol:
 2. The CLI runs `apply.py dump` on the setup host through Run Command and passes the SAS as
    a protected parameter, which Azure does not log.
 3. The agent runs `pg_dump -Fc` for each database on the instance (`warehouse`, `airflow`,
-   `mcp_state` as present) with the master credential, using the Postgres 17 client cloud-init
-   installed, and streams each dump to Blob. No VM identity holds a lasting right on
-   `backups`; the SAS can neither read nor delete.
+   `mcp_state` as present) with the master credential, from the pinned Postgres image, and
+   streams each dump to Blob. It also writes `<instance>-roles.sql` with `pg_dumpall
+   --roles-only --no-role-passwords`: a database dump carries no roles while its grants name
+   them, such as the people's roles the MCP creates (found while writing the runbook; Azure
+   withholds passwords from a non-superuser, so the roles come back without them). No VM
+   identity holds a lasting right on `backups`; the SAS can neither read nor delete.
 4. The CLI reads back each blob's size and prints the blob paths as the snapshot
    identifiers. There is no expiry date to report.
 
