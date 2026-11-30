@@ -455,8 +455,13 @@ def deploy_condition(role_ids: Sequence[str]) -> str:
 
 def state_condition(env: str) -> str:
     """Any blob action only on the environment's state blobs, and listing only under them:
-    the `azurerm` backend locks by leasing the state blob and lists to find workspaces."""
+    the `azurerm` backend locks by leasing the state blob and lists to find workspaces. The
+    stored outputs sit beside the state, so the path names each state blob exactly."""
     prefix = f"{env}/"
+    paths = " OR ".join(
+        f"@Resource[{BLOB}:path] StringEquals '{state_key(env, root)}'"
+        for root in ("azure", "snowflake")
+    )
     read = f"ActionMatches{{'{BLOB}/read'}} AND NOT SubOperationMatches{{'Blob.List'}}"
     listing = f"ActionMatches{{'{BLOB}/read'}} AND SubOperationMatches{{'Blob.List'}}"
     others = "\n  ".join(
@@ -465,7 +470,7 @@ def state_condition(env: str) -> str:
     )
     return (
         f"(\n (\n  !({read})\n  {others}\n )\n OR\n (\n"
-        f"  @Resource[{BLOB}:path] StringStartsWith '{prefix}'\n )\n)\nAND\n(\n"
+        f"  {paths}\n )\n)\nAND\n(\n"
         f" (\n  !({listing})\n )\n OR\n (\n"
         f"  @Request[{BLOB}:prefix] StringStartsWith '{prefix}'\n )\n)"
     )

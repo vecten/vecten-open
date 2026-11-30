@@ -211,7 +211,14 @@ def test_plan_reads_the_group_and_leases_only_its_environment_state(arm):
         (TFSTATE, role(azure_writer_role_id(SUB))),
     }
     (lease,) = [a for a in plan if a["scope"] == TFSTATE]
-    assert "StringStartsWith 'prod/'" in lease["condition"]
+    # The plan identity writes no other blob, such as the stored outputs beside the state.
+    assert (
+        "@Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path]"
+        " StringEquals 'prod/azure.tfstate'" in lease["condition"]
+    )
+    assert "StringEquals 'prod/snowflake.tfstate'" in lease["condition"]
+    assert ":path] StringStartsWith" not in lease["condition"]
+    assert ":prefix] StringStartsWith 'prod/'" in lease["condition"]
     assert (
         "@Request[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:prefix]"
         in lease["condition"]
