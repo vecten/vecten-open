@@ -35,10 +35,9 @@ def test_ci_declares_read_only_permissions():
     assert workflow["permissions"] == {"contents": "read"}
 
 
-def test_ci_type_checks_against_a_baseline_that_only_shrinks():
+def test_ci_type_checks_everything_with_no_baseline():
     workflow = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())
-    runs = "\n".join(step.get("run", "") for step in workflow["jobs"]["lint"]["steps"])
-    assert "uv run ty check --baseline .ty-baseline.json\n" in runs
-    assert "--update-baseline" in runs
-    assert "git diff --exit-code .ty-baseline.json" in runs
-    assert (REPO / ".ty-baseline.json").is_file()
+    runs = [step.get("run", "") for step in workflow["jobs"]["lint"]["steps"]]
+    assert "uv run ty check" in runs
+    assert not any("baseline" in run for run in runs)
+    assert not (REPO / ".ty-baseline.json").exists()

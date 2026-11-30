@@ -43,10 +43,10 @@ are out of sync.
 ## Tests
 
 Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with
-`uv run ty check --baseline .ty-baseline.json`. The baseline lists the type errors the code
-already had; CI fails on any new one, and also when an error is fixed but still listed, so run
-`uv run ty check --baseline .ty-baseline.json --update-baseline` after fixing one and commit the
-shorter baseline. The unit suite runs with no services:
+`uv run ty check`, which CI runs and which must report nothing. Fix the type rather than
+silencing the checker. A `# ty: ignore[<rule>]` is for two cases only, each with a comment
+saying which: a third-party library whose own annotations are wrong, and a test that passes
+invalid input on purpose to prove the code refuses it. The unit suite runs with no services:
 
     uv run pytest -m "not docker and not network and not terraform and not browser and not snowflake_live" -n auto --dist loadgroup
 
