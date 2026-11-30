@@ -20,7 +20,11 @@ def test_guide_topic_is_the_guide_skill_body():
 
 def test_costs_cover_every_cloud_tier_and_profile():
     costs = load_costs()
-    assert costs.clouds == ["aws", "scaleway", "azure"] and costs.tiers == ["small", "medium", "large"]
+    assert costs.clouds == ["aws", "scaleway", "azure"] and costs.tiers == [
+        "small",
+        "medium",
+        "large",
+    ]
     for cloud in costs.clouds:
         for tier in costs.tiers:
             full = costs.estimate(cloud, tier, ["platform", "mcp"], "standard")
@@ -154,6 +158,18 @@ def test_estimate_json_carries_date_and_every_cloud(invoke):
     assert doc["size"] == "small" and doc["profile"] == "standard"
     for cloud in doc["clouds"].values():
         assert cloud["minimal_monthly_usd"] < cloud["monthly_usd"]
+
+
+def test_each_cloud_carries_the_date_its_figures_were_gathered(invoke):
+    costs = load_costs()
+    doc = json.loads(invoke("estimate", "--json").stdout)
+    for cloud, figures in doc["clouds"].items():
+        assert figures["gathered_on"] == costs.gathered_on_for(cloud).isoformat(), cloud
+    # Azure's prices were read on a later day than the table's default.
+    assert costs.gathered_on_for("azure") > costs.gathered_on
+    assert costs.gathered_on_for("aws") == costs.gathered_on
+    text = invoke("estimate", "--cloud", "azure").stdout
+    assert f"gathered on {costs.gathered_on_for('azure').isoformat()}" in text
 
 
 def test_estimate_minimal_profile(invoke):

@@ -41,8 +41,11 @@ small = 39      # DB-PLAY2-NANO, 50 GB sbs_5k: 31.54 + 4.97 EUR
 storage_dns = 7  # DNS zone about 5 EUR, Object Storage and Secret Manager versions about 1 EUR each
 
 # Azure retail prices in USD from the Azure Retail Prices API (germanywestcentral, Linux,
-# pay-as-you-go, 730 hours a month, read 2026-11-30); the private endpoint each server sits behind
-# is Private Link's list price of 0.01 USD an hour. Backups, egress and the final dumps are left out.
+# pay-as-you-go, 730 hours a month); the private endpoint each server sits behind is Private
+# Link's list price of 0.01 USD an hour. Backups, egress and the final dumps are left out.
+[azure]
+gathered_on = 2026-11-30
+
 [azure.vm]
 small = 77      # Standard_D2als_v6, 2 vCPU 4 GB: 70.96, static public IP 3.65, 32 GB Standard SSD 2.40
 medium = 86     # Standard_D2as_v6, 2 vCPU 8 GB: 80.30 + 3.65 + 2.40

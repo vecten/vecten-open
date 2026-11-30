@@ -85,6 +85,10 @@ class Costs:
     def clouds(self) -> list[str]:
         return [k for k in self.table if k != "gathered_on"]
 
+    def gathered_on_for(self, cloud: str) -> date:
+        """A cloud's figures may be read on a day of their own; the table's date otherwise."""
+        return self.table[cloud].get("gathered_on", self.gathered_on)
+
     @property
     def tiers(self) -> list[str]:
         return ["small", "medium", "large"]

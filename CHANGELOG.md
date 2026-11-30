@@ -40,7 +40,7 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   `docs/runbook.md`, from what bootstrap creates to restoring a server from its final dump.
 - `vecten guide cloud` and `guide domain` walk through an Azure subscription, the `az` login and
   an Azure DNS zone, and `vecten estimate` prices Azure from its list prices in
-  `germanywestcentral`.
+  `germanywestcentral`; each cloud's figures carry the date they were read.
 - [Deploying to Azure](docs/deploy-azure.md): what an Azure environment is made of, the steps
   in order and the cost. The README and the docs name Azure wherever they list the clouds, and
   the release's live checks remove what an Azure bootstrap made.
