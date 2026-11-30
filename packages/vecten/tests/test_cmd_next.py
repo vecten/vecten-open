@@ -92,13 +92,13 @@ def test_next_exits_three_on_an_unreadable_env(invoke, tmp_path, monkeypatch):
 def test_declared_but_unbound_services_and_routes_are_notes_that_block_nothing(
     invoke, tmp_path, monkeypatch
 ):
-    from .services_fixtures import BOT, with_services
+    from .services_fixtures import BOT, BOT_ROUTES, with_services
 
     root = render_fixture(tmp_path, "postgres")
     monkeypatch.chdir(root)
     worker = {"command": ["run"], "health": {"command": ["true"]}}
     export = {"path": "/export", "access": "public"}
-    declared = {"bot": {**BOT, "routes": {**BOT["routes"], "admin": export}}, "worker": worker}
+    declared = {"bot": {**BOT, "routes": {**BOT_ROUTES, "admin": export}}, "worker": worker}
     routes = {"webhook": {"access": "public"}, "admin": {"access": "public"}}
     with_services(root, {"bot": {"hostname": "bot", "routes": routes}, "worker": {}}, declared)
     whole = json.loads(invoke("next", "--json").stdout)
