@@ -612,10 +612,9 @@ def test_final_snapshots_are_the_setup_hosts_dumps(applied, monkeypatch):
 
     plane, outputs, arm, _ = applied
     seen = {}
-    monkeypatch.setattr(ship_mod, "host_client_id", lambda arm_client, vm: "client-of-setup")
 
-    def dumps(outputs_, project, env, now, backups, client, paths, *, on_created, absent):
-        seen.update(project=project, env=env, backups=backups, client=client, paths=paths)
+    def dumps(outputs_, project, env, now, backups, paths, *, on_created, absent):
+        seen.update(project=project, env=env, backups=backups, paths=paths)
         on_created("az://vtbbackups/backups/x")
         return ["az://vtbbackups/backups/x"]
 
@@ -630,7 +629,7 @@ def test_final_snapshots_are_the_setup_hosts_dumps(applied, monkeypatch):
     )
     assert names == created == ["az://vtbbackups/backups/x"]
     assert expires == {}
-    assert seen["backups"] == "vtbbackups" and seen["client"] == "client-of-setup"
+    assert seen["backups"] == "vtbbackups"
     assert seen["project"] == "acme" and seen["env"] == "prod"
     assert seen["paths"] == {
         "state": f"{SERVERS}/vecten-acme-prod-state-abcdef",
