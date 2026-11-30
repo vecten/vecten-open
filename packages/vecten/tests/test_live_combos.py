@@ -68,15 +68,20 @@ def test_classify(path, scope):
     assert mod().classify(path, RULES) == scope
 
 
-def changes(**by_tag):
-    calls = []
+class Changes:
+    """The files changed since each tag, recording which tags were asked about."""
 
-    def changed(tag):
-        calls.append(tag)
-        return by_tag[tag]
+    def __init__(self, by_tag: dict[str, list[str]]):
+        self.by_tag = by_tag
+        self.calls: list[str] = []
 
-    changed.calls = calls
-    return changed
+    def __call__(self, tag: str) -> list[str]:
+        self.calls.append(tag)
+        return self.by_tag[tag]
+
+
+def changes(**by_tag: list[str]) -> Changes:
+    return Changes(by_tag)
 
 
 def test_docs_only_changes_owe_nothing():

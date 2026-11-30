@@ -26,6 +26,7 @@ def test_file_storage_round_trips_with_private_files(tmp_path):
 
 def test_client_metadata_uses_the_loopback_callback():
     metadata = mcp_client.client_metadata()
+    assert metadata.redirect_uris is not None
     assert [str(uri) for uri in metadata.redirect_uris] == ["http://127.0.0.1:8765/callback"]
     assert metadata.token_endpoint_auth_method == "none"
     assert set(metadata.grant_types) == {"authorization_code", "refresh_token"}
@@ -74,7 +75,7 @@ class FormPage(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"<p>received " + sent + b"</p>")
 
-    def log_message(self, *args):
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 

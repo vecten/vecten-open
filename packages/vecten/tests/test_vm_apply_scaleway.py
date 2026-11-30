@@ -1250,7 +1250,7 @@ def recording_handler(status, body=b"", location=None, seen=None):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     return Handler

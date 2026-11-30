@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -147,7 +148,7 @@ class FakeRun:
         certbot_fails=False,
         nginx_ids="",
         buildx_version=None,
-        containers=(),
+        containers: Sequence[tuple[str, str, str, str]] = (),
         logs=None,
     ):
         self.store = dict(store or {})
@@ -158,7 +159,7 @@ class FakeRun:
         self.nginx_ids = nginx_ids
         # (id, service, state, status) rows `docker ps --format` answers, and each id's
         # (stdout, stderr) from `docker logs`.
-        self.containers = list(containers)
+        self.containers: list[tuple[str, str, str, str]] = list(containers)
         self.logs = dict(logs or {})
         self.ps_fails = False
         self.downloads = {}
@@ -320,6 +321,7 @@ def test_agent_parses_as_python_3_9_and_imports_only_the_stdlib():
         if isinstance(node, ast.Import):
             modules |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            assert node.module is not None, ast.dump(node)
             modules.add(node.module.split(".")[0])
     assert modules, "the agent imports nothing?"
     assert modules <= set(sys.stdlib_module_names) | {"__future__"}, modules

@@ -6,12 +6,14 @@ refused for its audience alone, not for an unknown key.
 
 import importlib.util
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
 import pytest
 
 from vecten.mcp_client import TokenCache, device_complete, device_start, request_admin
+from vecten_mcp.runtime import Runtime
 
 SERVED = Path(__file__).parents[2] / "vecten-mcp/tests/served.py"
 _spec = importlib.util.spec_from_file_location("scripted_served", SERVED)
@@ -22,6 +24,15 @@ _spec.loader.exec_module(served)
 
 A, B = "https://mcp-a.example", "https://mcp-b.example"
 PASSWORD = "long-fixture-password"
+
+
+@dataclass
+class ScriptedRuntime(Runtime):
+    """A runtime that also carries the client credentials issued to its service principal."""
+
+    service_credentials: dict[str, str] | None = None
+
+
 ADMIN_TOOLS = {"list_gaps", "list_users", "usage", "model_health", "search_audit", "list_grants"}
 PERSON_TOOLS = {"describe", "search", "sql-exec", "query_metrics", "report_feedback"}
 
@@ -51,7 +62,6 @@ def deployment(issuer, secrets, tmp_path, state=None):
     from vecten_mcp.auth.service import OAuthService
     from vecten_mcp.extensions import McpExtensions
     from vecten_mcp.identity import Identity
-    from vecten_mcp.runtime import Runtime
     from vecten_mcp.state import StateStore
     from vecten_shared.config import VectenConfig
 
@@ -69,7 +79,7 @@ def deployment(issuer, secrets, tmp_path, state=None):
     config = VectenConfig.model_validate(
         {"project": {"name": "scripted", "scaffold_version": "0.1.0"}, "users": 3}
     )
-    runtime = Runtime(state, oauth, McpExtensions.from_config(config), None, None)
+    runtime = ScriptedRuntime(state, oauth, McpExtensions.from_config(config), None, None)
     # The admin API is mounted with an administration; its reads need no warehouse.
     runtime.access = AccessService(state, None)
     runtime.administration = Administration(state, None, oauth, runtime.access)
