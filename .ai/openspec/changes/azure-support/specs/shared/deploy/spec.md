@@ -1,5 +1,19 @@
 ## ADDED Requirements
 
+### Requirement: A deployed bundle can take its base images from another registry
+
+When the job that builds a host's bundle sets `VECTEN_IMAGE_REGISTRY`, as `vecten up` already honours it, the bundle's project layer SHALL build on the base images of that name and tag in that registry instead of the published ones, so a stack not yet released can be deployed and tested on a real cloud before it is merged. Without it the bundle SHALL build on the published images, as before.
+
+#### Scenario: Bundle with an image registry override
+
+- **WHEN** a ship runs in a job that sets `VECTEN_IMAGE_REGISTRY=example.azurecr.io`
+- **THEN** each host's project layer starts `FROM example.azurecr.io/vecten-airflow:<version>` or `FROM example.azurecr.io/vecten-mcp:<version>`, the version the versions table pins
+
+#### Scenario: Bundle without an override
+
+- **WHEN** a ship runs in a job that does not set `VECTEN_IMAGE_REGISTRY`
+- **THEN** each host's project layer builds on the published base images
+
 ### Requirement: Azure resources carry the environment's tags
 
 Every resource that accepts tags, of those `bootstrap` and the Terraform module declare on Azure, SHALL carry the tags `vecten:project` and `vecten:env` with the project's and the environment's names, so leftovers, soft-deleted vaults among them, are found by tag. Private DNS zones and their network links SHALL carry none, because Azure drops tag names holding a colon on them, which would leave every plan unclean; they sit in the environment's tagged resource group.
