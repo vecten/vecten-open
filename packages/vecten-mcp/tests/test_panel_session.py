@@ -32,7 +32,9 @@ def person(builtins, email="admin@example.com", *, admin=True):
 
 
 def hidden(page, name):
-    return unescape(re.search(rf'name="{name}" value="([^"]+)"', page.text)[1])
+    match = re.search(rf'name="{name}" value="([^"]+)"', page.text)
+    assert match is not None
+    return unescape(match[1])
 
 
 def panel_login(http, email="admin@example.com", password=PASSWORD):
@@ -64,7 +66,9 @@ def panel_authorized(http, email="admin@example.com", password=PASSWORD, *, base
             "decision": "approve",
         },
     )
-    target = unescape(re.search(r'<a href="([^"]+)"', redirect.text)[1])
+    target_match = re.search(r'<a href="([^"]+)"', redirect.text)
+    assert target_match is not None
+    target = unescape(target_match[1])
     parsed = urlparse(target)
     return parsed.path + "?" + parsed.query
 
@@ -256,7 +260,9 @@ def oidc_tunnel_login(builtins, public, tunnel):
         "/oidc/start", data={"flow": hidden(page, "flow"), "csrf": hidden(page, "csrf")}
     )
     assert provider.status_code == 200, provider.text
-    target = urlparse(unescape(re.search(r'<a href="([^"]+)"', provider.text)[1]))
+    target_match_2 = re.search(r'<a href="([^"]+)"', provider.text)
+    assert target_match_2 is not None
+    target = urlparse(unescape(target_match_2[1]))
     assert target.netloc == "idp.example"
     state = parse_qs(target.query)["state"][0]
     # The provider returns to the public issuer, whose cookie jar holds nothing for this flow.
@@ -293,7 +299,9 @@ def test_oidc_sign_in_through_the_tunnel_returns_to_the_loopback_origin(builtins
                 "decision": "approve",
             },
         )
-        target = urlparse(unescape(re.search(r'<a href="([^"]+)"', redirect.text)[1]))
+        target_match_3 = re.search(r'<a href="([^"]+)"', redirect.text)
+        assert target_match_3 is not None
+        target = urlparse(unescape(target_match_3[1]))
         assert target.netloc == "127.0.0.1:8001" and target.path == "/admin/callback"
         callback = tunnel.get(target.path + "?" + target.query, follow_redirects=False)
         assert callback.status_code == 303 and callback.headers["location"] == "/admin"
@@ -308,7 +316,9 @@ def test_public_oidc_sign_in_still_requires_the_browser_cookie(builtins):
     provider = builtins.http.post(
         "/oidc/start", data={"flow": hidden(page, "flow"), "csrf": hidden(page, "csrf")}
     )
-    target = urlparse(unescape(re.search(r'<a href="([^"]+)"', provider.text)[1]))
+    target_match_4 = re.search(r'<a href="([^"]+)"', provider.text)
+    assert target_match_4 is not None
+    target = urlparse(unescape(target_match_4[1]))
     state = parse_qs(target.query)["state"][0]
     from vecten_mcp.app import create_app
 

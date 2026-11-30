@@ -246,7 +246,9 @@ def _count(dest_path: Path, table: str) -> int:
 
     con = duckdb.connect(str(dest_path), read_only=True)
     try:
-        return con.execute(f"select count(*) from raw_sizes.{table}").fetchone()[0]
+        row_2 = con.execute(f"select count(*) from raw_sizes.{table}").fetchone()
+        assert row_2 is not None
+        return row_2[0]
     finally:
         con.close()
 

@@ -326,7 +326,9 @@ def test_tool_lists_per_principal_and_every_admin_read_answers(stack):
         else:
             stack.call(stack.ada, tool, {})
     audit = json.dumps(stack.call(stack.ada, "search_audit", {"tool": "sql-exec"}))
-    row_id = re.search(r'"id": "([0-9A-Z]{26})"', audit)[1]
+    row_id_match = re.search(r'"id": "([0-9A-Z]{26})"', audit)
+    assert row_id_match is not None
+    row_id = row_id_match[1]
     assert stack.call(stack.ada, "read_audit_row", {"row_id": row_id})
 
 

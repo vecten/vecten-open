@@ -131,11 +131,15 @@ class Browser:
         )  # fmt: skip
         if done.status_code != 200 or "Continue" not in done.text:
             return done
-        return self.callback(host, unescape(re.search(r'<a href="([^"]+)"', done.text)[1]))
+        match = re.search(r'<a href="([^"]+)"', done.text)
+        assert match is not None
+        return self.callback(host, unescape(match[1]))
 
 
 def hidden(page, name):
-    return re.search(rf'name="{name}" value="([^"]+)"', page.text)[1]
+    match_2 = re.search(rf'name="{name}" value="([^"]+)"', page.text)
+    assert match_2 is not None
+    return match_2[1]
 
 
 @pytest.fixture
@@ -213,7 +217,9 @@ def test_forwarded_host_with_https_port_signs_in_and_redeems_the_code(gate):
             "password": PASSWORD,
         },
     )
-    callback = urlsplit(unescape(re.search(r'<a href="([^"]+)"', done.text)[1]))
+    callback_match = re.search(r'<a href="([^"]+)"', done.text)
+    assert callback_match is not None
+    callback = urlsplit(unescape(callback_match[1]))
     assert callback.hostname == PORTAL
     landed = browser.service(PORTAL, "/gate/callback?" + callback.query, headers=headers)
     assert landed.status_code == 303 and landed.headers["location"] == "/docs"
@@ -262,7 +268,9 @@ def test_a_sign_in_through_the_identity_provider_returns_to_the_service(gate):
     provider = browser.mcp.post(
         "/oidc/start", data={"flow": hidden(page, "flow"), "csrf": hidden(page, "csrf")}
     )
-    target = urlsplit(unescape(re.search(r'<a href="([^"]+)"', provider.text)[1]))
+    target_match = re.search(r'<a href="([^"]+)"', provider.text)
+    assert target_match is not None
+    target = urlsplit(unescape(target_match[1]))
     state = parse_qs(target.query)["state"][0]
     returned = browser.mcp.get(
         f"/oidc/callback?state={state}&code=provider-code", follow_redirects=False
@@ -319,7 +327,9 @@ def _code(browser, host, email="ada@acme.com"):
         data=dict(flow=hidden(page, "flow"), csrf=hidden(page, "csrf"), email=email,
                   password=PASSWORD),
     )  # fmt: skip
-    return urlsplit(unescape(re.search(r'<a href="([^"]+)"', done.text)[1])).query
+    match_3 = re.search(r'<a href="([^"]+)"', done.text)
+    assert match_3 is not None
+    return urlsplit(unescape(match_3[1])).query
 
 
 def test_a_code_is_refused_a_second_time(gate):
