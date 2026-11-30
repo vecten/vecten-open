@@ -900,9 +900,12 @@ def test_azure_runbook_restores_every_database_the_final_dump_holds(tmp_path, pa
     expected = []
     for server in servers:
         mcp_manages = "mcp" in params.components and managed and server == warehouse_server
-        login = "provisioner" if mcp_manages else "vecten_admin"
+        # `provisioner` holds CONNECT on `warehouse` alone; the setup SQL revokes `postgres`.
+        login, database = (
+            ("provisioner", "warehouse") if mcp_manages else ("vecten_admin", "postgres")
+        )
         expected.append(
             f'psql -f {server}-roles.sql "host=<{server} server>.postgres.database.azure.com '
-            f'dbname=postgres user={login} sslmode=verify-full sslrootcert=system"'
+            f'dbname={database} user={login} sslmode=verify-full sslrootcert=system"'
         )
     assert replays == expected
