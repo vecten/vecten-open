@@ -25,8 +25,10 @@ and each VM signs its own calls to Key Vault and Blob Storage as its managed ide
 The identity GitHub Actions deploys with is Contributor on the environment's resource group and
 may grant the hosts' data roles there (Key Vault Secrets User and Officer, Storage Blob Data
 Reader and the blob writer role below) to any service principal of the directory, itself
-included; outside that group it reaches only the DNS zone. Treat the GitHub environment that
-gates it as access to the whole group.
+included. Outside that group it holds two roles: DNS Zone Contributor on the DNS zone, and the
+blob writer role on the state account's `tfstate` container, so it can read, overwrite and
+delete the environment's Terraform state, of which blob versioning keeps every earlier version.
+Treat the GitHub environment that gates it as access to all of that.
 
 You need Owner on the subscription, an Azure DNS zone for the domain in the same subscription,
 the Azure CLI `az` signed in with `az login` and set to that subscription, and the GitHub CLI

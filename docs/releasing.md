@@ -1813,10 +1813,29 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    key, which the wrapper does not hand to `aws`, so the bucket and its two projects are a
    hand-off: the maintainer empties the bucket in the Scaleway console (Object Storage, the
    bucket, Empty bucket), then the agent reruns the delete and the two project deletions.
-6. On Azure, remove what bootstrap made. `<vault prefix>`, `<dns zone group>` and the
-   subscription are in `cloud_ids` under `[environments.prod]` in `<project>/vecten.toml`. The
-   deploy identity's role on the DNS zone sits outside both resource groups, so remove it while
-   the identity still exists:
+6. On Azure, remove what bootstrap made. `<vault prefix>`, `<dns zone group>`, the subscription,
+   `<resource group>` and `<state group>` are `vault_prefix`, `dns_zone_group`, `subscription`,
+   `resource_group` and `state_group` in `cloud_ids` under `[environments.prod]` in
+   `<project>/vecten.toml`. First prove both groups are this run's, since a group is deleted
+   with everything in it:
+
+   ```sh
+   az group show -n <resource group> --query tags -o json
+   az group show -n <state group> --query tags -o json
+   az resource list -g <resource group> --query "[].[type, name]" -o tsv
+   az resource list -g <state group> --query "[].[type, name]" -o tsv
+   ```
+
+   Each group's tags are `vecten:project` = `<name>`, `vecten:env` = `prod` and `vecten:role` =
+   `environment` or `state`, and its name is `<prefix>` or `<prefix>-state` of an entry of
+   `<created>`; bootstrap refuses to write to a group whose tags name another environment, so
+   tags it wrote are this run's. After `vecten destroy`, `<resource group>` holds exactly the
+   five vaults `<vault prefix>-platform`, `-mcp`, `-setup`, `-admin` and `-deploy`, and
+   `<state group>` exactly the storage accounts `state_account` and `backups_account` of
+   `cloud_ids` and the identities `<prefix>-deploy` and `<prefix>-plan`. Anything else, or tags
+   that differ, means the group is not only this run's: delete nothing on Azure, and report the
+   listing to the maintainer. Otherwise remove the deploy identity's role on the DNS zone, which
+   sits outside both groups, while the identity still exists, then the groups:
 
    ```sh
    # The deploy identity's role on the DNS zone
@@ -1827,8 +1846,8 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    az role assignment delete --ids <assignment id>
    # The two resource groups, with the vaults, the state and backups accounts, the identities
    # and every role assigned inside them
-   az group delete -n <prefix> --yes
-   az group delete -n <prefix>-state --yes
+   az group delete -n <resource group> --yes
+   az group delete -n <state group> --yes
    # The vaults, which Azure keeps deleted for seven days under names a later bootstrap reuses
    az keyvault list-deleted --query "[?starts_with(name, '<vault prefix>-')].name" -o tsv
    az keyvault purge -n <vault>
