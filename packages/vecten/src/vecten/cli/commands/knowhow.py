@@ -63,9 +63,14 @@ def register(app: typer.Typer) -> None:
                     "monthly_usd": chosen.monthly_usd,
                     "lines": [{"item": line.item, "usd": line.usd} for line in chosen.lines],
                     f"{other_profile}_monthly_usd": other.monthly_usd,
+                    "gathered_on": costs.gathered_on_for(c).isoformat(),
                 }
             gathered_on = costs.gathered_on.isoformat()
-            lines = [f"{c}: ~${v['monthly_usd']:.0f}/month ({profile})" for c, v in out.items()]
+            lines = [
+                f"{c}: ~${v['monthly_usd']:.0f}/month ({profile})"
+                + ("" if v["gathered_on"] == gathered_on else f", gathered on {v['gathered_on']}")
+                for c, v in out.items()
+            ]
             return Result(
                 data={
                     "size": size,

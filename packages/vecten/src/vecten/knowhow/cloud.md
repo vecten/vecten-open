@@ -88,9 +88,10 @@ Before anything is created, I can show you an estimate of the monthly cost.
    creates one, and you hold the Owner role on it, which vecten needs to set the
    platform up. A free-trial subscription caps spending and what it can run, so
    upgrade it to pay-as-you-go before the first deploy.
-4. A new subscription runs at most 10 virtual processors per region, enough for one
-   environment of any size. For a second environment in the same region, ask Azure for
-   more on the portal's **Quotas** page. I can check how much is used.
+4. A new subscription runs at most 10 virtual processors per region. An environment takes
+   4 at the `small` and `medium` sizes, 6 at `large`, and 2 under the `minimal` profile, so
+   two environments usually fit; past 10, ask Azure for more on the portal's **Quotas**
+   page. I can check how much is used.
 5. vecten leaves anything already in the subscription alone: before the first deploy,
    it creates two resource groups of its own for each environment.
 
@@ -106,7 +107,7 @@ Before anything is created, I can show you an estimate of the monthly cost.
 3. Confirm that it worked by running:
 
    ```
-   az account show --output table
+   az account show --query "{name:name, id:id}" --output table
    ```
 
    It prints the subscription's name and ID. If it names the right subscription, the
