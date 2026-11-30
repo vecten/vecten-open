@@ -66,12 +66,15 @@ class AzureRuntimeProvider(OutputsRuntimeProvider):
         super().__init__(project_root, env)
         self._clients: dict[str, Any] = {}
 
+    def _vault_prefix(self) -> str:
+        return self.outputs().secret_prefix
+
     def _client(self, scope: str) -> Any:
         if scope not in self._clients:
             from azure.keyvault.secrets import SecretClient
 
             self._clients[scope] = SecretClient(
-                azure_vault_url(self.outputs().secret_prefix, scope),
+                azure_vault_url(self._vault_prefix(), scope),
                 credential=azure_clients.credential(),
                 **azure_clients.client_options(),
             )

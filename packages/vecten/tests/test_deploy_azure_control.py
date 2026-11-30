@@ -140,3 +140,33 @@ def test_the_cli_provider_for_azure_is_the_control_plane(tmp_path):
 
     register_cli_provider("azure")
     assert isinstance(get_provider("azure", tmp_path, "prod"), AzureControlPlane)
+
+
+def _bootstrapped(root: Path, cloud_ids: dict) -> None:
+    from vecten_shared.config import VectenConfig, save_config
+
+    raw = {
+        "users": 3,
+        "project": {"name": "acme", "scaffold_version": "0.1.0"},
+        "environments": {
+            "prod": {"bootstrapped": True, "state_bucket": "vtsstate", "cloud_ids": cloud_ids}
+        },
+    }
+    save_config(root, VectenConfig.model_validate(raw))
+
+
+def test_secret_set_before_deploy_uses_the_recorded_vault_prefix(tmp_path, monkeypatch):
+    shared = Path(__file__).parents[2] / "vecten-shared" / "tests" / "azure_fakes.py"
+    spec = importlib.util.spec_from_file_location("vecten_shared_tests_azure_fakes", shared)
+    fakes_kv = sys.modules.get("vecten_shared_tests_azure_fakes")
+    if fakes_kv is None:
+        fakes_kv = importlib.util.module_from_spec(spec)
+        sys.modules["vecten_shared_tests_azure_fakes"] = fakes_kv
+        spec.loader.exec_module(fakes_kv)
+    fake = fakes_kv.FakeAzure().install(monkeypatch)
+    fake.vaults["kvrecorded0001-platform"] = {}
+    _bootstrapped(tmp_path, {"vault_prefix": "kvrecorded0001"})
+    plane = AzureControlPlane(tmp_path, "prod")
+    plane.put_secret("HUBSPOT_API_KEY", "v")
+    assert fake.vaults["kvrecorded0001-platform"]["HUBSPOT-API-KEY"] == ["v"]
+    assert plane.secret_id("HUBSPOT_API_KEY") == "kvrecorded0001-platform/HUBSPOT-API-KEY"

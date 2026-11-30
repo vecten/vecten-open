@@ -19,8 +19,8 @@ from vecten.deploy.azure.arm import Arm
 from vecten.deploy.control import CloudBootstrap
 from vecten.deploy.tfvars import check_tfvars
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import provider_factory, register_provider
-from vecten_shared.provider.azure import AzureRuntimeProvider
+from vecten_shared.provider import provider_factory, register_provider, scope_for
+from vecten_shared.provider.azure import AzureRuntimeProvider, azure_secret_name
 
 CLOUD_ROOT = "azure"
 SUBSCRIPTION_VAR = "AZURE_SUBSCRIPTION_ID"
@@ -66,6 +66,22 @@ class AzureControlPlane(AzureRuntimeProvider):
 
     def may_write(self, name: str) -> bool:
         return True
+
+    def cloud_id(self, name: str) -> str:
+        """The `cloud_ids` fact `name` that bootstrap recorded; refuses when it is missing."""
+        facts = self.config().environments.get(self.env)
+        found = facts.cloud_ids.get(name) if facts else None
+        if not found:
+            raise Failure(
+                ExitCode.PREREQUISITE,
+                f'vecten.toml: [environments.{self.env}] cloud_ids["{name}"] is not set; run '
+                f"`vecten bootstrap --env {self.env}`",
+            )
+        return found
+
+    def _vault_prefix(self) -> str:
+        # Bootstrap creates the vaults, so `secret set` works before the first deploy.
+        return self.cloud_id("vault_prefix")
 
     def check_login(self) -> str:
         """The subscription the login acts in, after Azure issued it a token."""
@@ -178,7 +194,7 @@ class AzureControlPlane(AzureRuntimeProvider):
         self._not_yet("deploy")
 
     def secret_id(self, name: str) -> str:
-        self._not_yet("secret")
+        return f"{self._vault_prefix()}-{scope_for(name)}/{azure_secret_name(name)}"
 
 
 def register() -> None:

@@ -1,22 +1,61 @@
-"""How runtime code signs and sends its Azure SDK requests, in one place.
+"""How vecten signs and sends its Azure SDK requests, in one place.
 
-`DefaultAzureCredential` takes a VM's user-assigned identity from `AZURE_CLIENT_ID`, and a
-laptop's `az` login otherwise. Tests set `TRANSPORT` and replace `credential` to keep every
-request in process.
+In a GitHub Actions job that may request an OIDC token, a `ClientAssertionCredential` asks
+GitHub for a fresh token each time Azure needs one, as Terraform's `ARM_USE_OIDC` does: the
+sign-in `azure/login` hands the Azure CLI cannot mint a token for a new resource once its
+assertion has aged, an hour or more into a job (spike S8). Elsewhere `DefaultAzureCredential`
+takes a VM's user-assigned identity from `AZURE_CLIENT_ID`, and a laptop's `az` login. Tests
+set `TRANSPORT` and replace `credential` to keep every request in process.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from functools import cache
 from typing import Any
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+from vecten_shared.output import ExitCode, Failure
 
 TRANSPORT: Any = None
 _PLAIN_CODE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
+GITHUB_AUDIENCE = "api://AzureADTokenExchange"
+_GITHUB_VARS = ("ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+_IDENTITY_VARS = ("AZURE_CLIENT_ID", "AZURE_TENANT_ID")
+
+
+def github_assertion() -> str:
+    """A fresh GitHub OIDC token for Azure's federated credentials."""
+    url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    request = Request(
+        f"{url}&audience={quote(GITHUB_AUDIENCE, safe='')}",
+        headers={"Authorization": f"Bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"},
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            token = json.load(response).get("value")
+    except (OSError, ValueError) as exc:
+        raise Failure(
+            ExitCode.TOOL_FAILED, f"GitHub's OIDC token request failed: {type(exc).__name__}"
+        ) from None
+    if not isinstance(token, str) or not token:
+        raise Failure(ExitCode.TOOL_FAILED, "GitHub's OIDC token request returned no token")
+    return token
+
+
 @cache
 def _default_credential() -> Any:
+    if all(os.environ.get(name) for name in (*_GITHUB_VARS, *_IDENTITY_VARS)):
+        from azure.identity import ClientAssertionCredential
+
+        return ClientAssertionCredential(
+            os.environ["AZURE_TENANT_ID"], os.environ["AZURE_CLIENT_ID"], github_assertion
+        )
     from azure.identity import DefaultAzureCredential
 
     return DefaultAzureCredential()
