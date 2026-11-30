@@ -1,6 +1,7 @@
 """The VM agent: `ship` installs a release, `boot` restarts it after a reboot, `watch` pulls one.
 
-On AWS, `vecten ship` runs `ship` on every VM through SSM. Scaleway has no run-command API,
+On AWS, `vecten ship` runs `ship` on every VM through SSM, and on Azure through Run Command,
+which also runs `dump` on the setup host before a destroy. Scaleway has no run-command API,
 so a timer runs `watch`, which pulls the release a pointer object names and runs the
 release's own `ship`.
 
@@ -164,6 +165,11 @@ AZURE_TOKEN_MARGIN_SECONDS = 300
 AZURE_STORAGE_VERSION = "2023-11-03"
 # The content type Terraform gives a secret it creates for a VM to fill.
 AZURE_UNSET = "vecten/unset"
+PG_DUMP = "pg_dump"
+# Azure takes blocks up to 4000 MiB; 8 MiB keeps the agent's memory small and a dump of
+# 100 GB within the 50,000 blocks a blob may hold.
+DUMP_BLOCK_BYTES = 8 * 1024 * 1024
+DUMP_PREFIX = "vecten agent dump: "
 STATUS_ATTEMPTS = 3
 STATUS_RETRY_SECONDS = 5
 SHIP_LINE_MAX = 300
@@ -1249,6 +1255,100 @@ def scram_verifier(password: str, salt: bytes | None = None) -> str:
     return f"SCRAM-SHA-256${SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
+def _master(backend: Backend, key: str, instance: dict) -> tuple[str, str]:
+    raw = backend.read_reference(instance["master_secret"])
+    if raw is None:
+        raise AgentError(f"the {key} instance's master secret has no value")
+    try:
+        credential = json.loads(raw)
+        return credential["username"], credential["password"]
+    except (ValueError, KeyError, TypeError):
+        raise AgentError(
+            f"the {key} instance's master secret is not username/password JSON"
+        ) from None
+
+
+def _put_dump(url: str, name: str, body: bytes, http_send: Http) -> None:
+    status, _ = http_send("PUT", url, {"x-ms-version": AZURE_STORAGE_VERSION}, body)
+    if status not in (200, 201):
+        raise AgentError(f"writing the dump {name} answered HTTP {status}")
+
+
+def dump(
+    outputs: dict, dump_url: str, backend: Backend, http_send: Http | None = None
+) -> list[str]:
+    """Stream `pg_dump -Fc` of every database on every instance into Blob Storage; returns
+    `<container>/<blob> <bytes>` per dump.
+
+    `dump_url` names the container and the prefix for this destroy and carries a
+    user-delegation SAS that can only create and write there, so it is never printed. Each
+    dump goes up in blocks of `DUMP_BLOCK_BYTES` as `pg_dump` writes it, then one block list
+    commits it, so a dump larger than memory never sits on the VM's disk.
+    """
+    base, sep, sas = dump_url.partition("?")
+    if not sep or not sas or not base.startswith("https://"):
+        raise AgentError("VECTEN_DUMP_URL names no container URL with a SAS token")
+    # The backend's own sender, so a test's fake transport reaches the dump requests too.
+    send = http_send or getattr(backend, "_send", _module_http)
+    prefix = base.rstrip("/") + "/"
+    lines = []
+    for key in sorted(outputs["postgres"]):
+        instance = outputs["postgres"][key]
+        user, password = _master(backend, key, instance)
+        for database in instance["databases"]:
+            name = f"{key}-{database}.dump"
+            blob = prefix + urllib.parse.quote(name)
+            env = {**os.environ, "PGUSER": user, "PGPASSWORD": password, "PGSSLMODE": "require"}
+            args = [
+                PG_DUMP,
+                "-Fc",
+                "-h",
+                instance["host"],
+                "-p",
+                str(instance["port"]),
+                "-d",
+                database,
+            ]
+            process = subprocess.Popen(
+                args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env
+            )
+            assert process.stdout is not None
+            ids, size = [], 0
+            try:
+                while True:
+                    chunk = process.stdout.read(DUMP_BLOCK_BYTES)
+                    if not chunk:
+                        break
+                    block = base64.b64encode(f"{len(ids):08d}".encode()).decode()
+                    query = urllib.parse.urlencode({"comp": "block", "blockid": block})
+                    _put_dump(f"{blob}?{sas}&{query}", name, chunk, send)
+                    ids.append(block)
+                    size += len(chunk)
+            finally:
+                process.stdout.close()
+                code = process.wait()
+            # pg_dump's error text can quote the connection, so only its exit code is named.
+            if code != 0:
+                raise AgentError(
+                    f"pg_dump of {database} on the {key} instance failed (exit {code})"
+                )
+            listing = "".join(f"<Latest>{i}</Latest>\n" for i in ids)
+            body = f'<?xml version="1.0" encoding="utf-8"?>\n<BlockList>\n{listing}</BlockList>'
+            _put_dump(f"{blob}?{sas}&comp=blocklist", name, body.encode(), send)
+            path = urllib.parse.urlsplit(blob).path.lstrip("/")
+            lines.append(f"{urllib.parse.unquote(path)} {size}")
+    return lines
+
+
+def dump_current(releases: Path, run: Run) -> list[str]:
+    """`dump` for the current release, with the URL Run Command passes as a protected
+    parameter, which Azure keeps out of its logs and the instance view."""
+    url = os.environ.get("VECTEN_DUMP_URL", "")
+    release = (releases / "current").resolve()
+    host = load_host(release)
+    return dump(load_outputs(release, host["env"]), url, backend_for(host, run))
+
+
 def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = None) -> None:
     backend = backend or backend_for(host, run)
     with_mcp = "mcp" in project_components(outputs)
@@ -2166,6 +2266,7 @@ def main(argv: list[str] | None = None, run: Run = run) -> int:
     commands.add_parser("boot", help="rebuild the run files and start the current release")
     commands.add_parser("watch", help="ship the release this host's pointer object names")
     commands.add_parser("guard", help="before Docker starts: keep services off the metadata")
+    commands.add_parser("dump", help="stream pg_dump of every database into VECTEN_DUMP_URL")
     args = parser.parse_args(argv)
     try:
         if args.command == "ship":
@@ -2178,6 +2279,9 @@ def main(argv: list[str] | None = None, run: Run = run) -> int:
             print(f"vecten agent watch: {watch(RELEASES, run)}")
         elif args.command == "guard":
             guard(RELEASES, run)
+        elif args.command == "dump":
+            for line in dump_current(RELEASES, run):
+                print(DUMP_PREFIX + line)
         else:
             boot(RELEASES, run)
     except AgentError as exc:

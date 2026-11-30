@@ -10,6 +10,9 @@ VAULTS = "kvexample0001"
 BUCKET = "az://stexample0001/env"
 BLOB_ROOT = "https://stexample0001.blob.core.windows.net/env/"
 IMDS = "http://169.254.169.254/metadata/identity/oauth2/token"
+BACKUPS_ROOT = "https://stbackups0001.blob.core.windows.net/backups/"
+SAS = "sv=2023-11-03&sr=d&sp=cw&sig=SIGNATURE"
+DUMP_URL = f"{BACKUPS_ROOT}acme/prod/20261130T120000Z/?{SAS}"
 
 
 class FakeAzure:
@@ -22,6 +25,9 @@ class FakeAzure:
         self.vaults = {f"{VAULTS}-{s}": {} for s in ("platform", "mcp", "setup")}
         self.blobs = {}
         self.denied = set()
+        self.blocks = {}
+        self.backups = {}
+        self.block_counts = {}
         self.tokens_issued = 0
 
     def __call__(self, method, url, headers=None, body=None, privileged=False):
@@ -41,6 +47,9 @@ class FakeAzure:
         if parts.hostname.endswith(".vault.azure.net"):
             assert headers["Authorization"].startswith("Bearer token-https://vault.azure.net")
             return self._vault(method, parts.hostname.split(".")[0], parts, body)
+        if url.startswith(BACKUPS_ROOT):
+            assert "Authorization" not in headers and SAS in url
+            return self._backup(method, url, headers, body)
         if url.startswith(BLOB_ROOT):
             assert headers["Authorization"].startswith("Bearer token-https://storage.azure.com/")
             assert headers["x-ms-version"] == "2023-11-03"
@@ -65,6 +74,26 @@ class FakeAzure:
             secrets[name] = (json.loads(body)["value"], None)
             return 200, b"{}"
         raise AssertionError(f"unexpected Key Vault call {method}")
+
+    def _backup(self, method, url, headers, body):
+        assert method == "PUT" and headers["x-ms-version"] == "2023-11-03"
+        parts = urlsplit(url)
+        name = unquote(parts.path[len(urlsplit(BACKUPS_ROOT).path) :])
+        query = parse_qs(parts.query)
+        if query.get("comp") == ["block"]:
+            self.blocks.setdefault(name, {})[query["blockid"][0]] = body
+            return 201, b""
+        if query.get("comp") == ["blocklist"]:
+            ids = [
+                line.split("<Latest>")[1].split("</Latest>")[0]
+                for line in body.decode().split("\n")
+                if "<Latest>" in line
+            ]
+            staged = self.blocks.pop(name, {})
+            self.backups[name] = b"".join(staged[i] for i in ids)
+            self.block_counts[name] = len(ids)
+            return 201, b""
+        raise AssertionError(f"unexpected backup call {url}")
 
     def _blob(self, method, key, headers, body):
         if method == "GET":
@@ -221,3 +250,114 @@ def test_the_azure_stack_signs_with_the_host_identity_and_logs_to_blob(agent):
 
 def test_azure_plugins_go_where_ubuntus_docker_reads_them(agent):
     assert agent.PLUGIN_DIRS["azure"] == agent.PLUGIN_DIRS["scaleway"]
+
+
+FAKE_PG_DUMP = """#!/usr/bin/env python3
+import os, sys
+args = sys.argv[1:]
+with open(os.environ["PG_DUMP_LOG"], "a") as log:
+    password = "set" if os.environ.get("PGPASSWORD") else "unset"
+    user = os.environ.get("PGUSER", "")
+    log.write(" ".join(args) + " user=" + user + " password=" + password + "\\n")
+db = args[args.index("-d") + 1]
+if db == "broken":
+    sys.stderr.write("pg_dump: error: connection to server failed\\n")
+    sys.exit(3)
+sys.stdout.buffer.write(("dump-of-" + db + ";").encode() * 10)
+"""
+
+DUMP_OUTPUTS = {
+    "postgres": {
+        "state": {
+            "host": "vecten-acme-prod-state-abcdef.postgres.database.azure.com",
+            "port": 5432,
+            "databases": ["airflow", "mcp_state"],
+            "master_secret": "SETUP_STATE_ADMIN_PASSWORD",
+        },
+        "warehouse": {
+            "host": "vecten-acme-prod-warehouse-abcdef.postgres.database.azure.com",
+            "port": 5432,
+            "databases": ["warehouse"],
+            "master_secret": "SETUP_WAREHOUSE_ADMIN_PASSWORD",
+        },
+    }
+}
+
+
+@pytest.fixture
+def pg_dump(agent, tmp_path, monkeypatch):
+    script = tmp_path / "pg_dump"
+    script.write_text(FAKE_PG_DUMP)
+    script.chmod(0o755)
+    log = tmp_path / "pg_dump.log"
+    monkeypatch.setattr(agent, "PG_DUMP", str(script))
+    monkeypatch.setenv("PG_DUMP_LOG", str(log))
+    monkeypatch.setattr(agent, "DUMP_BLOCK_BYTES", 64)
+    return log
+
+
+@pytest.fixture
+def masters(fake):
+    for key in ("STATE", "WAREHOUSE"):
+        fake.vaults[f"{VAULTS}-setup"][f"SETUP-{key}-ADMIN-PASSWORD"] = (
+            json.dumps({"username": "vecten_admin", "password": f"{key.lower()}-pw"}),
+            None,
+        )
+
+
+def test_each_database_streams_in_blocks_and_commits_a_block_list(agent, fake, pg_dump, masters):
+    lines = agent.dump(DUMP_OUTPUTS, DUMP_URL, backend(agent, fake))
+    stamp = "acme/prod/20261130T120000Z/"
+    assert fake.backups == {
+        f"{stamp}state-airflow.dump": b"dump-of-airflow;" * 10,
+        f"{stamp}state-mcp_state.dump": b"dump-of-mcp_state;" * 10,
+        f"{stamp}warehouse-warehouse.dump": b"dump-of-warehouse;" * 10,
+    }
+    assert fake.block_counts[f"{stamp}state-airflow.dump"] == 3
+    assert lines == [
+        f"backups/{stamp}state-airflow.dump 160",
+        f"backups/{stamp}state-mcp_state.dump 180",
+        f"backups/{stamp}warehouse-warehouse.dump 180",
+    ]
+
+
+def test_pg_dump_takes_the_master_credential_from_its_environment(agent, fake, pg_dump, masters):
+    agent.dump(DUMP_OUTPUTS, DUMP_URL, backend(agent, fake))
+    first = pg_dump.read_text().splitlines()[0]
+    assert first.startswith(
+        "-Fc -h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -d airflow"
+    )
+    assert first.endswith("user=vecten_admin password=set")
+    assert "state-pw" not in pg_dump.read_text()
+
+
+def test_a_failing_dump_names_instance_and_database_and_never_the_sas(
+    agent, fake, pg_dump, masters
+):
+    outputs = json.loads(json.dumps(DUMP_OUTPUTS))
+    outputs["postgres"]["warehouse"]["databases"] = ["broken"]
+    with pytest.raises(agent.AgentError) as exc:
+        agent.dump(outputs, DUMP_URL, backend(agent, fake))
+    assert (
+        "warehouse" in str(exc.value) and "broken" in str(exc.value) and "exit 3" in str(exc.value)
+    )
+    assert "SIGNATURE" not in str(exc.value) and "sig=" not in str(exc.value)
+
+
+def test_a_dump_url_without_a_sas_is_refused(agent, fake, pg_dump, masters):
+    with pytest.raises(agent.AgentError) as exc:
+        agent.dump(DUMP_OUTPUTS, DUMP_URL.split("?")[0], backend(agent, fake))
+    assert "VECTEN_DUMP_URL" in str(exc.value)
+    assert fake.backups == {}
+
+
+def test_a_refused_block_names_the_blob_and_never_the_sas(
+    agent, fake, pg_dump, masters, monkeypatch
+):
+    monkeypatch.setattr(
+        fake, "_backup", lambda *args: (403, b"<Error><Code>AuthorizationFailure</Code></Error>")
+    )
+    with pytest.raises(agent.AgentError) as exc:
+        agent.dump(DUMP_OUTPUTS, DUMP_URL, backend(agent, fake))
+    assert "state-airflow.dump" in str(exc.value) and "403" in str(exc.value)
+    assert "SIGNATURE" not in str(exc.value)

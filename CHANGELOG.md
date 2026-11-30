@@ -21,6 +21,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   Key Vault secret after every apply, and lets `user add-admin` in over the opt-in public
   endpoint with the server's name verified. In CI it signs in with a fresh GitHub token for
   each Azure token, so a run longer than an hour keeps its access.
+- The VM agent runs on Azure: it signs with the host's managed identity for Key Vault and Blob
+  Storage, keeps service containers off the instance metadata service and Azure's host
+  endpoint, sends Airflow's task logs to Blob Storage, and `apply.py dump` streams `pg_dump` of
+  every database into a backups container for the final snapshot on destroy.
 
 ## [0.1.2] - 2026-11-26
 
