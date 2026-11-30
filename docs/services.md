@@ -85,12 +85,12 @@ points the record at the new host, the service runs there and its routes wait.
 `vecten deploy` refuses a project whose Terraform root (under `deploy/terraform/<cloud>`) does
 not declare the `service_hostnames` variable, as roots generated before Vecten had services do
 not, naming `vecten update`, which re-renders the root from the installed Vecten. `vecten.toml` is the only place labels are
-set: a `service_hostnames` line in a tfvars file is refused. `@` is refused, on both clouds,
+set: a `service_hostnames` line in a tfvars file is refused. `@` is refused, on every cloud,
 in an environment whose tfvars set `domain` equal to `dns_zone` (the DNS zone, which usually
 also holds your organization's website). The reason is Scaleway: left alone, it would add a
 second record at the zone's apex, the bare zone name itself, beside the website's instead of
 refusing it; the rule holds on
-AWS too, so that a binding means the same on both clouds.
+AWS and Azure too, so that a binding means the same on every cloud.
 
 ## Access: `public`, `login` and `allow`
 
@@ -136,7 +136,8 @@ paths cannot be routed.
   An environment's first `login` route also needs the gate's database password,
   `MCP_GATE_DB_PASSWORD`, which the setup host can create only once its permissions cover it:
   on Scaleway run `vecten bootstrap --env <env>` and then `vecten deploy --env <env>` before
-  the ship that adds the route, on AWS `vecten deploy --env <env>`. Without them that ship
+  the ship that adds the route, on AWS `vecten deploy --env <env>`; on Azure the environment
+  has it whenever the MCP is deployed. Without them that ship
   stops at its generated secrets step, before any container changes, and names those commands.
 - **`allow`** narrows either mode to the listed networks: on a deployed host NGINX answers 403 to
   every other address before any sign-in. `vecten up` ignores it, because the laptop's NGINX
@@ -304,7 +305,7 @@ laptop without a tunnel. `ship` reports it as `not routed`; its health is checke
 
 ## Calling out, and data through the MCP
 
-Outbound internet is open from the VMs on both clouds and from the services' network, so a bot
+Outbound internet is open from the VMs on every cloud and from the services' network, so a bot
 calls the Teams or Slack API directly, with tokens its manifest declares.
 
 To send notifications built from warehouse data, either:

@@ -22,10 +22,11 @@ and each VM signs its own calls to Key Vault and Blob Storage as its managed ide
 
 ## Before you start
 
-Use a subscription that holds this project and nothing else. The identity GitHub Actions deploys
-with is Contributor on the environment's resource group and may grant the hosts' data roles
-there (Key Vault Secrets User and Officer, Storage Blob Data Reader and the blob writer role
-below), so keep other workloads out of reach by keeping them out of the subscription.
+The identity GitHub Actions deploys with is Contributor on the environment's resource group and
+may grant the hosts' data roles there (Key Vault Secrets User and Officer, Storage Blob Data
+Reader and the blob writer role below) to any service principal of the directory, itself
+included; outside that group it reaches only the DNS zone. Treat the GitHub environment that
+gates it as access to the whole group.
 
 You need Owner on the subscription, an Azure DNS zone for the domain in the same subscription,
 the Azure CLI `az` signed in with `az login` and set to that subscription, and the GitHub CLI
@@ -34,8 +35,9 @@ one environment of any size. `vecten next` offers each step when it is due; in o
 
 ## Steps
 
-1. `vecten init --deploy` renders the deploy layer from the deploy answers (cloud, region,
-   domain, size and profile; the region defaults to `germanywestcentral`):
+1. `vecten init --deploy` renders the deploy layer from the deploy answers (the cloud, the
+   domain, the DNS zone and the GitHub repository; the region defaults to `germanywestcentral`)
+   and the size and profile in `vecten.toml`:
    `deploy/envs/prod.tfvars`, the Terraform root `deploy/terraform/azure`, which references the
    module in the Vecten Open repository's `terraform/azure` at the installed release's tag, and the workflows.
 2. `vecten github init` creates the GitHub repository and pushes.
@@ -65,7 +67,7 @@ network, admin access, restore and destroy.
 ## Cost
 
 `vecten estimate --cloud azure --json` prints the approximate monthly hosting cost for a size
-and profile from list prices in `germanywestcentral`, read on 2026-11-30. Both components on
+and profile from list prices in `germanywestcentral`, with the date they were read, 2026-11-30. Both components on
 Postgres:
 
 | Size | Standard profile | Minimal profile |

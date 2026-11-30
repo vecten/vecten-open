@@ -1863,9 +1863,10 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    again, and report the `could not list` lines if it persists. The sweep does not look at
    Snowflake: step 3 is that check.
 
-   On Azure a destroyed environment's Key Vaults stay soft-deleted for seven days and show as
-   `leftover: azure deleted-vault` lines of the run's own entry. Once they are the only lines
-   of the run's entries left, purge them, so a later run can reuse their names:
+   Step 6 purges the environment's deleted Key Vaults. A vault it missed, or one whose purge
+   had not finished, shows as a `leftover: azure deleted-vault` line of the run's own entry.
+   Once such lines are the only ones of the run's entries left, purge them, so a later run can
+   reuse their names:
 
    ```sh
    ~/vecten-live-tools/scripts/live/live cost sweep --purge-deleted-vaults \
@@ -1874,8 +1875,7 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
 
    It purges only the deleted vaults of Azure environments `<created>` marks destroyed, never
    another project's, and prints `purge requested: <vault>` for each. A purge takes minutes:
-   sweep again later, and the lines are gone. The other Azure destroy steps come with Azure
-   deployment support in 0.2.0.
+   sweep again later, and the lines are gone.
 
 ### Finish
 

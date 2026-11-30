@@ -468,7 +468,7 @@ profile, DAG code runs on the same VM and has the same reach. Treat a compromise
 process, or of DAG code under `minimal`, as a compromise of the databases.
 
 On a deployed environment the MCP server and Airflow require TLS on their Postgres
-connections. The loader and dbt use TLS whenever the server offers it, as both clouds' managed
+connections. The loader and dbt use TLS whenever the server offers it, as every cloud's managed
 Postgres does. None of these connections verifies the server's certificate: they rely on the
 private network for the database's identity, so a party that can redirect traffic inside that
 network can impersonate the database.

@@ -102,7 +102,7 @@ This is a beta.
 | | v0.1 |
 |---|---|
 | Warehouses | Postgres, Snowflake. Support for Databricks, BigQuery and Redshift is planned. |
-| Runs on | your laptop with Docker (Postgres only), AWS or Scaleway, deployed with Terraform through GitHub Actions |
+| Runs on | your laptop with Docker (Postgres only), AWS, Scaleway or Azure, deployed with Terraform through GitHub Actions |
 | Snowflake | deployed only: Snowflake trusts the server's sign-in at its public address, so a laptop cannot stand in |
 | Clients | Claude Desktop, Claude Code, and any client that speaks MCP over streamable HTTP |
 | Metrics | one dataset per metric query; a question that needs a join gets a SQL starting point instead |
