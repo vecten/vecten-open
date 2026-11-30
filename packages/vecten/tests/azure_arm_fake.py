@@ -65,6 +65,8 @@ class FakeArm(BaseAdapter):
         self.slow: dict[str, int] = {}
         self._operations: dict[str, dict] = {}
         self.page_size = 2
+        # Global names another tenant holds, which checkNameAvailability reports as taken.
+        self.taken: set[str] = set()
         self.credential = FakeCredential()
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeArm:
@@ -118,6 +120,9 @@ class FakeArm(BaseAdapter):
         if request.method == "PUT":
             return self._put(request, path, key, body or {})
         if request.method == "POST":
+            if key.endswith("/checknameavailability"):
+                taken = (body or {}).get("name") in self.taken
+                return _response(request, 200, {"nameAvailable": not taken})
             return _response(request, 200, {})
         if request.method == "DELETE":
             self.resources.pop(key, None)

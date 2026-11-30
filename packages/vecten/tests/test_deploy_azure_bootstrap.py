@@ -129,8 +129,12 @@ def test_bootstrap_twice_changes_nothing(arm):
     first = run()
     before = len(arm.calls)
     second = run()
-    puts = [p for m, p, _ in arm.calls[before:] if m in ("PUT", "POST")]
-    assert puts == []
+    writes = [
+        p
+        for m, p, _ in arm.calls[before:]
+        if m == "PUT" or (m == "POST" and not p.endswith("/checkNameAvailability"))
+    ]
+    assert writes == []
     assert second.cloud_ids == first.cloud_ids
     assert second.report["created"] == [] and second.report["updated"] == []
 
@@ -204,7 +208,7 @@ def test_plan_reads_the_group_and_leases_only_its_environment_state(arm):
     plan = [a for a in assignments(arm) if a["principalId"] == "principal-vecten-acme-prod-plan"]
     assert {(a["scope"], a["roleDefinitionId"]) for a in plan} == {
         (ENV_GROUP, role(bootstrap.READER)),
-        (TFSTATE, role(bootstrap.BLOB_CONTRIBUTOR)),
+        (TFSTATE, role(azure_writer_role_id(SUB))),
     }
     (lease,) = [a for a in plan if a["scope"] == TFSTATE]
     assert "StringStartsWith 'prod/'" in lease["condition"]
@@ -281,14 +285,14 @@ def test_an_unregistered_provider_is_registered(arm):
         arm.resources[key]["registrationState"] = "Registered"
 
     bootstrap.prepare(Arm(sleep=flip), TARGET)
-    posts = [p for m, p, _ in arm.calls[calls_before:] if m == "POST"]
+    posts = [p for m, p, _ in arm.calls[calls_before:] if p.endswith("/register")]
     assert posts == [f"{S}/providers/Microsoft.Compute/register"]
 
 
 def test_operator_principal_comes_from_the_token(arm):
     arm.credential.claims = {"oid": "sp-oid", "idtyp": "app"}
     assert bootstrap.operator_principal() == ("sp-oid", "ServicePrincipal")
-    arm.credential.claims = {"oid": "user-oid"}
+    arm.credential.claims = {"oid": "user-oid", "scp": "user_impersonation"}
     assert bootstrap.operator_principal() == ("user-oid", "User")
 
 
@@ -304,7 +308,7 @@ def test_deploy_holds_exactly_the_roles_the_design_lists(arm):
         (ENV_GROUP, bootstrap.CONTRIBUTOR),
         (ENV_GROUP, bootstrap.RBAC_ADMINISTRATOR),
         (ENV_GROUP, bootstrap.BLOB_CONTRIBUTOR),
-        (TFSTATE, bootstrap.BLOB_CONTRIBUTOR),
+        (TFSTATE, azure_writer_role_id(SUB)),
         (zone, bootstrap.DNS_ZONE_CONTRIBUTOR),
         *(
             (
@@ -319,3 +323,96 @@ def test_deploy_holds_exactly_the_roles_the_design_lists(arm):
         for a in assignments(arm)
         if a["principalId"] != "operator-oid"
     )
+
+
+def test_no_ci_identity_can_delete_the_state_container(arm):
+    # Storage Blob Data Contributor also carries deleting the container, which no condition
+    # limits; the writer role carries blob data actions only.
+    run()
+    on_state = {
+        (a["principalId"], a["roleDefinitionId"].rsplit("/", 1)[-1])
+        for a in assignments(arm)
+        if a["scope"] == TFSTATE and a["principalId"] != "operator-oid"
+    }
+    assert on_state == {
+        ("principal-vecten-acme-prod-deploy", azure_writer_role_id(SUB)),
+        ("principal-vecten-acme-prod-plan", azure_writer_role_id(SUB)),
+    }
+
+
+def test_state_account_keeps_deleted_containers(arm):
+    run()
+    service = arm.get(
+        f"{STATE_GROUP}/providers/Microsoft.Storage/storageAccounts/{STATE_ACCOUNT}"
+        "/blobServices/default"
+    )["properties"]
+    assert service["isVersioningEnabled"] is True
+    assert service["containerDeleteRetentionPolicy"] == {"enabled": True, "days": 7}
+
+
+def test_vaults_send_an_empty_access_policy_list(arm):
+    run()
+    vault = arm.get(f"{ENV_GROUP}/providers/Microsoft.KeyVault/vaults/{VAULTS}-platform")
+    assert vault["properties"]["accessPolicies"] == []
+
+
+def test_an_unconditioned_boundary_made_by_hand_is_refused(arm, monkeypatch):
+    original = arm._put
+
+    def exists(request, path, key, body):
+        properties = (body or {}).get("properties", {})
+        if properties.get("roleDefinitionId") == role(bootstrap.RBAC_ADMINISTRATOR):
+            return fakes._response(request, 409, {"error": {"code": "RoleAssignmentExists"}})
+        return original(request, path, key, body)
+
+    monkeypatch.setattr(arm, "_put", exists)
+    with pytest.raises(Failure) as exc:
+        run()
+    assert exc.value.code == ExitCode.REFUSED
+    assert "Role Based Access Control Administrator" in exc.value.message
+    assert "vecten-acme-prod" in exc.value.message
+
+
+@pytest.mark.parametrize("taken", [STATE_ACCOUNT, f"{VAULTS}-admin"])
+def test_a_name_held_elsewhere_is_refused_before_any_write(arm, taken):
+    arm.taken.add(taken)
+    with pytest.raises(Failure) as exc:
+        run()
+    assert exc.value.code == ExitCode.REFUSED and taken in exc.value.message
+    writes = [p for m, p, _ in arm.calls if m == "PUT" or p.endswith("/register")]
+    assert writes == []
+
+
+def test_names_bootstrap_already_holds_are_not_refused(arm):
+    run()
+    # Azure reports a name as unavailable to its own holder as well.
+    arm.taken.update({STATE_ACCOUNT, f"{VAULTS}-admin"})
+    run()
+
+
+def test_a_login_that_cannot_get_a_token_exits_3(arm, monkeypatch):
+    from azure.core.exceptions import ClientAuthenticationError
+
+    def refuse(*scopes, **kwargs):
+        raise ClientAuthenticationError("refresh token expired for s3cr3t")
+
+    monkeypatch.setattr(arm.credential, "get_token", refuse)
+    with pytest.raises(Failure) as exc:
+        bootstrap.operator_principal()
+    assert exc.value.code == ExitCode.PREREQUISITE
+    assert "az login" in exc.value.message and "s3cr3t" not in exc.value.message
+
+
+def test_a_token_without_delegated_scopes_is_an_app(arm):
+    arm.credential.claims = {"oid": "sp-oid"}
+    assert bootstrap.operator_principal() == ("sp-oid", "ServicePrincipal")
+    arm.credential.claims = {"oid": "user-oid", "scp": "user_impersonation"}
+    assert bootstrap.operator_principal() == ("user-oid", "User")
+
+
+def test_covers_matches_list_elements_by_content():
+    desired = [{"actions": ["a"], "dataActions": ["x", "y"]}]
+    returned = [{"dataActions": ["y", "x"], "actions": ["a"], "extra": None}]
+    assert bootstrap._covers(returned, desired)
+    assert not bootstrap._covers([{"actions": ["a"], "dataActions": ["x"]}], desired)
+    assert not bootstrap._covers(returned + returned, desired)
