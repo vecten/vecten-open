@@ -29,6 +29,7 @@ ROOT_FILES = {
     "conftest.py",
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
+    "scripts/check_tools.py",
     "scripts/comment_lint.py",
     "scripts/preflight.py",
 }
@@ -76,7 +77,8 @@ PUBLIC_AGENTS = (
     "`make help` lists wrappers for the commands below; `make preflight` runs CI's lint and unit\n"
     "jobs before a push.\n"
     "\n"
-    "- Setup: `uv sync --locked --all-packages`\n"
+    "- Setup: `make setup` (packages, the pre-commit hook, a tool check), or\n"
+    "  `uv sync --locked --all-packages`\n"
     "- Lint: `uv run ruff check .` and `uv run ruff format --check .`\n"
     '- Unit tests: `uv run pytest -m "not docker and not network and not terraform and not '
     'browser and not snowflake_live" -n auto --dist loadgroup`\n'

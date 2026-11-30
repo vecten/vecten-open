@@ -16,14 +16,21 @@ PREFLIGHT_LOGS := $(SCRATCH_DIR)/preflight
 BASE =
 MARKER = docker or network
 TESTS =
+BROWSERS =
 # The recipe names this, not MAKE itself: a recipe line naming MAKE runs even under make -n,
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help sync lint format comments wheels versions test e2e terraform browser images plugin preflight hooks
+.PHONY: help setup sync lint format comments wheels versions test e2e terraform browser images plugin preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+setup: ## One-time setup: packages, the pre-commit hook, a tool check (BROWSERS=1 adds Playwright's browsers)
+	uv sync --locked --all-packages --quiet
+	git config --local core.hooksPath .githooks
+	$(if $(BROWSERS),uv run --group browser playwright install chromium webkit)
+	@uv run --no-project python scripts/check_tools.py
 
 sync: ## Install every package and the dev group from the lock
 	uv sync --locked --all-packages

@@ -42,6 +42,9 @@ are out of sync.
 
 ## Tests
 
+`make setup` installs the packages, enables the pre-commit hook and reports which tools each
+test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
+
 `make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, the comment lint
 on what your branch adds, the wheel and versions checks, and the unit suite. `make help` lists
 the other targets, one per command below.
