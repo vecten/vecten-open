@@ -794,7 +794,7 @@ def test_a_successful_ship_records_its_invocation_and_its_rollback_names_the_sam
 # The VM-local lock: a rollback's check and its change, and a ship's release change and its
 # marker, never interleave.
 
-SLOW_AGENT = """import os, sys, time
+SLOW_AGENT = """import os, shutil, sys, time
 here = os.path.abspath(__file__)
 releases = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(here))))
 log = os.path.join(os.path.dirname(releases), "agent.log")
@@ -808,8 +808,18 @@ with open(log, "a") as out:
     out.write(sys.argv[1] + " start\\n")
 time.sleep(float(os.environ.get("AGENT_SECONDS", "0")))
 current = os.path.join(releases, "current")
+previous = os.path.join(releases, "previous")
 if sys.argv[1] == "ship":
-    point(current, sys.argv[3])
+    # As the agent's swap(): the old release becomes previous, then every other one goes.
+    new, old = os.path.realpath(sys.argv[3]), os.path.realpath(current)
+    if old != new:
+        point(previous, old)
+    point(current, new)
+    keep = {new, os.path.realpath(previous)}
+    for name in os.listdir(releases):
+        path = os.path.join(releases, name)
+        if not os.path.islink(path) and os.path.isdir(path) and os.path.realpath(path) not in keep:
+            shutil.rmtree(path)
 else:
     point(current, os.path.realpath(os.path.join(releases, "previous")))
 with open(log, "a") as out:
@@ -903,3 +913,27 @@ def test_a_retry_waiting_on_a_rollback_runs_after_it_and_stays(tmp_path, monkeyp
     ]
     assert (releases / "current").resolve() == (releases / COMMIT).resolve()
     assert (tmp_path / "ship-invocation").read_text() == "inv-b\n"
+
+
+def test_a_ship_waiting_on_another_commits_ship_unpacks_only_once_it_holds_the_host(
+    tmp_path, monkeypatch
+):
+    import time
+
+    releases, bin_dir = _host(tmp_path, monkeypatch)
+    first, second = "a" * 40, "d" * 40
+    url = "https://vteenv.blob.core.windows.net/env/b.tar.gz"
+    ship_a = _start(ship.ship_script(url, CLIENT, first, "inv-a2"), bin_dir, "1.5")
+    while not (tmp_path / "agent.log").exists():
+        time.sleep(0.05)
+    # B downloads while A's agent holds the host; A's cleanup then removes every release
+    # but its own and the one before it, which an early unpack of B's would be.
+    ship_b = _start(ship.ship_script(url, CLIENT, second, "inv-b2"), bin_dir, "0")
+    a_err = ship_a.communicate(timeout=30)[1]
+    b_err = ship_b.communicate(timeout=30)[1]
+    assert ship_a.returncode == 0, a_err
+    assert ship_b.returncode == 0, b_err
+    assert (releases / "current").resolve() == (releases / second).resolve()
+    assert (releases / "previous").resolve() == (releases / first).resolve()
+    assert (tmp_path / "ship-invocation").read_text() == "inv-b2\n"
+    assert list((tmp_path / "incoming").iterdir()) == []
