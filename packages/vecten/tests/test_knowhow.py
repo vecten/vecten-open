@@ -35,8 +35,9 @@ def test_costs_cover_every_cloud_tier_and_profile():
                     case = (cloud, tier, comps, warehouse)
                     # One component under minimal runs on the minimal VM, which can cost more
                     # than the standard profile's VM for it, so only a positive figure holds.
-                    assert costs.estimate(cloud, tier, comps, "minimal", warehouse).monthly_usd > 0
-                    assert costs.estimate(cloud, tier, comps, "standard", warehouse).monthly_usd > 0
+                    for profile in ("minimal", "standard"):
+                        figure = costs.estimate(cloud, tier, comps, profile, warehouse)
+                        assert figure.monthly_usd > 0, (*case, profile)
 
 
 @pytest.mark.parametrize("tier", ["small", "medium", "large"])
