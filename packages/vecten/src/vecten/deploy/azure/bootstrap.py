@@ -341,7 +341,13 @@ class _Bootstrap:
 
     def group(self, name: str, role: str) -> str:
         """Create or keep the group, reading it again at the write, since another run can
-        make a group of that name after the check before any write."""
+        make a group of that name after the check before any write.
+
+        Azure ignores If-None-Match on a group and gives it no ETag, so nothing makes the
+        create itself conditional: a group made in the instant between this read and the PUT
+        takes this run's tags. Only a bootstrap of the same subscription, project and
+        environment derives the name, and it writes the same tags, so that instant matters
+        only to a group someone names deliberately, which this does not guard against."""
         path = f"{self.sub}/resourceGroups/{name}"
         existing = self.arm.get(path, GROUPS_API)
         self._refuse_foreign(name, role, existing)

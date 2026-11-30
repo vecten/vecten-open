@@ -515,3 +515,22 @@ def test_a_group_made_between_the_check_and_the_write_is_refused(arm, monkeypatc
         for method, path, _ in arm.calls
         if method == "PUT" and path.lower() == ENV_GROUP.lower()
     ]
+
+
+def test_a_group_the_same_environment_makes_after_the_last_read_keeps_the_same_tags(arm):
+    # Azure has no conditional create for a group, so the last instant before the PUT is
+    # open; the name is this environment's own, and a second bootstrap of it writes these tags.
+    original = arm._put
+
+    def concurrent_bootstrap_first(request, path, key, body):
+        if key == ENV_GROUP.lower() and key not in arm.resources:
+            arm.add(ENV_GROUP, {"location": "germanywestcentral", "tags": dict(body["tags"])})
+        return original(request, path, key, body)
+
+    arm._put = concurrent_bootstrap_first
+    run()
+    assert arm.get(ENV_GROUP)["tags"] == {
+        "vecten:project": "acme",
+        "vecten:env": "prod",
+        "vecten:role": "environment",
+    }
