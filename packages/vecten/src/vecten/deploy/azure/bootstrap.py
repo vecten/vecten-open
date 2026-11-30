@@ -21,6 +21,7 @@ from typing import Any
 from vecten.deploy.azure.arm import Arm, ArmError
 from vecten.deploy.names import (
     azure_account_name,
+    azure_group_names,
     azure_role_assignment_name,
     azure_vault_prefix,
     azure_writer_role_id,
@@ -334,34 +335,48 @@ class _Bootstrap:
             else:
                 raise Failure(ExitCode.TOOL_FAILED, f"Azure did not finish registering {namespace}")
 
+    def _refuse_foreign(self, name: str, role: str, existing: dict | None) -> None:
+        """Refuse a group of the expected name that another environment or no vecten bootstrap
+        made. A group an earlier bootstrap of this environment tagged without its role is its
+        own."""
+        if existing is None:
+            return
+        tags = existing.get("tags") or {}
+        owner = {key: tags.get(key) for key in (*self.tags, ROLE_TAG)}
+        if all(owner[key] == value for key, value in self.tags.items()) and owner[ROLE_TAG] in (
+            None,
+            role,
+        ):
+            return
+        marks = ", ".join(f"{k}={v}" for k, v in owner.items() if v is not None)
+        raise Failure(
+            ExitCode.REFUSED,
+            f"resource group {name} exists with {marks or 'no vecten tags'}, not "
+            f"{', '.join(f'{k}={v}' for k, v in self.tags.items())}, {ROLE_TAG}={role}; it "
+            "belongs to another environment or was not made by vecten, so bootstrap leaves it "
+            "alone",
+            details={"group": name},
+        )
+
     def check_groups(self, roles: dict[str, str]) -> None:
-        """Refuse, before any write, a group of the expected name that another environment or
-        no vecten bootstrap made: names alone collide, as project `acme-prod` with environment
-        `state` names its environment group exactly as `acme` names the state group of `prod`.
-        A group an earlier bootstrap of this environment tagged without its role is its own."""
+        """Refuse, before any write, a group of the expected name another environment holds."""
         for name, role in roles.items():
-            existing = self.arm.get(f"{self.sub}/resourceGroups/{name}", GROUPS_API)
-            if existing is None:
-                continue
-            tags = existing.get("tags") or {}
-            owner = {key: tags.get(key) for key in (*self.tags, ROLE_TAG)}
-            if any(owner[key] != value for key, value in self.tags.items()) or owner[
-                ROLE_TAG
-            ] not in (None, role):
-                marks = ", ".join(f"{k}={v}" for k, v in owner.items() if v is not None)
-                raise Failure(
-                    ExitCode.REFUSED,
-                    f"resource group {name} exists with {marks or 'no vecten tags'}, not "
-                    f"{', '.join(f'{k}={v}' for k, v in self.tags.items())}, {ROLE_TAG}={role}; "
-                    "it belongs to another environment or was not made by vecten, so bootstrap "
-                    "leaves it alone",
-                    details={"group": name},
-                )
+            self._refuse_foreign(
+                name, role, self.arm.get(f"{self.sub}/resourceGroups/{name}", GROUPS_API)
+            )
 
     def group(self, name: str, role: str) -> str:
+        """Create or keep the group, reading it again at the write, since another run can
+        make a group of that name after the check before any write."""
         path = f"{self.sub}/resourceGroups/{name}"
-        tags = {**self.tags, ROLE_TAG: role}
-        self.ensure(path, GROUPS_API, {"location": self.t.region, "tags": tags}, f"group {name}")
+        existing = self.arm.get(path, GROUPS_API)
+        self._refuse_foreign(name, role, existing)
+        body = {"location": self.t.region, "tags": {**self.tags, ROLE_TAG: role}}
+        if existing is None or not _covers(existing, body):
+            self.arm.put(path, GROUPS_API, body)
+            (self.ledger.updated if existing is not None else self.ledger.created).append(
+                f"group {name}"
+            )
         return path
 
     def account(self, group: str, name: str, blob_service: dict, container: str) -> str:
@@ -532,20 +547,25 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     t = target
     dns_group = b.find_dns_zone_group()
     prefix = name_prefix(t.project, t.env)
-    b.check_groups({prefix: "environment", f"{prefix}-state": "state"})
+    env_group_name, state_group_name = azure_group_names(t.subscription, t.project, t.env)
+    b.check_groups({env_group_name: "environment", state_group_name: "state"})
     state_account = azure_account_name(t.subscription, t.project, t.env, "state")
     backups_account = azure_account_name(t.subscription, t.project, t.env, "backups")
     env_account = azure_account_name(t.subscription, t.project, t.env, "env")
     vault_prefix = azure_vault_prefix(t.subscription, t.project, t.env)
     b.check_names(
-        {state_account: f"{prefix}-state", backups_account: f"{prefix}-state", env_account: prefix},
+        {
+            state_account: state_group_name,
+            backups_account: state_group_name,
+            env_account: env_group_name,
+        },
         [f"{vault_prefix}-{scope}" for scope in SCOPES],
-        prefix,
+        env_group_name,
     )
 
     b.register_providers()
-    env_group = b.group(prefix, "environment")
-    state_group = b.group(f"{prefix}-state", "state")
+    env_group = b.group(env_group_name, "environment")
+    state_group = b.group(state_group_name, "state")
     tfstate = b.account(
         state_group,
         state_account,
@@ -603,8 +623,8 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     cloud_ids = {
         "subscription": t.subscription,
         "tenant": t.tenant,
-        "resource_group": prefix,
-        "state_group": f"{prefix}-state",
+        "resource_group": env_group_name,
+        "state_group": state_group_name,
         "state_account": state_account,
         "backups_account": backups_account,
         "env_account": env_account,
