@@ -276,8 +276,8 @@ with open("LOG_PATH", "a") as log:
     user = os.environ.get("PGUSER", "")
     fields = [" ".join(args), "user=" + user, "password=" + password]
     log.write(" ".join(fields) + " vecten_env=" + ",".join(seen) + "\\n")
-db = args[args.index("-d") + 1]
-if db == "broken":
+db = args[args.index("-d") + 1] if "-d" in args else "roles-" + args[args.index("-h") + 1][:20]
+if db == "broken" or (db.startswith("roles-") and "broken" in db):
     sys.stderr.write("pg_dump: error: connection to server failed\\n")
     sys.exit(3)
 sys.stdout.buffer.write(("dump-of-" + db + ";").encode() * 10)
@@ -398,6 +398,28 @@ def test_a_failing_dump_names_instance_and_database_and_never_the_sas(
         "warehouse" in str(exc.value) and "broken" in str(exc.value) and "exit 3" in str(exc.value)
     )
     assert "SIGNATURE" not in str(exc.value) and "sig=" not in str(exc.value)
+
+
+def test_each_instances_roles_go_to_a_blob_of_their_own(agent, fake, pg_dump, masters):
+    # pg_dump carries no roles, and the grants a dump holds name the people's roles.
+    lines = dump(agent, fake, dump_urls("state-airflow.dump", "state-roles.sql"))
+    assert fake.backups[f"{STAMP}state-roles.sql"] == b"dump-of-roles-vecten-acme-prod-sta;" * 10
+    assert f"backups/{STAMP}state-roles.sql 350" in lines
+    [roles] = [ln for ln in pg_dump.read_text().splitlines() if "pg_dumpall" in ln]
+    assert roles.startswith(
+        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE postgres:17 pg_dumpall "
+        "--roles-only --no-role-passwords "
+        "-h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -l postgres"
+    )
+    assert "user=vecten_admin password=set vecten_env=" in roles
+
+
+def test_a_failing_roles_dump_names_the_instance(agent, fake, pg_dump, masters):
+    outputs = json.loads(json.dumps(DUMP_OUTPUTS))
+    outputs["postgres"]["warehouse"]["host"] = "broken.postgres.database.azure.com"
+    with pytest.raises(agent.AgentError) as exc:
+        dump(agent, fake, dump_urls("warehouse-roles.sql"), outputs)
+    assert str(exc.value) == "pg_dumpall of the roles on the warehouse instance failed (exit 3)"
 
 
 def test_a_url_without_a_sas_is_refused(agent, fake, pg_dump, masters):

@@ -1326,22 +1326,25 @@ def dump(
     image: str,
     http_send: Http | None = None,
 ) -> list[str]:
-    """Stream `pg_dump -Fc` of each database `urls` names into its blob; returns
-    `<container>/<blob> <bytes>` per dump.
+    """Stream `pg_dump -Fc` of each database `urls` names into its blob, and for a
+    `<instance>-roles.sql` the instance's roles; returns `<container>/<blob> <bytes>` per dump.
 
     Each URL carries a user-delegation SAS that can only create and write that one blob, so
     no URL is printed or passed to a child process. `pg_dump` runs from the pinned Postgres
     image, as the setup SQL does, so its major matches the servers'. Each dump goes up in
     blocks of `DUMP_BLOCK_BYTES` as `pg_dump` writes it, then one block list commits it, so a
-    dump larger than memory never sits on the VM's disk.
+    dump larger than memory never sits on the VM's disk. A database dump carries no roles, while
+    its grants name them, so the roles come from `pg_dumpall` without their passwords, which a
+    server that grants no superuser withholds.
     """
     if not urls:
         raise AgentError("VECTEN_DUMP_URLS names no dump")
-    wanted = {
+    wanted: dict[str, tuple[str, str | None]] = {
         f"{key}-{database}.dump": (key, database)
         for key, instance in outputs["postgres"].items()
         for database in instance["databases"]
     }
+    wanted.update({f"{key}-roles.sql": (key, None) for key in outputs["postgres"]})
     unknown = sorted(set(urls) - set(wanted))
     if unknown:
         raise AgentError(f"VECTEN_DUMP_URLS names {', '.join(unknown)}, which no instance holds")
@@ -1375,14 +1378,16 @@ def dump(
             "host",
             *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE"),
             image,
-            "pg_dump",
-            "-Fc",
+            *(
+                ("pg_dumpall", "--roles-only", "--no-role-passwords")
+                if database is None
+                else ("pg_dump", "-Fc")
+            ),
             "-h",
             instance["host"],
             "-p",
             str(instance["port"]),
-            "-d",
-            database,
+            *(("-l", "postgres") if database is None else ("-d", database)),
         ]
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         assert process.stdout is not None
@@ -1401,6 +1406,8 @@ def dump(
             process.stdout.close()
             code = process.wait()
         # pg_dump's error text can quote the connection, so only its exit code is named.
+        if code != 0 and database is None:
+            raise AgentError(f"pg_dumpall of the roles on the {key} instance failed (exit {code})")
         if code != 0:
             raise AgentError(f"pg_dump of {database} on the {key} instance failed (exit {code})")
         listing = "".join(f"<Latest>{i}</Latest>\n" for i in ids)
