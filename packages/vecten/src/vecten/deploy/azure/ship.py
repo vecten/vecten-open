@@ -1,0 +1,389 @@
+"""Shipping a bundle to one Azure host: Blob upload, managed Run Command, health poll, rollback.
+
+The host's identity reads `bundles/<host>/*` from the environment's container; Run Command runs
+the download, the extraction and the agent as root. The command's output and error go to blobs
+under the host's first component prefix, written by the host's identity, because Azure keeps
+only 4 KB of them inline (spike S4). Nothing here passes a secret in a script: a value the VM
+needs travels as a protected parameter, which Azure keeps out of its logs and instance view.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import NamedTuple
+
+from vecten.deploy.aws.ship import (
+    AGENT_ROLLED_BACK,
+    FIRST_SHIP_WINDOW,
+    SHIP_WINDOW,
+    agent_line,
+    agent_log,
+)
+from vecten.deploy.azure.arm import Arm, ArmError
+from vecten.deploy.shipping import (
+    HEALTH,
+    agent_volumes,
+    bundle_key,
+    component_url,
+    container_log_message,
+    poll,
+)
+from vecten_shared.output import ExitCode, Failure
+from vecten_shared.provider.environment import EnvironmentOutputs
+from vecten_shared.storage.azure import AzureBlobStore, open_blob_store
+
+VM_API = "2024-07-01"
+RUN_API = "2024-07-01"
+RELEASES = "/opt/vecten/releases"
+INCOMING = "/opt/vecten/incoming"
+SERVER_API = "2024-08-01"
+RUN_TIMEOUT_SECONDS = 1800
+# Run Command honours timeouts past 90 minutes (S4); about 40 MB/s of database on the smallest
+# server makes four hours room for some 500 GB.
+DUMP_TIMEOUT_SECONDS = 4 * 3600
+SAS_LIFETIME = timedelta(hours=6)
+BACKUPS_CONTAINER = "backups"
+POLL_SECONDS = 5
+# A VM Terraform just created refuses commands until its VM agent reports in.
+NOT_READY_WAIT_SECONDS = 600
+TERMINAL = frozenset({"Succeeded", "Failed", "TimedOut", "Canceled"})
+STORAGE_RESOURCE = "https%3A%2F%2Fstorage.azure.com%2F"
+WAIT_FOR_USER_DATA = (
+    "if command -v cloud-init >/dev/null 2>&1; then "
+    "cloud-init status --wait >/dev/null 2>&1 && cloud_init=0 || cloud_init=$?; "
+    'if [ "$cloud_init" -eq 1 ]; then '
+    "echo 'vecten ship: cloud-init reported an error in user data; "
+    "see /var/log/cloud-init-output.log on the host' >&2; exit 1; fi; fi"
+)
+
+sleep = time.sleep
+
+
+class Execution(NamedTuple):
+    state: str
+    exit_code: int | None
+    stderr: str
+
+
+def host_client_id(arm: Arm, instance_id: str) -> str:
+    """The client ID of the VM's one user-assigned identity, which signs everything it does."""
+    vm = arm.get(instance_id, VM_API) or {}
+    identities = list(((vm.get("identity") or {}).get("userAssignedIdentities") or {}).values())
+    client = identities[0].get("clientId") if len(identities) == 1 else None
+    if not isinstance(client, str) or not client:
+        raise Failure(
+            ExitCode.TOOL_FAILED,
+            f"VM {instance_id.rsplit('/', 1)[-1]} has no single user-assigned identity; run "
+            "`vecten deploy` to restore the one Terraform gives it",
+        )
+    return client
+
+
+def _failed(step: str) -> str:
+    return f"{{ echo {shlex.quote(f'vecten ship: {step} failed')} >&2; exit 1; }}"
+
+
+def ship_script(bundle_url: str, client_id: str, commit: str) -> str:
+    """POSIX sh, since Run Command runs its script with `sh`."""
+    release = shlex.quote(f"{RELEASES}/{commit}")
+    archive = shlex.quote(f"{INCOMING}/{commit}.tar.gz")
+    token_url = (
+        "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01"
+        f"&resource={STORAGE_RESOURCE}&client_id={client_id}"
+    )
+    read_token = "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"access_token\"])'"
+    return "\n".join(
+        [
+            WAIT_FOR_USER_DATA,
+            "set -eu",
+            f"mkdir -p {INCOMING} {release}",
+            f"token=$(curl -fsS -H Metadata:true {shlex.quote(token_url)} | {read_token}) "
+            f"|| {_failed('token')}",
+            f'curl -fsS -H "Authorization: Bearer $token" -H "x-ms-version: 2023-11-03" '
+            f"-o {archive} {shlex.quote(bundle_url)} || {_failed('download')}",
+            f"tar -xzf {archive} -C {release} --no-same-owner || {_failed('extract')}",
+            f"rm -f {archive}",
+            f"python3 {release}/.vecten/ship/apply.py ship --release {release}",
+        ]
+    )
+
+
+def rollback_script(commit: str) -> str:
+    # The agent of the release that failed its poll points `current` back at `previous`.
+    release = shlex.quote(f"{RELEASES}/{commit}")
+    return f"set -eu\npython3 {release}/.vecten/ship/apply.py rollback"
+
+
+def _state(command: dict | None) -> str:
+    view = ((command or {}).get("properties") or {}).get("instanceView") or {}
+    return str(view.get("executionState") or "")
+
+
+def _wait_for_earlier(arm: Arm, vm: str) -> None:
+    """Azure runs several commands on one VM at once (S4); vecten runs one at a time."""
+    waited = 0
+    while True:
+        running = [
+            c["name"]
+            for c in arm.list(f"{vm}/runCommands?$expand=instanceView", RUN_API)
+            if str(c.get("name", "")).startswith("vecten-") and _state(c) not in TERMINAL
+        ]
+        if not running:
+            return
+        if waited >= RUN_TIMEOUT_SECONDS:
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                f"{', '.join(running)} still runs on VM {vm.rsplit('/', 1)[-1]} after "
+                f"{RUN_TIMEOUT_SECONDS} s; wait for it and ship again",
+            )
+        sleep(POLL_SECONDS)
+        waited += POLL_SECONDS
+
+
+def run_command(
+    arm: Arm,
+    store: AzureBlobStore,
+    vm: str,
+    region: str,
+    client_id: str,
+    prefix: str,
+    label: str,
+    script: str,
+    *,
+    protected: dict[str, str] | None = None,
+    timeout: int = RUN_TIMEOUT_SECONDS,
+) -> Execution:
+    """Run `script` on `vm` as a managed Run Command, wait for it, read its error output and
+    delete the command, so commands never pile up on the VM."""
+    _wait_for_earlier(arm, vm)
+    name = f"vecten-{label}-{int(time.time())}"
+    path = f"{vm}/runCommands/{name}"
+    base = store.blob_url("")
+    out_key, err_key = f"{prefix}/runs/{name}.out", f"{prefix}/runs/{name}.err"
+    identity = {"clientId": client_id}
+    properties: dict = {
+        "source": {"script": script},
+        "outputBlobUri": base + out_key,
+        "errorBlobUri": base + err_key,
+        "outputBlobManagedIdentity": identity,
+        "errorBlobManagedIdentity": identity,
+        "timeoutInSeconds": timeout,
+        "asyncExecution": False,
+        "treatFailureAsDeploymentFailure": False,
+    }
+    if protected:
+        properties["protectedParameters"] = [{"name": k, "value": v} for k, v in protected.items()]
+    body = {"location": region, "properties": properties}
+    waited = 0
+    while True:
+        try:
+            arm.put(path, RUN_API, body)
+            break
+        except ArmError as exc:
+            # A VM whose agent has not reported in yet refuses with a conflict.
+            if exc.status != 409 or waited >= NOT_READY_WAIT_SECONDS:
+                raise
+            sleep(POLL_SECONDS * 3)
+            waited += POLL_SECONDS * 3
+    try:
+        polls = 2 * timeout // POLL_SECONDS + 12
+        for _ in range(polls):
+            found = arm.get(f"{path}?$expand=instanceView", RUN_API)
+            state = _state(found)
+            if state in TERMINAL:
+                view = found["properties"]["instanceView"]
+                raw = store.get(err_key) or b""
+                return Execution(state, view.get("exitCode"), raw.decode("utf-8", "replace"))
+            sleep(POLL_SECONDS)
+        raise Failure(
+            ExitCode.TOOL_FAILED,
+            f"Run Command {name} did not finish within {polls * POLL_SECONDS} s",
+        )
+    finally:
+        arm.delete(path, RUN_API)
+
+
+def _invocation_failure(host: str, run: Execution) -> Failure:
+    line = agent_line(run.stderr)
+    log = agent_log(run.stderr)
+    message = f"shipping to host {host} failed ({run.state})"
+    message = f"{message}: {line}" if line else message
+    return Failure(
+        ExitCode.TOOL_FAILED,
+        message + container_log_message(log),
+        details={
+            "host": host,
+            "status": run.state,
+            "rolled_back": bool(line) and AGENT_ROLLED_BACK in line,
+            "container_log": log,
+        },
+    )
+
+
+def first_ship(store: AzureBlobStore, host: str, commit: str) -> bool:
+    """True when the container holds no bundle of this host from another commit."""
+    own = bundle_key(host, commit)
+    return not [k for k in store.list(f"bundles/{host}/") if k != own]
+
+
+def ship_host(
+    outputs: EnvironmentOutputs, host: str, bundle: Path, commit: str, client_id: str
+) -> list[str]:
+    """Upload `bundle`, run the agent on `host`, poll its components, roll back a failed poll;
+    the orphaned service volumes the agent named."""
+    arm = Arm()
+    store = open_blob_store(outputs.bucket)
+    target = outputs.hosts[host]
+    first = first_ship(store, host, commit)
+    store.put_file(bundle_key(host, commit), bundle)
+    prefix = target.components[0]
+    script = ship_script(store.blob_url(bundle_key(host, commit)), client_id, commit)
+    run = run_command(
+        arm, store, target.instance_id, outputs.region, client_id, prefix, f"ship-{host}", script
+    )
+    if run.state != "Succeeded" or run.exit_code not in (0, None):
+        raise _invocation_failure(host, run)
+    window = FIRST_SHIP_WINDOW if first else SHIP_WINDOW
+    for component in target.components:
+        url = component_url(outputs, component)
+        if poll(url, window, healthy=HEALTH[component].healthy):
+            continue
+        message = f"{component} did not answer healthy at {url} within {window} s; "
+        undo = run_command(
+            arm,
+            store,
+            target.instance_id,
+            outputs.region,
+            client_id,
+            prefix,
+            f"rollback-{host}",
+            rollback_script(commit),
+        )
+        rolled_back = undo.state == "Succeeded" and undo.exit_code in (0, None)
+        log = agent_log(undo.stderr)
+        if rolled_back:
+            message += f"host {host} is back on its previous bundle"
+        else:
+            line = agent_line(undo.stderr)
+            message += f"the rollback on host {host} failed too ({undo.state})"
+            message += f": {line}" if line else ""
+        raise Failure(
+            ExitCode.TOOL_FAILED,
+            message + container_log_message(log),
+            details={
+                "component": component,
+                "host": host,
+                "url": url,
+                "rolled_back": rolled_back,
+                "container_log": log,
+            },
+        )
+    return agent_volumes(run.stderr)
+
+
+def dump_script() -> str:
+    # Run Command hands its protected parameter, VECTEN_DUMP_URLS, to the script's environment.
+    return f"set -eu\npython3 {RELEASES}/current/.vecten/ship/apply.py dump"
+
+
+def blob_sas_urls(account: str, container: str, paths: list[str], now: datetime) -> dict[str, str]:
+    """One user-delegation SAS per blob, create and write only, signed with a key the
+    operator's login obtains through Storage Blob Delegator: the setup host can write those
+    blobs and nothing else, and can neither read nor delete a dump."""
+    from azure.storage.blob import BlobSasPermissions, BlobServiceClient, generate_blob_sas
+
+    from vecten_shared import azure_clients
+
+    service = BlobServiceClient(
+        f"https://{account}.blob.core.windows.net",
+        credential=azure_clients.credential(),
+        **azure_clients.client_options(),
+    )
+    start, expiry = now - timedelta(minutes=5), now + SAS_LIFETIME
+    key = service.get_user_delegation_key(start, expiry)
+    urls = {}
+    for path in paths:
+        sas = generate_blob_sas(
+            account,
+            container,
+            path,
+            user_delegation_key=key,
+            permission=BlobSasPermissions(create=True, write=True),
+            start=start,
+            expiry=expiry,
+        )
+        urls[path] = f"https://{account}.blob.core.windows.net/{container}/{path}?{sas}"
+    return urls
+
+
+def final_dumps(
+    outputs: EnvironmentOutputs,
+    project: str,
+    env: str,
+    now: datetime,
+    backups_account: str,
+    client_id: str,
+    server_paths: dict[str, str],
+    *,
+    on_created: Callable[[str], None],
+    absent: list[str],
+) -> list[str]:
+    """Dump every database of every server still there into the backups account, through the
+    setup host; the dumps' `az://` paths. A server already gone goes to `absent`.
+
+    Refuses with exit 4, so destroy removes nothing, when the setup host does not run the
+    dump or a dump it was asked for is missing afterwards.
+    """
+    arm = Arm()
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    names: dict[str, str] = {}
+    for key in sorted(outputs.postgres):
+        server = server_paths[key]
+        if arm.get(server, SERVER_API) is None:
+            absent.append(server.rsplit("/", 1)[-1])
+            continue
+        for database in outputs.postgres[key].databases:
+            names[f"{key}-{database}.dump"] = f"{project}/{env}/{stamp}/{key}-{database}.dump"
+    if not names:
+        return []
+    urls = blob_sas_urls(backups_account, BACKUPS_CONTAINER, sorted(names.values()), now)
+    setup = outputs.setup_host
+    target = outputs.hosts[setup]
+    run = run_command(
+        arm,
+        open_blob_store(outputs.bucket),
+        target.instance_id,
+        outputs.region,
+        client_id,
+        target.components[0],
+        f"dump-{setup}",
+        dump_script(),
+        protected={"VECTEN_DUMP_URLS": json.dumps({n: urls[p] for n, p in names.items()})},
+        timeout=DUMP_TIMEOUT_SECONDS,
+    )
+    if run.state != "Succeeded" or run.exit_code not in (0, None):
+        line = agent_line(run.stderr)
+        raise Failure(
+            ExitCode.REFUSED,
+            f"the final dump on host {setup} failed ({run.state})"
+            + (f": {line}" if line else "")
+            + "; nothing was destroyed",
+            details={"host": setup, "status": run.state},
+        )
+    backups = AzureBlobStore(backups_account, BACKUPS_CONTAINER, "")
+    identifiers = []
+    for name, path in names.items():
+        identifier = f"az://{backups_account}/{BACKUPS_CONTAINER}/{path}"
+        if backups.size(path) is None:
+            raise Failure(
+                ExitCode.REFUSED,
+                f"the final dump {name} is missing from {identifier}; nothing was destroyed",
+            )
+        on_created(identifier)
+        identifiers.append(identifier)
+    return identifiers

@@ -65,6 +65,8 @@ class FakeArm(BaseAdapter):
         self.slow: dict[str, int] = {}
         self._operations: dict[str, dict] = {}
         self.page_size = 2
+        # Called with (path, body) as a run command is created, to play the VM's part.
+        self.on_run_command = None
         # Global names another tenant holds, which checkNameAvailability reports as taken.
         self.taken: set[str] = set()
         self.credential = FakeCredential()
@@ -154,6 +156,8 @@ class FakeArm(BaseAdapter):
         return _response(request, 405)
 
     def _put(self, request, path: str, key: str, body: dict):
+        if "/runcommands/" in key and self.on_run_command is not None:
+            self.on_run_command(path, body)
         existed = key in self.resources
         doc = copy.deepcopy(body)
         doc["id"] = path
@@ -228,6 +232,7 @@ class FakeArm(BaseAdapter):
 
 
 _COLLECTIONS = {
+    "runcommands",
     "dnszones",
     "roleassignments",
     "federatedidentitycredentials",

@@ -31,6 +31,27 @@ class AzureBlobStore:
         )
         return service.get_blob_client(self.container, self.prefix + key)
 
+    def blob_url(self, key: str) -> str:
+        """The blob's URL, which a holder of a role on its path reaches with its own token."""
+        from urllib.parse import quote
+
+        base = f"https://{self.account}.blob.core.windows.net/{self.container}/"
+        return base + quote(self.prefix + key)
+
+    def list(self, prefix: str) -> list[str]:
+        """The keys under `prefix`, relative to the store's own prefix."""
+        from azure.storage.blob import BlobServiceClient
+
+        service = BlobServiceClient(
+            f"https://{self.account}.blob.core.windows.net",
+            credential=azure_clients.credential(),
+            **azure_clients.client_options(),
+        )
+        names = service.get_container_client(self.container).list_blob_names(
+            name_starts_with=self.prefix + prefix
+        )
+        return [name[len(self.prefix) :] for name in names]
+
     def get(self, key: str) -> bytes | None:
         from azure.core.exceptions import ResourceNotFoundError
 
@@ -58,6 +79,17 @@ class AzureBlobStore:
         except ResourceNotFoundError as exc:
             if exc.error_code != "BlobNotFound":
                 raise
+
+    def size(self, key: str) -> int | None:
+        """The blob's size in bytes; None when it does not exist."""
+        from azure.core.exceptions import ResourceNotFoundError
+
+        try:
+            return self._blob(key).get_blob_properties().size
+        except ResourceNotFoundError as exc:
+            if exc.error_code != "BlobNotFound":
+                raise
+            return None
 
     def lease(self, key: str) -> tuple[bool, dict[str, str]] | None:
         """Whether the blob is leased, and its metadata; None when it does not exist."""

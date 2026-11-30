@@ -76,6 +76,7 @@ class FakeAzure(BaseAdapter):
         self.page_size = 2
         # (account, container) -> leased blob names; (account, container, blob) -> metadata
         self.leases: dict[tuple[str, str], set[str]] = {}
+        self.delegation_keys: list[tuple[str, object]] = []
         self.metadata: dict[tuple[str, str, str], dict[str, str]] = {}
         self.credential = FakeCredential()
 
@@ -110,10 +111,25 @@ class FakeAzure(BaseAdapter):
         return _response(request, 404)
 
     def _blob(self, request, account: str, path: str):
+        query = parse_qs(urlsplit(request.url).query)
+        if query.get("comp") == ["userdelegationkey"]:
+            self.delegation_keys.append((account, request.body))
+            body = (
+                '<?xml version="1.0" encoding="utf-8"?><UserDelegationKey>'
+                "<SignedOid>operator-oid</SignedOid><SignedTid>tenant-1</SignedTid>"
+                "<SignedStart>2026-11-30T12:00:00Z</SignedStart>"
+                "<SignedExpiry>2026-11-30T18:00:00Z</SignedExpiry>"
+                "<SignedService>b</SignedService><SignedVersion>2023-11-03</SignedVersion>"
+                "<Value>c2lnbmluZy1rZXk=</Value></UserDelegationKey>"
+            )
+            return _response(request, 200, body.encode(), {"Content-Type": "application/xml"})
         container, _, name = path.lstrip("/").partition("/")
         if (account, container) not in self.blobs:
             return _error(request, 404, "ContainerNotFound")
         blobs = self.blobs[(account, container)]
+        query = parse_qs(urlsplit(request.url).query)
+        if not name and query.get("comp") == ["list"]:
+            return self._list_blobs(request, container, blobs, query.get("prefix", [""])[0])
         if request.method == "PUT":
             body = request.body or b""
             blobs[name] = body if isinstance(body, bytes) else body.encode()
@@ -148,10 +164,34 @@ class FakeAzure(BaseAdapter):
                 "Content-Type": "application/octet-stream",
             }
             if not data:
+                # Azure refuses a range on an empty blob; the SDK then reads without one.
+                if request.headers.get("x-ms-range") or request.headers.get("Range"):
+                    return _response(
+                        request,
+                        416,
+                        b"",
+                        {"x-ms-error-code": "InvalidRange", "Content-Range": "bytes */0"},
+                    )
                 return _response(request, 200, data, headers)
             headers["Content-Range"] = f"bytes 0-{len(data) - 1}/{len(data)}"
             return _response(request, 206, data, headers)
         return _response(request, 405)
+
+    def _list_blobs(self, request, container: str, blobs: dict, prefix: str):
+        items = "".join(
+            f"<Blob><Name>{name}</Name><Properties><Creation-Time>{LAST_MODIFIED}"
+            f"</Creation-Time><Last-Modified>{LAST_MODIFIED}</Last-Modified><Etag>0x1</Etag>"
+            f"<Content-Length>{len(data)}</Content-Length><BlobType>BlockBlob</BlobType>"
+            "</Properties></Blob>"
+            for name, data in sorted(blobs.items())
+            if name.startswith(prefix)
+        )
+        body = (
+            '<?xml version="1.0" encoding="utf-8"?><EnumerationResults ContainerName="'
+            f'{container}"><Prefix>{prefix}</Prefix><Blobs>{items}</Blobs><NextMarker />'
+            "</EnumerationResults>"
+        )
+        return _response(request, 200, body.encode(), {"Content-Type": "application/xml"})
 
     def _vault(self, request, vault: str, url):
         if not request.headers.get("Authorization"):
