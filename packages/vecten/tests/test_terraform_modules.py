@@ -950,11 +950,15 @@ def test_azure_private_dns_carries_no_tags():
         assert "tags" not in body, header
 
 
-def test_azure_server_zone_and_grown_storage_are_left_to_azure():
-    # The provider replaces a server whose storage_mb falls below what auto-grow gave it.
+def test_azure_server_zone_is_left_to_azure_and_storage_never_shrinks():
+    # The provider replaces a server whose storage_mb falls below what auto-grow gave it, so the
+    # root asks for at least what `vecten deploy` read from the server, and a larger tier still
+    # grows it.
     server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
     (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
-    assert re.search(r"ignore_changes\s*=\s*\[zone, storage_mb\]", body)
+    assert re.search(r"ignore_changes\s*=\s*\[zone\]", body)
+    locals_tf = (AZURE / "locals.tf").read_text()
+    assert "lookup(var.postgres_current_storage_gb, key, 0)" in locals_tf
 
 
 def test_azure_vm_keeps_its_disk_when_user_data_changes():

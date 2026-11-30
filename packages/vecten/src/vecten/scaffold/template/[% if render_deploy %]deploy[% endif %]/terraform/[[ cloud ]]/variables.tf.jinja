@@ -93,4 +93,11 @@ variable "vault_prefix" { type = string }
 variable "storage_account_name" { type = string }
 variable "dns_zone_resource_group" { type = string }
 variable "blob_writer_role_id" { type = string }
+
+# Set by `vecten deploy` from Azure on every plan: what each existing server holds now, which
+# the module asks for at least.
+variable "postgres_current_storage_gb" {
+  type    = map(number)
+  default = {}
+}
 [%- endif %]

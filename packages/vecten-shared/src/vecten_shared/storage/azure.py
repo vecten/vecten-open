@@ -6,8 +6,10 @@ token, and the host's role assignments decide which blob paths it may touch.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from vecten_shared import azure_clients
 from vecten_shared.storage import split_prefix
@@ -102,6 +104,77 @@ class AzureBlobStore:
                 raise
             return None
         return properties.lease.state == "leased", dict(properties.metadata or {})
+
+    def exclusive(self, key: str, seconds: int, metadata: dict[str, str]) -> BlobLock:
+        return BlobLock(self, key, seconds, metadata)
+
+
+@dataclass
+class BlobLock:
+    """An exclusive lease on one blob, renewed from a thread while held, so a holder that dies
+    frees it within `seconds`. The blob carries `metadata`, which names the holder to others."""
+
+    store: AzureBlobStore
+    key: str
+    seconds: int
+    metadata: dict[str, str]
+    _lease: Any = field(default=None, init=False)
+    _stop: threading.Event = field(default_factory=threading.Event, init=False)
+    _lost: bool = field(default=False, init=False)
+    _thread: threading.Thread | None = field(default=None, init=False)
+
+    def acquire(self) -> bool:
+        """True once held; False while another holder has it."""
+        from azure.core.exceptions import HttpResponseError, ResourceExistsError
+
+        blob = self.store._blob(self.key)
+        try:
+            blob.upload_blob(b"", overwrite=False)
+        except ResourceExistsError:
+            pass
+        except HttpResponseError as exc:
+            # Azure answers a create over a leased blob with LeaseIdMissing, not as existing.
+            if exc.error_code != "LeaseIdMissing":
+                raise
+        try:
+            self._lease = blob.acquire_lease(lease_duration=self.seconds)
+        except HttpResponseError as exc:
+            if exc.status_code == 409:
+                return False
+            raise
+        blob.set_blob_metadata(self.metadata, lease=self._lease)
+        self._thread = threading.Thread(target=self._renew, daemon=True)
+        self._thread.start()
+        return True
+
+    def _renew(self) -> None:
+        from azure.core.exceptions import AzureError
+
+        while not self._stop.wait(self.seconds / 3):
+            try:
+                self._lease.renew()
+            except AzureError:
+                self._lost = True
+                return
+
+    def holder(self) -> dict[str, str]:
+        """The metadata the current holder set; empty when the blob has none."""
+        found = self.store.lease(self.key)
+        return found[1] if found else {}
+
+    def release(self) -> bool:
+        """Release the lease; False when it lapsed while held, so another holder may have
+        taken it meanwhile. A release Azure refuses leaves a lease that expires on its own."""
+        from azure.core.exceptions import AzureError
+
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        try:
+            self._lease.release()
+        except AzureError:
+            self._lost = True
+        return not self._lost
 
 
 def open_blob_store(url: str) -> AzureBlobStore:

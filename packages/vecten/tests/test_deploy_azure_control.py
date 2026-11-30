@@ -171,6 +171,15 @@ CLOUD_IDS = {
 }
 
 
+READ_CURRENT_STORAGE = AzureControlPlane._current_storage_gb
+
+
+@pytest.fixture(autouse=True)
+def _no_storage_lookup(monkeypatch):
+    # Most tests here plan without fakes of Azure; the one that reads the servers calls it.
+    monkeypatch.setattr(AzureControlPlane, "_current_storage_gb", lambda self: {})
+
+
 def _project_with_root(tmp_path: Path) -> AzureControlPlane:
     _bootstrapped(tmp_path, CLOUD_IDS)
     root = tmp_path / "deploy" / "terraform" / "azure"
@@ -189,6 +198,7 @@ def test_cloud_root_takes_the_bootstrap_names(tmp_path):
         "dns_zone_resource_group": "dns",
         "blob_writer_role_id": f"/subscriptions/{SUB}/providers/Microsoft.Authorization"
         "/roleDefinitions/00000000-0000-0000-0000-0000000000ff",
+        "postgres_current_storage_gb": "{}",
     }
 
 
@@ -560,10 +570,15 @@ def test_an_admin_secret_that_is_not_set_says_so(applied):
     assert "SETUP_STATE_ADMIN_PASSWORD is not set" in exc.value.message
 
 
-def test_a_server_whose_network_reads_null_is_not_open(applied):
+@pytest.mark.parametrize("network", [None, {}, {"publicNetworkAccess": "Unknown"}])
+def test_a_server_whose_public_access_reads_unknown_refuses_before_any_password(applied, network):
     plane, outputs, arm, _ = applied
-    arm.get(f"{SERVERS}/vecten-acme-prod-state-abcdef")["properties"]["network"] = None
-    plane.after_cloud_apply(outputs)
+    arm.get(f"{SERVERS}/vecten-acme-prod-state-abcdef")["properties"]["network"] = network
+    with pytest.raises(Failure) as exc:
+        plane.after_cloud_apply(outputs)
+    assert exc.value.code == ExitCode.REFUSED
+    assert "vecten-acme-prod-state-abcdef" in exc.value.message
+    assert [c for c in arm.calls if c[0] == "PATCH"] == []
 
 
 def test_a_missing_state_container_is_an_error_not_an_absent_lock(tmp_path, monkeypatch):
@@ -634,3 +649,43 @@ def test_final_snapshots_are_the_setup_hosts_dumps(applied, monkeypatch):
         "state": f"{SERVERS}/vecten-acme-prod-state-abcdef",
         "warehouse": f"{SERVERS}/vecten-acme-prod-warehouse-abcdef",
     }
+
+
+def test_an_environment_ending_in_state_is_refused(tmp_path):
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "qa-state")
+    assert exc.value.code == ExitCode.USAGE and "-state" in exc.value.message
+
+
+def test_the_operators_listing_reports_a_vault_that_refuses_it(tmp_path, monkeypatch):
+    shared = Path(__file__).parents[2] / "vecten-shared" / "tests" / "azure_fakes.py"
+    spec = importlib.util.spec_from_file_location("vecten_shared_tests_azure_fakes", shared)
+    fakes_kv = sys.modules.get("vecten_shared_tests_azure_fakes")
+    if fakes_kv is None:
+        fakes_kv = importlib.util.module_from_spec(spec)
+        sys.modules["vecten_shared_tests_azure_fakes"] = fakes_kv
+        spec.loader.exec_module(fakes_kv)
+    fake = fakes_kv.FakeAzure().install(monkeypatch)
+    for scope in ("platform", "mcp", "deploy", "admin", "setup"):
+        fake.vaults[f"kvrecorded0001-{scope}"] = {}
+    fake.forbidden = {"kvrecorded0001-admin"}
+    _bootstrapped(tmp_path, {"vault_prefix": "kvrecorded0001"})
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "prod").list_secrets()
+    assert exc.value.code == ExitCode.TOOL_FAILED and "GetSecrets" in exc.value.message
+
+
+def test_the_cloud_root_asks_for_at_least_what_each_server_holds(applied):
+    plane, outputs, arm, _ = applied
+    arm.get(f"{SERVERS}/vecten-acme-prod-warehouse-abcdef")["properties"]["storage"] = {
+        "storageSizeGB": 512
+    }
+    assert READ_CURRENT_STORAGE(plane) == {"warehouse": 512}
+    arm.resources.pop(f"{SERVERS}/vecten-acme-prod-warehouse-abcdef".lower())
+    assert READ_CURRENT_STORAGE(plane) == {}
+
+
+def test_the_cloud_root_takes_the_current_storage_as_a_var(tmp_path, monkeypatch):
+    monkeypatch.setattr(AzureControlPlane, "_current_storage_gb", lambda self: {"state": 64})
+    (root,) = _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert dict(root.extra_vars)["postgres_current_storage_gb"] == '{"state":64}'
