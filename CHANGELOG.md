@@ -10,6 +10,13 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - Each release gets a GitHub Release page with its changelog section, the install command and
   the image references. Release candidates get none.
 
+### Fixed
+
+- A sign-in the MCP gate began, finished after the server restarted without the gate, answers
+  the usual "start again from your client" page instead of a server error.
+- An extension tool that asks the client for input keeps its request; definition notices wait
+  for an ordinary result instead of being marked delivered and lost.
+
 ## [0.1.2] - 2026-11-26
 
 ### Added
