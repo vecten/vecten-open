@@ -14,9 +14,10 @@ locals {
     "platform/dbt/built_relations.json",
   ]
 
-  # Every blob action only under the prefix, and a listing only with a prefix under it; a
-  # listing names no blob path, so it is bound by the prefix its request names.
-  prefix_condition = { for c in local.components : c => trimspace(<<-EOT
+  # Every blob action only under the host's prefixes, and a listing only with a prefix under
+  # one; a listing names no blob path, so it is bound by the prefix its request names. Azure
+  # takes one assignment per scope, role and principal, so a host's prefixes share one.
+  prefix_condition = { for h, cs in local.host_components : h => trimspace(<<-EOT
     (
      (
       !(${local.read_blob})
@@ -24,7 +25,7 @@ locals {
      )
      OR
      (
-      ${local.blob_path} StringStartsWith '${c}/'
+      ${join(" OR ", [for c in cs : "${local.blob_path} StringStartsWith '${c}/'"])}
      )
     )
     AND
@@ -34,7 +35,7 @@ locals {
      )
      OR
      (
-      @Request[${local.blob}:prefix] StringStartsWith '${c}/'
+      ${join(" OR ", [for c in cs : "@Request[${local.blob}:prefix] StringStartsWith '${c}/'"])}
      )
     )
   EOT
@@ -62,17 +63,17 @@ locals {
       # Storage Blob Data Contributor would also grant deleting and reconfiguring the container,
       # control-plane actions a condition cannot limit; the writer role holds blob data
       # actions only.
-      { for c in cs : "${h}/blob/${c}" => {
-        host = h, role = var.blob_writer_role_id, scope = local.container_id, condition = local.prefix_condition[c]
+      { "${h}/blob" = {
+        host = h, role = var.blob_writer_role_id, scope = local.container_id, condition = local.prefix_condition[h]
       } },
-      { "${h}/bundles" = {
-        host      = h, role = "Storage Blob Data Reader", scope = local.container_id,
-        condition = "${local.blob_path} StringStartsWith 'bundles/${h}/'"
+      # Its bundles, and for the MCP host the dbt records, in one assignment for the same reason.
+      { "${h}/read" = {
+        host = h, role = "Storage Blob Data Reader", scope = local.container_id,
+        condition = join(" OR ", concat(
+          ["(${local.blob_path} StringStartsWith 'bundles/${h}/')"],
+          contains(cs, "mcp") ? [for r in local.dbt_records : "(${local.blob_path} StringEquals '${r}')"] : [],
+        ))
       } },
-      contains(cs, "mcp") ? { "${h}/dbt" = {
-        host      = h, role = "Storage Blob Data Reader", scope = local.container_id,
-        condition = join(" OR ", [for r in local.dbt_records : "(${local.blob_path} StringEquals '${r}')"])
-      } } : {},
       { for n in local.officer_secrets[h] : "${h}/secret/${n}" => {
         host = h, role = "Key Vault Secrets Officer", scope = local.shell_ids[n], condition = null
       } },
