@@ -58,10 +58,12 @@ RECREATE_NAME = "recreate-pending"
 WATCH_CONFIG = Path("/etc/vecten/watch.json")
 AGENT_COPY = Path("/opt/vecten/agent/apply.py")
 # Amazon Linux's docker package reads plugins from libexec; Ubuntu's docker.io does not ship
-# the Compose and buildx plugins there, so the Scaleway user data installs them under local.
+# the Compose and buildx plugins there, so the Scaleway and Azure user data install them under
+# local.
 PLUGIN_DIRS = {
     "aws": "/usr/libexec/docker/cli-plugins",
     "scaleway": "/usr/local/lib/docker/cli-plugins",
+    "azure": "/usr/local/lib/docker/cli-plugins",
 }
 COMPOSE_PLUGIN = "docker-compose"
 BUILDX_PLUGIN = "docker-buildx"
@@ -113,7 +115,14 @@ _AREA = re.compile(r"[a-z][a-z0-9]{0,56}")
 WATCH_KEYS = ("host", "components", "bucket", "region", "project_id", "secret_prefix")
 
 # Each cloud's instance metadata address, where an instance role or user data is served.
-METADATA_ADDRESSES = {"aws": "169.254.169.254", "scaleway": "169.254.42.42"}
+METADATA_ADDRESSES = {
+    "aws": "169.254.169.254",
+    "scaleway": "169.254.42.42",
+    "azure": "169.254.169.254",
+}
+# Further addresses a cloud serves its VMs from: Azure's host endpoint carries the VM agent's
+# and the extensions' own traffic, which no service container has reason to reach.
+HOST_ENDPOINTS = {"azure": ("168.63.129.16",)}
 # A Linux interface name; it is an iptables argument, so it may not start with `-`.
 _INTERFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 # Bounded, so a stuck holder of the xtables lock fails the step by name instead of hanging it.
@@ -150,6 +159,11 @@ SECRET_PAGE_SIZE = 100
 # Scaleway's own name for "the newest version that is not disabled".
 CURRENT_REVISION = "latest_enabled"
 HTTP_TIMEOUT_SECONDS = 60
+AZURE_IMDS_TOKEN = "http://169.254.169.254/metadata/identity/oauth2/token"
+AZURE_TOKEN_MARGIN_SECONDS = 300
+AZURE_STORAGE_VERSION = "2023-11-03"
+# The content type Terraform gives a secret it creates for a VM to fill.
+AZURE_UNSET = "vecten/unset"
 STATUS_ATTEMPTS = 3
 STATUS_RETRY_SECONDS = 5
 SHIP_LINE_MAX = 300
@@ -793,6 +807,141 @@ class ScalewayBackend(Backend):
             raise AgentError(f"writing s3://{self.bucket}/{key} answered HTTP {status}")
 
 
+def azure_secret_name(name: str) -> str:
+    """The Key Vault name of a logical secret: `_` becomes `-`, the only punctuation Key Vault
+    allows, as `vecten_shared.provider.azure` maps it."""
+    return name.replace("_", "-")
+
+
+def _azure_error(raw: bytes) -> str:
+    """Azure's error `code`, never its message, which can quote the request."""
+    try:
+        doc = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    error = doc.get("error") if isinstance(doc, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return f" {code}" if isinstance(code, str) and _PLAIN_TYPE.fullmatch(code) else ""
+
+
+class AzureBackend(Backend):
+    """Key Vault and Blob Storage over REST, signed with the host's user-assigned identity.
+
+    Tokens come from the instance metadata service for the identity `client_id` names. A
+    logical name `NAME` of scope `s` is the secret `NAME` with `-` for `_` in the vault
+    `<prefix>-<s>`. Terraform creates each secret a VM writes as a placeholder whose content
+    type marks it unset, because a role on one secret needs the secret to exist.
+    """
+
+    VAULT = "https://vault.azure.net"
+    STORAGE = "https://storage.azure.com/"
+
+    def __init__(self, vault_prefix: str, bucket: str, client_id: str, http: Http | None = None):
+        account, _, container = bucket[len("az://") :].partition("/")
+        if not bucket.startswith("az://") or not account or not container:
+            raise AgentError(f"bucket {bucket!r} is not az://<account>/<container>")
+        self.vault_prefix = vault_prefix
+        self.bucket = bucket
+        self.blob_root = f"https://{account}.blob.core.windows.net/{container}/"
+        self.client_id = client_id
+        self._http = http
+        self._tokens: dict[str, tuple[str, float]] = {}
+
+    def _send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None = None
+    ) -> tuple[int, bytes]:
+        send = self._http if self._http is not None else _module_http
+        return send(method, url, headers, body)
+
+    def token(self, resource: str) -> str:
+        cached = self._tokens.get(resource)
+        if cached is not None and time.time() < cached[1] - AZURE_TOKEN_MARGIN_SECONDS:
+            return cached[0]
+        query = urllib.parse.urlencode(
+            {"api-version": "2018-02-01", "resource": resource, "client_id": self.client_id}
+        )
+        status, raw = self._send("GET", f"{AZURE_IMDS_TOKEN}?{query}", {"Metadata": "true"})
+        try:
+            doc = json.loads(raw) if status == 200 else None
+            token, expires = doc["access_token"], float(doc["expires_on"])
+        except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+            raise AgentError(
+                f"the instance metadata service gave no token for {resource} (HTTP {status})"
+            ) from None
+        self._tokens[resource] = (token, expires)
+        return token
+
+    def _vault_url(self, name: str) -> str:
+        vault = f"{self.vault_prefix}-{scope_for(name)}"
+        stored = urllib.parse.quote(azure_secret_name(name), safe="")
+        return f"https://{vault}.vault.azure.net/secrets/{stored}?api-version=7.4"
+
+    def describe(self, name: str) -> str:
+        return f"{self.vault_prefix}-{scope_for(name)}/{azure_secret_name(name)}"
+
+    def grant_steps(self, env: str) -> str:
+        # Terraform creates the placeholder and the host's role on it.
+        return f"run `vecten deploy --env {env}`"
+
+    def _failure(self, operation: str, subject: str, status: int, raw: bytes) -> AgentError:
+        message = f"Key Vault {operation} for {subject} answered HTTP {status}{_azure_error(raw)}"
+        return UngrantedSecretError(message) if status == 403 else AgentError(message)
+
+    def read_secret(self, name: str) -> str | None:
+        headers = {"Authorization": f"Bearer {self.token(self.VAULT)}"}
+        status, raw = self._send("GET", self._vault_url(name), headers)
+        if status == 404:
+            return None
+        if status != 200:
+            raise self._failure("GetSecret", self.describe(name), status, raw)
+        try:
+            doc = json.loads(raw)
+            value, kind = doc["value"], doc.get("contentType")
+        except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+            raise AgentError(f"{self.describe(name)} holds no text value") from None
+        if kind == AZURE_UNSET or not isinstance(value, str):
+            return None
+        return value
+
+    def read_reference(self, reference: str) -> str | None:
+        # The outputs name an admin secret by its logical name.
+        return self.read_secret(reference)
+
+    def add_secret_version(self, name: str, value: str) -> None:
+        headers = {
+            "Authorization": f"Bearer {self.token(self.VAULT)}",
+            "Content-Type": "application/json",
+        }
+        body = json.dumps({"value": value}).encode()
+        status, raw = self._send("PUT", self._vault_url(name), headers, body)
+        if status not in (200, 201):
+            raise self._failure("SetSecret", self.describe(name), status, raw)
+
+    def _blob_headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token(self.STORAGE)}",
+            "x-ms-version": AZURE_STORAGE_VERSION,
+        }
+
+    def get_object(self, key: str) -> bytes | None:
+        url = self.blob_root + urllib.parse.quote(key)
+        status, raw = self._send("GET", url, self._blob_headers())
+        if status == 200:
+            return raw
+        # A host may list its own prefixes, so a missing blob answers 404 rather than 403.
+        if status == 404:
+            return None
+        raise AgentError(f"reading {self.bucket}/{key} answered HTTP {status}")
+
+    def put_object(self, key: str, data: bytes) -> None:
+        url = self.blob_root + urllib.parse.quote(key)
+        headers = {**self._blob_headers(), "x-ms-blob-type": "BlockBlob"}
+        headers["Content-Type"] = "application/octet-stream"
+        status, _ = self._send("PUT", url, headers, data)
+        if status not in (200, 201):
+            raise AgentError(f"writing {self.bucket}/{key} answered HTTP {status}")
+
+
 def parse_key(text: str, source: str) -> tuple[str, str]:
     """`<access key>:<secret key>`; a malformed value is named by `source`, never quoted."""
     access, _, secret = text.strip().partition(":")
@@ -827,6 +976,11 @@ def backend_for(host: dict, run: Run, http: Http | None = None) -> Backend:
             host["bucket"],
             http,
         )
+    if cloud == "azure":
+        client_id = host.get("client_id")
+        if not client_id:
+            raise AgentError("host.json names no client_id, the identity an Azure host signs with")
+        return AzureBackend(host["secret_prefix"], host["bucket"], client_id, http)
     raise AgentError(f"host.json names cloud {cloud!r}, which this agent has no backend for")
 
 
@@ -947,6 +1101,25 @@ def stack_env(host: dict, key: tuple[str, str] | None = None) -> dict[str, str]:
         "VECTEN_MCP_POOL_CAP": str(host["mcp_pool_cap"]),
         "AIRFLOW_ADMIN_USER": AIRFLOW_ADMIN_USER,
     }
+    if host["cloud"] == "azure":
+        # The containers sign with the host's identity, which the instance metadata service
+        # serves them; Airflow's Blob log handler takes its client ID from the connection.
+        account, _, container = bucket[len("az://") :].partition("/")
+        client_id = host.get("client_id") or ""
+        connection = {
+            "conn_type": "wasb",
+            "host": f"https://{account}.blob.core.windows.net",
+            "extra": {"managed_identity_client_id": client_id},
+        }
+        env.update(
+            {
+                "VECTEN_ARTIFACT_URL": f"{bucket}/platform/",
+                "AIRFLOW_REMOTE_BASE_LOG_FOLDER": "wasb://platform/logs",
+                "AIRFLOW_REMOTE_LOG_CONTAINER": container,
+                "AZURE_CLIENT_ID": client_id,
+                "AIRFLOW_CONN_WASB_DEFAULT": json.dumps(connection),
+            }
+        )
     if host["cloud"] == "scaleway":
         if key is None:
             raise AgentError("a Scaleway stack needs the VM's key")
@@ -990,18 +1163,19 @@ def isolate_services(host: dict, run: Run, create_chain: bool = False) -> None:
     address = METADATA_ADDRESSES.get(host["cloud"])
     if address is None:
         raise AgentError(f"no metadata address known for cloud {host['cloud']!r}")
-    rule = ["DOCKER-USER", "-i", bridge, "-d", address, "-j", "DROP"]
     iptables = ["iptables", "-w", XTABLES_WAIT_SECONDS]
     if create_chain:
         # Fails harmlessly when the chain exists.
         run([*iptables, "-N", "DOCKER-USER"])
-    if run([*iptables, "-C", *rule]).returncode == 0:
-        return
-    result = run([*iptables, "-I", *rule])
-    if result.returncode != 0:
-        raise AgentError(
-            f"inserting the DOCKER-USER rule for {bridge} failed (exit {result.returncode})"
-        )
+    for target in (address, *HOST_ENDPOINTS.get(host["cloud"], ())):
+        rule = ["DOCKER-USER", "-i", bridge, "-d", target, "-j", "DROP"]
+        if run([*iptables, "-C", *rule]).returncode == 0:
+            continue
+        result = run([*iptables, "-I", *rule])
+        if result.returncode != 0:
+            raise AgentError(
+                f"inserting the DOCKER-USER rule for {bridge} failed (exit {result.returncode})"
+            )
 
 
 def _replace_file(path: Path, data: bytes, mode: int) -> None:
