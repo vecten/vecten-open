@@ -122,7 +122,6 @@ def test_bootstrap_env_hands_bootstrap_the_target(tmp_path, monkeypatch):
     ("member", "args"),
     [
         ("ship_hosts", (None, None, "prod", None, "c1")),
-        ("require_admin_access", ()),
     ],
 )
 def test_members_still_to_come_refuse(tmp_path, member, args):
@@ -506,4 +505,41 @@ def test_nothing_to_lift_and_nothing_to_clear(applied):
     plane.check_refresh_safe()
     plane.before_cloud_apply()
     assert plane.lift_protection(None, root, ["x"], checked=set(), absent=[]) is root
+    assert len(arm.calls) == before
+
+
+def test_admin_access_needs_the_public_opt_in(applied, monkeypatch):
+    plane, _, _, _ = applied
+    with pytest.raises(Failure) as exc:
+        plane.require_admin_access()
+    assert exc.value.code == ExitCode.REFUSED and "database_public_cidrs" in exc.value.message
+    monkeypatch.setattr(
+        azure_pkg.control,
+        "check_tfvars",
+        lambda root, config, env: {"database_public_cidrs": ["203.0.113.7/32"]},
+    )
+    plane.require_admin_access()
+
+
+def test_master_credential_reads_the_admin_secret(applied):
+    plane, outputs, _, _ = applied
+    assert plane.master_credential(outputs.postgres["warehouse"]) == (
+        "vecten_admin",
+        "warehouse-pw",
+    )
+
+
+def test_admin_connection_verifies_the_server_name_against_public_roots(applied):
+    import certifi
+
+    plane, outputs, arm, _ = applied
+    instance = outputs.postgres["warehouse"]
+    before = len(arm.calls)
+    with plane.admin_connection(outputs, instance) as settings:
+        assert settings == {
+            "host": "vecten-acme-prod-warehouse-abcdef.postgres.database.azure.com",
+            "port": 5432,
+            "sslmode": "verify-full",
+            "sslrootcert": certifi.where(),
+        }
     assert len(arm.calls) == before

@@ -12,7 +12,8 @@ import binascii
 import json
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -421,6 +422,40 @@ class AzureControlPlane(AzureRuntimeProvider):
         their only guard on destroy."""
         return root
 
+    # --- add-admin ----------------------------------------------------------------------------
+
+    def require_admin_access(self) -> None:
+        """Refuse unless tfvars opens the servers' public endpoint: Azure's tunnel service,
+        Bastion, is billed per environment, and Run Command carries no stream."""
+        values = check_tfvars(self.project_root, self.config(), self.env)
+        if not values.get(PUBLIC_CIDRS):
+            raise Failure(
+                ExitCode.REFUSED,
+                f"vecten user add-admin reaches the warehouse over its public endpoint, which "
+                f"deploy/envs/{self.env}.tfvars does not open: set {PUBLIC_CIDRS} to the "
+                f'addresses you connect from (for example ["203.0.113.7/32"]), run '
+                f"`vecten deploy --env {self.env}`, then retry",
+            )
+
+    def master_credential(self, instance: PostgresOutput) -> tuple[str, str]:
+        return self._admin_credential(instance)
+
+    @contextmanager
+    def admin_connection(
+        self, outputs: EnvironmentOutputs, instance: PostgresOutput
+    ) -> Iterator[dict[str, Any]]:
+        """The server's own name, which resolves to its public endpoint outside the network,
+        verified with its name and chain against public roots: Azure's server certificates
+        chain to DigiCert Global Root G2 (spike S1), which certifi carries."""
+        import certifi
+
+        yield {
+            "host": instance.host,
+            "port": instance.port,
+            "sslmode": "verify-full",
+            "sslrootcert": certifi.where(),
+        }
+
     # --- built in the next pull requests -------------------------------------------------------
 
     def _not_yet(self, member: str) -> NoReturn:
@@ -433,15 +468,6 @@ class AzureControlPlane(AzureRuntimeProvider):
 
     def final_snapshots(self, *args: Any, **kwargs: Any) -> list[str]:
         self._not_yet("destroy")
-
-    def require_admin_access(self) -> None:
-        self._not_yet("user add-admin")
-
-    def master_credential(self, instance: Any) -> tuple[str, str]:
-        self._not_yet("user add-admin")
-
-    def admin_connection(self, outputs: Any, instance: Any) -> Any:
-        self._not_yet("user add-admin")
 
     def secret_id(self, name: str) -> str:
         return f"{self._vault_prefix()}-{scope_for(name)}/{azure_secret_name(name)}"
