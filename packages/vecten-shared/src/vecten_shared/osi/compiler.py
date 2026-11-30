@@ -163,6 +163,7 @@ class Compiler:
             raise ValueError("field name must be a string")
         parts = value.split(".")
         home, name = parts if len(parts) == 2 else (self.home, value)
+        assert home is not None, "fields resolve only after _compile picks the home dataset"
         if (home + "." + name).casefold() in self.denied:
             raise Refusal("unknown_field", {"field": value})
         fields = self.model.fields(home) if home in self.model.datasets else {}

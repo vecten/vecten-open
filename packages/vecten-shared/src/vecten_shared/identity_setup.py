@@ -382,8 +382,12 @@ FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname IN ('cor
             + f"SELECT set_config('vecten.source_layer_areas', '{areas}', false);\n"
             + postgres_access_helpers()
         )
-    account = names.account if names is not None else None
-    if kind != "snowflake" or not account or not re.fullmatch(r"[A-Za-z0-9_.-]+", account):
+    if (
+        kind != "snowflake"
+        or names is None
+        or not names.account
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", names.account)
+    ):
         raise ValueError("Snowflake setup needs an account locator")
     if public_key is not None and not re.fullmatch(r"[A-Za-z0-9+/=]+", public_key):
         raise ValueError("invalid provisioner public key")
