@@ -1,3 +1,7 @@
+import importlib.util
+import sys
+from pathlib import Path
+
 import boto3
 import pytest
 from moto import mock_aws
@@ -65,3 +69,81 @@ def test_unknown_scheme_names_both(url):
 )
 def test_split_prefix(path, prefix):
     assert split_prefix(path) == prefix
+
+
+def _load_fakes():
+    # Every package's test directory is a package named `tests`, so a relative import
+    # resolves against whichever one pytest imported first; load the helper by path.
+    name = "vecten_shared_tests_azure_fakes"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("azure_fakes.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+azure_fakes = _load_fakes()
+
+
+@pytest.fixture
+def azure(monkeypatch):
+    fake = azure_fakes.FakeAzure().install(monkeypatch)
+    fake.container("acct", "env")
+    return fake
+
+
+def test_blob_store_round_trips_under_its_prefix(azure):
+    store = open_store("az://acct/env/platform/")
+    assert store.get("dbt/built_commit") is None
+    store.put("dbt/built_commit", b"c1\n")
+    assert azure.container("acct", "env") == {"platform/dbt/built_commit": b"c1\n"}
+    assert store.get("dbt/built_commit") == b"c1\n"
+    method, url, auth = next(call for call in azure.calls if call[0] == "PUT")
+    assert url == "https://acct.blob.core.windows.net/env/platform/dbt/built_commit"
+    assert auth == f"Bearer {azure_fakes.TOKEN}"
+    assert set(azure.credential.scopes) == {"https://storage.azure.com/.default"}
+
+
+@pytest.mark.parametrize(("url", "name"), [("az://acct/env", "k"), ("az://acct/env/a/b", "a/b/k")])
+def test_blob_prefix_is_normalised(azure, url, name):
+    open_store(url).put("k", b"x")
+    assert azure.container("acct", "env") == {name: b"x"}
+
+
+def test_a_missing_container_raises(azure):
+    from azure.core.exceptions import ResourceNotFoundError
+
+    with pytest.raises(ResourceNotFoundError) as exc:
+        open_store("az://acct/elsewhere/platform/").get("k")
+    assert exc.value.error_code == "ContainerNotFound"
+
+
+def test_any_other_blob_error_raises(azure):
+    from azure.core.exceptions import HttpResponseError
+
+    azure.fail = (403, "AuthorizationPermissionMismatch", "")
+    with pytest.raises(HttpResponseError):
+        open_store("az://acct/env/platform/").get("k")
+
+
+@pytest.mark.parametrize("url", ["az://acct", "az://acct/", "az:///env", "az://"])
+def test_an_az_url_without_account_or_container_is_refused(azure, url):
+    with pytest.raises(ValueError) as exc:
+        open_store(url)
+    assert "az://<account>/<container>" in str(exc.value)
+    assert azure.calls == []
+
+
+def test_azure_reason_names_type_and_code_only():
+    from azure.core.exceptions import HttpResponseError
+
+    from vecten_shared.azure_clients import azure_reason
+
+    exc = HttpResponseError(message="value s3cr3t was refused")
+    exc.error_code = "BadParameter"
+    assert azure_reason(exc) == "HttpResponseError BadParameter"
+    exc.error_code = "not a code: s3cr3t"
+    assert azure_reason(exc) == "HttpResponseError"

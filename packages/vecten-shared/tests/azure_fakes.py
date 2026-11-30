@@ -1,0 +1,194 @@
+"""Azure Blob Storage and Key Vault in process, behind the real SDK clients.
+
+`FakeAzure` is a `requests` adapter. Mounted on the session of a real `RequestsTransport`, it
+answers what the SDKs send, so every request the code makes goes through the SDK's own
+pipeline, signing included, before it reaches the fake.
+"""
+
+from __future__ import annotations
+
+import email.utils
+import io
+import json
+import re
+from dataclasses import dataclass, field
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import pytest
+import requests
+from requests.adapters import BaseAdapter
+from requests.structures import CaseInsensitiveDict
+
+TOKEN = "fake-azure-token"
+TENANT = "00000000-0000-0000-0000-000000000000"
+LAST_MODIFIED = email.utils.formatdate(0, usegmt=True)
+_BLOB_HOST = re.compile(r"(?P<account>[a-z0-9]+)\.blob\.core\.windows\.net")
+_VAULT_HOST = re.compile(r"(?P<vault>[A-Za-z0-9-]+)\.vault\.azure\.net")
+
+
+@dataclass
+class FakeCredential:
+    scopes: list[str] = field(default_factory=list)
+
+    def get_token(self, *scopes, **kwargs):
+        from azure.core.credentials import AccessToken
+
+        self.scopes.extend(scopes)
+        return AccessToken(TOKEN, 2**31 - 1)
+
+
+def _response(request, status: int, body: bytes = b"", headers: dict | None = None):
+    response = requests.Response()
+    response.status_code = status
+    response.headers = CaseInsensitiveDict(headers or {})
+    response.headers.setdefault("Content-Length", str(len(body)))
+    response._content = body
+    response._content_consumed = True
+    response.raw = io.BytesIO(body)
+    response.request = request
+    response.url = request.url
+    response.reason = "fake"
+    return response
+
+
+def _error(request, status: int, code: str, message: str = "") -> requests.Response:
+    # Azure always sends a message; the SDK builds its own from it.
+    message = message or f"{code} (fake)"
+    body = f"<?xml version='1.0'?><Error><Code>{code}</Code><Message>{message}</Message></Error>"
+    return _response(
+        request,
+        status,
+        body.encode(),
+        {"x-ms-error-code": code, "Content-Type": "application/xml"},
+    )
+
+
+class FakeAzure(BaseAdapter):
+    def __init__(self) -> None:
+        super().__init__()
+        # (account, container) -> {blob name: bytes}
+        self.blobs: dict[tuple[str, str], dict[str, bytes]] = {}
+        # vault name -> {secret name: [values, oldest first]}
+        self.vaults: dict[str, dict[str, list[str]]] = {}
+        self.calls: list[tuple[str, str, str | None]] = []
+        # status, error code and message every request answers with, when set
+        self.fail: tuple[int, str, str] | None = None
+        self.page_size = 2
+        self.credential = FakeCredential()
+
+    def container(self, account: str, container: str) -> dict[str, bytes]:
+        return self.blobs.setdefault((account, container), {})
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeAzure:
+        from azure.core.pipeline.transport import RequestsTransport
+
+        from vecten_shared import azure_clients
+
+        session = requests.Session()
+        session.mount("https://", self)
+        transport = RequestsTransport(session=session, session_owner=False)
+        monkeypatch.setattr(azure_clients, "TRANSPORT", transport)
+        monkeypatch.setattr(azure_clients, "credential", lambda: self.credential)
+        return self
+
+    def close(self) -> None:
+        pass
+
+    def send(self, request, **kwargs):
+        url = urlsplit(request.url)
+        auth = request.headers.get("Authorization")
+        self.calls.append((request.method, f"{url.scheme}://{url.netloc}{url.path}", auth))
+        if blob := _BLOB_HOST.fullmatch(url.hostname or ""):
+            if self.fail:
+                return _error(request, *self.fail)
+            return self._blob(request, blob["account"], unquote(url.path))
+        if vault := _VAULT_HOST.fullmatch(url.hostname or ""):
+            return self._vault(request, vault["vault"], url)
+        return _response(request, 404)
+
+    def _blob(self, request, account: str, path: str):
+        container, _, name = path.lstrip("/").partition("/")
+        if (account, container) not in self.blobs:
+            return _error(request, 404, "ContainerNotFound")
+        blobs = self.blobs[(account, container)]
+        if request.method == "PUT":
+            body = request.body or b""
+            blobs[name] = body if isinstance(body, bytes) else body.encode()
+            return _response(request, 201, headers={"ETag": '"1"', "Last-Modified": LAST_MODIFIED})
+        if request.method == "GET":
+            if name not in blobs:
+                return _error(request, 404, "BlobNotFound")
+            data = blobs[name]
+            headers = {
+                "ETag": '"1"',
+                "Last-Modified": LAST_MODIFIED,
+                "x-ms-blob-type": "BlockBlob",
+                "Content-Type": "application/octet-stream",
+            }
+            if not data:
+                return _response(request, 200, data, headers)
+            headers["Content-Range"] = f"bytes 0-{len(data) - 1}/{len(data)}"
+            return _response(request, 206, data, headers)
+        return _response(request, 405)
+
+    def _vault(self, request, vault: str, url):
+        if not request.headers.get("Authorization"):
+            challenge = (
+                f'Bearer authorization="https://login.microsoftonline.com/{TENANT}", '
+                'resource="https://vault.azure.net"'
+            )
+            return _response(request, 401, headers={"WWW-Authenticate": challenge})
+        if self.fail:
+            status, code, message = self.fail
+            body = json.dumps({"error": {"code": code, "message": message}}).encode()
+            return _response(request, status, body, {"Content-Type": "application/json"})
+        secrets = self.vaults.get(vault)
+        if secrets is None:
+            return self._kv_error(request, 404, "VaultNotFound")
+        parts = [part for part in url.path.split("/") if part]
+        if parts == ["secrets"] and request.method == "GET":
+            return self._list(request, vault, secrets, url)
+        if len(parts) >= 2 and parts[0] == "secrets":
+            name = parts[1]
+            if request.method == "PUT":
+                value = json.loads(request.body)["value"]
+                secrets.setdefault(name, []).append(value)
+                return self._bundle(request, vault, name, value)
+            if request.method == "GET":
+                if not secrets.get(name):
+                    return self._kv_error(request, 404, "SecretNotFound")
+                return self._bundle(request, vault, name, secrets[name][-1])
+        return _response(request, 405)
+
+    def _kv_error(self, request, status: int, code: str):
+        body = json.dumps({"error": {"code": code, "message": f"{code} (fake)"}}).encode()
+        return _response(request, status, body, {"Content-Type": "application/json"})
+
+    def _bundle(self, request, vault: str, name: str, value: str):
+        doc = {
+            "value": value,
+            "id": f"https://{vault}.vault.azure.net/secrets/{name}/1",
+            "attributes": {"enabled": True},
+        }
+        return _response(
+            request, 200, json.dumps(doc).encode(), {"Content-Type": "application/json"}
+        )
+
+    def _list(self, request, vault: str, secrets: dict, url):
+        names = sorted(secrets)
+        start = int(parse_qs(url.query).get("skip", ["0"])[0])
+        page = names[start : start + self.page_size]
+        doc: dict = {
+            "value": [
+                {"id": f"https://{vault}.vault.azure.net/secrets/{name}", "attributes": {}}
+                for name in page
+            ]
+        }
+        if start + self.page_size < len(names):
+            doc["nextLink"] = (
+                f"https://{vault}.vault.azure.net/secrets?api-version=7.6"
+                f"&skip={start + self.page_size}"
+            )
+        return _response(
+            request, 200, json.dumps(doc).encode(), {"Content-Type": "application/json"}
+        )
