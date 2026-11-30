@@ -255,11 +255,17 @@ def test_no_identity_holds_a_role_on_the_backups_account_but_the_operator(arm):
 
 def test_github_variables_hold_no_secret(arm):
     result = run()
-    assert result.environment_variables == {"AZURE_CLIENT_ID": "client-vecten-acme-prod-deploy"}
+    # The deploy job declares the environment and reads its variables; the plan job declares
+    # none, so its variables are repository-wide and named per environment, as on AWS.
+    assert result.environment_variables == {
+        "VECTEN_AZURE_CLIENT_ID": "client-vecten-acme-prod-deploy",
+        "VECTEN_AZURE_TENANT_ID": TARGET.tenant,
+        "VECTEN_AZURE_SUBSCRIPTION_ID": SUB,
+    }
     assert result.repository_variables == {
-        "AZURE_TENANT_ID": TARGET.tenant,
-        "AZURE_SUBSCRIPTION_ID": SUB,
-        "AZURE_PLAN_CLIENT_ID": "client-vecten-acme-prod-plan",
+        "VECTEN_AZURE_PLAN_CLIENT_ID_PROD": "client-vecten-acme-prod-plan",
+        "VECTEN_AZURE_TENANT_ID_PROD": TARGET.tenant,
+        "VECTEN_AZURE_SUBSCRIPTION_ID_PROD": SUB,
     }
 
 
