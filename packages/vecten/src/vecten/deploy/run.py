@@ -134,8 +134,8 @@ def require_ci_git_credential(
         shipped = CommitFiles(config, read_extension_record(project_root) or {})
     private = [
         name
-        for name, (_, entry) in registered_sources(shipped.config, shipped.record).items()
-        if not entry.git.public
+        for name, source in registered_sources(shipped.config, shipped.record).items()
+        if not source.origin.public
     ]
     if not private:
         return []

@@ -251,18 +251,29 @@ def uv_settings(
     return env
 
 
+@dataclass(frozen=True)
+class RegisteredSource:
+    """An extension `vecten.toml` registers that the record holds from git."""
+
+    extras: tuple[str, ...]
+    entry: Extension
+    origin: GitOrigin
+
+
 def registered_sources(
     config: VectenConfig, record: Mapping[str, Extension]
-) -> dict[str, tuple[tuple[str, ...], Extension]]:
-    """Each extension `vecten.toml` registers that the record holds from git: its extras and
-    its record entry, by normalised name."""
-    found = {}
+) -> dict[str, RegisteredSource]:
+    """Each extension `vecten.toml` registers that the record holds from git, by normalised
+    name."""
+    found: dict[str, RegisteredSource] = {}
     for registration in config.extensions:
         req = parse_requirement(registration)
-        name = normalize_name(req.name) if req else None
-        entry = record.get(name) if name else None
+        if req is None:
+            continue
+        name = normalize_name(req.name)
+        entry = record.get(name)
         if entry is not None and entry.git is not None:
-            found[name] = (tuple(sorted(req.extras)), entry)
+            found[name] = RegisteredSource(tuple(sorted(req.extras)), entry, entry.git)
     return dict(sorted(found.items()))
 
 
@@ -338,15 +349,15 @@ def write_sources(
             if entry.name not in wanted:
                 _clear(entry)
     pending = {
-        name: entry
-        for name, (_, entry) in wanted.items()
-        if not (keep and _kept(into / name, entry.source_sha256))
+        name: source
+        for name, source in wanted.items()
+        if not (keep and _kept(into / name, source.entry.source_sha256))
     }
     if pending:
         found = credentials(root)
         with tempfile.TemporaryDirectory(prefix="vecten-sources-") as work:
-            for name, entry in pending.items():
-                origin = entry.git
+            for name, source in pending.items():
+                entry, origin = source.entry, source.origin
                 copy = fetch_copy(
                     source_for(name, (), origin),
                     origin.commit,
