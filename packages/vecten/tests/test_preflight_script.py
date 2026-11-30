@@ -1,6 +1,8 @@
 import importlib.util
 import io
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -96,3 +98,38 @@ def test_the_steps_are_makefile_targets(preflight):
     makefile = (SCRIPT.parents[1] / "Makefile").read_text()
     for step in preflight.STEPS:
         assert f"\n{step.target}:" in makefile, step.target
+
+
+def test_a_timed_out_step_takes_its_whole_process_tree_down(preflight, tmp_path, monkeypatch):
+    pidfile = tmp_path / "child.pid"
+    fake_make = tmp_path / "make"
+    fake_make.write_text('#!/bin/sh\nsleep 60 &\necho $! > "$PIDFILE"\nwait\n')
+    fake_make.chmod(0o755)
+    monkeypatch.setenv("PIDFILE", str(pidfile))
+    runner = preflight.MakeTargetRunner(make=str(fake_make), timeout_seconds=1.0)
+    run = runner(preflight.STEPS[0], tmp_path / "sync.log", lambda elapsed: None)
+    assert run.exit_code == preflight.TIMED_OUT_EXIT
+    assert "timed out" in run.tail[-1]
+    child = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and alive(child):
+        time.sleep(0.05)
+    assert not alive(child)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_the_log_directory_loses_only_its_old_logs(preflight, tmp_path):
+    (tmp_path / "old.log").write_text("previous run\n")
+    (tmp_path / "keep.txt").write_text("not ours\n")
+    preflight.prepare_log_dir(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.txt"]
+    fresh = tmp_path / "new" / "dir"
+    preflight.prepare_log_dir(fresh)
+    assert fresh.is_dir()

@@ -5,10 +5,9 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
+import signal
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ TAIL_LINES = 30
 STEP_TIMEOUT_SECONDS = 30 * 60
 TICK_SECONDS = 1.0
 POLL_SECONDS = 0.2
+STOP_GRACE_SECONDS = 5.0
 TIMED_OUT_EXIT = 124
 INTERRUPTED_EXIT = 130
 GREEN, RED, DIM, RESET, CLEAR_LINE = "\x1b[32m", "\x1b[31m", "\x1b[2m", "\x1b[0m", "\x1b[K"
@@ -177,57 +177,79 @@ class TerminalReporter:
         self._stream.flush()
 
 
-def run_make_target(step: Step, log: Path, tick: Callable[[float], None]) -> StepRun:
-    """Run `make <target>` with its output in `log`, calling `tick` with the elapsed seconds."""
-    started = time.monotonic()
-    last_tick = 0.0
-    with log.open("w") as out:
-        process = subprocess.Popen(
-            ["make", "--no-print-directory", step.target],
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-        )
-        try:
-            while process.poll() is None:
-                elapsed = time.monotonic() - started
-                if elapsed > STEP_TIMEOUT_SECONDS:
-                    process.kill()
-                    process.wait()
-                    out.write(f"\npreflight: {step.target} timed out after {elapsed:.0f}s\n")
-                    return StepRun(TIMED_OUT_EXIT, elapsed, read_tail(log))
-                if elapsed - last_tick >= TICK_SECONDS:
-                    last_tick = elapsed
-                    tick(elapsed)
-                time.sleep(POLL_SECONDS)
-        except BaseException:
-            process.kill()
-            process.wait()
-            raise
-    return StepRun(process.returncode, time.monotonic() - started, read_tail(log))
+class MakeTargetRunner:
+    """Runs `<make> <target>` with its output in the step's log, ticking the elapsed seconds."""
+
+    def __init__(self, make: str, timeout_seconds: float) -> None:
+        self._make = make
+        self._timeout_seconds = timeout_seconds
+
+    def __call__(self, step: Step, log: Path, tick: Callable[[float], None]) -> StepRun:
+        started = time.monotonic()
+        last_tick = 0.0
+        with log.open("w") as out:
+            # Its own session, so a timeout or Ctrl-C stops uv, pytest and the xdist workers
+            # under make too, not only make.
+            process = subprocess.Popen(
+                [self._make, "--no-print-directory", step.target],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            try:
+                while process.poll() is None:
+                    elapsed = time.monotonic() - started
+                    if elapsed > self._timeout_seconds:
+                        _stop_tree(process)
+                        out.write(f"\npreflight: {step.target} timed out after {elapsed:.0f}s\n")
+                        out.flush()
+                        return StepRun(TIMED_OUT_EXIT, elapsed, read_tail(log))
+                    if elapsed - last_tick >= TICK_SECONDS:
+                        last_tick = elapsed
+                        tick(elapsed)
+                    time.sleep(POLL_SECONDS)
+            except BaseException:
+                _stop_tree(process)
+                raise
+        return StepRun(process.returncode, time.monotonic() - started, read_tail(log))
+
+
+def _stop_tree(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=STOP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+    except ProcessLookupError:
+        process.wait()
 
 
 def read_tail(log: Path) -> tuple[str, ...]:
     return tuple(log.read_text(errors="replace").splitlines()[-TAIL_LINES:])
 
 
-def default_log_dir() -> Path:
-    # Named after the checkout, so two worktrees running at once keep separate logs.
-    return Path(tempfile.gettempdir()) / f"vecten-preflight-{Path.cwd().name}"
+def prepare_log_dir(log_dir: Path) -> None:
+    """Create `log_dir`, removing only the previous run's logs: the path is the caller's."""
+    log_dir.mkdir(parents=True, exist_ok=True)
+    for old in log_dir.glob("*.log"):
+        old.unlink()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--log-dir", type=Path, default=None, help="where each step's log goes")
+    parser.add_argument("--log-dir", type=Path, required=True, help="where each step's log goes")
     args = parser.parse_args(argv)
-    log_dir: Path = args.log_dir or default_log_dir()
-    shutil.rmtree(log_dir, ignore_errors=True)
-    log_dir.mkdir(parents=True)
+    log_dir: Path = args.log_dir
+    prepare_log_dir(log_dir)
     terminal = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
     color = terminal and "NO_COLOR" not in os.environ
     reporter = TerminalReporter(sys.stdout, color=color, live=terminal)
+    # The make that ran `make preflight`, so `gmake preflight` runs every step under gmake.
+    runner = MakeTargetRunner(os.environ.get("MAKE", "make"), STEP_TIMEOUT_SECONDS)
     try:
-        results = run_preflight(STEPS, run_make_target, log_dir, reporter)
+        results = run_preflight(STEPS, runner, log_dir, reporter)
     except KeyboardInterrupt:
         sys.stdout.write("\npreflight: interrupted\n")
         return INTERRUPTED_EXIT
