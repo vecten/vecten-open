@@ -12,6 +12,7 @@ from vecten_mcp.panel.session import PANEL_CLIENT
 spec = importlib.util.spec_from_file_location(
     "panel_builtin_fixture", Path(__file__).with_name("test_builtin_tools.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 builtins = fixture.builtins

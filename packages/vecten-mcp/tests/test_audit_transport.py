@@ -29,6 +29,7 @@ def helper(module):
     spec = importlib.util.spec_from_file_location(
         "audit_fixture_" + module, Path(__file__).with_name(module + ".py")
     )
+    assert spec is not None and spec.loader is not None
     loaded = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(loaded)
     return loaded

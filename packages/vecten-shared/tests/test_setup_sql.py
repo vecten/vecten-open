@@ -14,6 +14,7 @@ from vecten_shared.sql import setup_sql_path, setup_variables
 _spec = importlib.util.spec_from_file_location(
     "vecten_shared_tests_docker_util", Path(__file__).with_name("docker_util.py")
 )
+assert _spec is not None and _spec.loader is not None
 docker_util = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = docker_util
 _spec.loader.exec_module(docker_util)

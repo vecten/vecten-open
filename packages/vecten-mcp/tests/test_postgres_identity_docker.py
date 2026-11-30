@@ -10,6 +10,7 @@ from vecten_mcp.warehouse.postgres import PostgresAdapter
 
 path = Path(__file__).parents[2] / "vecten-shared/tests/docker_util.py"
 spec = importlib.util.spec_from_file_location("phase11_pg_util", path)
+assert spec is not None and spec.loader is not None
 util = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = util
 spec.loader.exec_module(util)

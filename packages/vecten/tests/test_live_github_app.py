@@ -19,6 +19,7 @@ EXPIRES = 1_800_003_600
 
 def mod():
     spec = importlib.util.spec_from_file_location("github_app", REPO / "scripts/live/github_app.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -11,6 +11,7 @@ from vecten_mcp.state import StateStore
 spec = importlib.util.spec_from_file_location(
     "resolution_model_fixture", Path(__file__).with_name("test_model_service.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 project = fixture.project

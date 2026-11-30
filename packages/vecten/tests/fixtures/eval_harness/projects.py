@@ -125,6 +125,7 @@ def tests_module(name: str):
             PACKAGE_TESTS / "__init__.py",
             submodule_search_locations=[str(PACKAGE_TESTS)],
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[TESTS_ALIAS] = module
         spec.loader.exec_module(module)

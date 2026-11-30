@@ -373,6 +373,7 @@ def test_agent_loads_the_staged_host_json(project, tmp_path):
     spec = importlib.util.spec_from_file_location(
         "shipped_agent", release / ".vecten" / "ship" / "apply.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     host = module.load_host(release)

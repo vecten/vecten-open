@@ -30,6 +30,7 @@ SHARED_TESTS = Path(__file__).parents[2] / "vecten-shared/tests"
 _spec = importlib.util.spec_from_file_location(
     "served_docker_util", SHARED_TESTS / "docker_util.py"
 )
+assert _spec is not None and _spec.loader is not None
 docker_util = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = docker_util
 _spec.loader.exec_module(docker_util)

@@ -214,6 +214,7 @@ IDENTITY += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
 
 def mod():
     spec = importlib.util.spec_from_file_location("access", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -1897,6 +1898,7 @@ def test_cost_estimate_runs_from_the_tools_copy(tmp_path):
 
 def test_the_estimate_cost_runs_is_the_vecten_of_its_own_interpreter():
     spec = importlib.util.spec_from_file_location("cost", SCRIPT.with_name("cost.py"))
+    assert spec is not None and spec.loader is not None
     cost = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cost)
     assert cost.ESTIMATE == [sys.executable, "-I", "-m", "vecten.cli.app", "estimate"]

@@ -14,6 +14,7 @@ from vecten_shared.sql import setup_sql_path
 spec = importlib.util.spec_from_file_location(
     "audit_pg_util", Path(__file__).parents[2] / "vecten-shared/tests/docker_util.py"
 )
+assert spec is not None and spec.loader is not None
 util = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(util)
 # The module's tests share one Postgres container and run in order against it, so a CI shard

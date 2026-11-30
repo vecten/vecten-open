@@ -25,6 +25,7 @@ def docker_ok() -> bool:
 
 def load_agent():
     spec = importlib.util.spec_from_file_location("vecten_vm_apply_volumes", APPLY)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -17,6 +17,7 @@ import pytest
 # Every package's tests import as `tests`, so a whole-repository run resolves a relative import
 # against another package; the harness is loaded by its path instead.
 _spec = importlib.util.spec_from_file_location("e2e_served", Path(__file__).with_name("served.py"))
+assert _spec is not None and _spec.loader is not None
 served = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = served
 _spec.loader.exec_module(served)

@@ -39,6 +39,7 @@ def scenarios_platform():
         spec = importlib.util.spec_from_file_location(
             name, SCENARIOS / "__init__.py", submodule_search_locations=[str(SCENARIOS)]
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)

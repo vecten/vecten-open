@@ -24,6 +24,7 @@ from vecten_shared.output import Failure
 spec = importlib.util.spec_from_file_location(
     "builtin_transport_fixture", Path(__file__).with_name("test_mcp_transport.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 Secrets, TestClient, rpc = fixture.Secrets, fixture.TestClient, fixture.rpc
@@ -177,6 +178,7 @@ def queries(builtins, kind="postgres"):
     spec = importlib.util.spec_from_file_location(
         "builtin_query_fixture", Path(__file__).with_name("test_query_execution.py")
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     query, conn, cursor, opened, _ = module.fixture(kind)

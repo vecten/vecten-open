@@ -15,6 +15,7 @@ from vecten.mcp_client import TokenCache, device_complete, device_start, request
 
 SERVED = Path(__file__).parents[2] / "vecten-mcp/tests/served.py"
 _spec = importlib.util.spec_from_file_location("scripted_served", SERVED)
+assert _spec is not None and _spec.loader is not None
 served = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = served
 _spec.loader.exec_module(served)

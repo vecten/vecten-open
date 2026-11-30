@@ -21,6 +21,7 @@ NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 @functools.cache
 def mod():
     spec = importlib.util.spec_from_file_location("cost", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -32,6 +32,7 @@ def _load_fixtures():
         spec = importlib.util.spec_from_file_location(
             name, Path(__file__).with_name("provider_fixtures.py")
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)

@@ -38,6 +38,7 @@ def load_served():
     """The MCP test harness, which lives with the MCP package's tests."""
     if "scenario_served" not in sys.modules:
         spec = importlib.util.spec_from_file_location("scenario_served", SERVED)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
