@@ -548,14 +548,12 @@ class AzureControlPlane(AzureRuntimeProvider):
     ) -> list[str]:
         """A `pg_dump` of every database into the backups account, which outlives the
         environment; Azure keeps a dropped server's backups only days. No expiry to report."""
-        setup = outputs.hosts[outputs.setup_host]
         return ship_mod.final_dumps(
             outputs,
             self.config().project.name,
             self.env,
             now,
             self.cloud_id("backups_account"),
-            ship_mod.host_client_id(Arm(), setup.instance_id),
             {key: self._server_path(instance) for key, instance in outputs.postgres.items()},
             on_created=on_created,
             absent=absent,

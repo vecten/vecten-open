@@ -112,8 +112,10 @@ def test_a_run_command_writes_its_output_under_the_hosts_prefix_and_is_removed(f
     assert properties["outputBlobManagedIdentity"] == {"clientId": CLIENT}
     assert properties["errorBlobManagedIdentity"] == {"clientId": CLIENT}
     assert properties["timeoutInSeconds"] == 1800
-    assert properties["asyncExecution"] is False
+    # Provisioning completes as the script starts; the instance view is polled for the end.
+    assert properties["asyncExecution"] is True
     assert result == ship.Execution("Succeeded", 0, "vecten agent volume: v1\n")
+    assert not [k for k in data.container("vteenv", "env") if "/runs/" in k]
     (deleted,) = arm.writes("DELETE")
     assert deleted.startswith(f"{VM}/runCommands/vecten-ship-main-")
     assert not [k for k in arm.resources if "/runcommands/" in k]
@@ -316,7 +318,6 @@ def dumps(outputs, now, paths, **kwargs):
         "prod",
         now,
         "vtbbackups",
-        CLIENT,
         paths,
         on_created=created.append,
         absent=absent,
@@ -403,3 +404,150 @@ def test_a_dropped_server_is_absent_and_not_dumped(dumping):
     assert all("warehouse-warehouse" not in n for n in names)
     urls = json.loads(seen[0]["properties"]["protectedParameters"][0]["value"])
     assert sorted(urls) == ["state-airflow.dump", "state-mcp_state.dump"]
+
+
+def test_a_command_whose_create_fails_is_still_removed(fakes):
+    arm, data = fakes
+    original = arm._put
+
+    def refuse(request, path, key, body):
+        if "/runcommands/" in key:
+            arm.resources[key] = {"id": path, "name": path.rsplit("/", 1)[-1]}
+            return arm_fakes._response(request, 400, {"error": {"code": "BadRequest"}})
+        return original(request, path, key, body)
+
+    arm._put = refuse
+    with pytest.raises(Failure):
+        run()
+    assert arm.writes("DELETE") and not [k for k in arm.resources if "/runcommands/" in k]
+
+
+def test_an_unready_vm_agent_is_waited_for(fakes, monkeypatch):
+    arm, data = fakes
+    vm_runs(arm, data)
+    original = arm._put
+    refused = {"left": 2}
+
+    def not_ready(request, path, key, body):
+        if "/runcommands/" in key and refused["left"]:
+            refused["left"] -= 1
+            return arm_fakes._response(
+                request, 400, {"error": {"code": "VMAgentStatusCommunicationError"}}
+            )
+        return original(request, path, key, body)
+
+    arm._put = not_ready
+    assert run().state == "Succeeded"
+    assert refused["left"] == 0
+
+
+def test_a_command_that_vanishes_ends_the_run(fakes):
+    arm, data = fakes
+
+    def vanish(path, body):
+        body["properties"]["instanceView"] = {"executionState": "Running"}
+
+    arm.on_run_command = vanish
+    original = arm.send
+    polls = {"n": 0}
+
+    def gone(request, **kwargs):
+        if (
+            request.method == "GET"
+            and "/runCommands/" in request.url
+            and "instanceView" in request.url
+        ):
+            polls["n"] += 1
+            if polls["n"] > 1:
+                return arm_fakes._response(request, 404, {"error": {"code": "NotFound"}})
+        return original(request, **kwargs)
+
+    arm.send = gone
+    with pytest.raises(Failure) as exc:
+        run()
+    assert "no longer" in exc.value.message
+    assert polls["n"] == 2
+
+
+def test_a_rollback_that_raises_still_reports_the_health_failure(fakes, monkeypatch, tmp_path):
+    arm, data = fakes
+    vm_runs(arm, data)
+    monkeypatch.setattr(ship, "poll", lambda url, window, healthy: False)
+    calls = {"n": 0}
+    real = ship.run_command
+
+    def second_fails(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                "Azure PUT Microsoft.Compute/virtualMachines/runCommands failed: HTTP 500",
+            )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ship, "run_command", second_fails)
+    bundle = tmp_path / "main.tar.gz"
+    bundle.write_bytes(b"bundle")
+    with pytest.raises(Failure) as exc:
+        ship.ship_host(_outputs(), "main", bundle, COMMIT, CLIENT)
+    assert "did not answer healthy" in exc.value.message
+    assert "rollback could not be sent" in exc.value.message
+    assert exc.value.details["rolled_back"] is False
+
+
+def test_nothing_to_dump_needs_no_setup_vm(dumping):
+    arm, data, seen, now, paths = dumping
+    for path in paths.values():
+        arm.resources.pop(path.lower())
+    arm.resources.pop(VM.lower())
+    names, created, absent = dumps(_standard(), now, paths)
+    assert names == [] and len(absent) == 2 and seen == []
+
+
+def test_a_setup_vm_that_is_gone_refuses_by_name(dumping):
+    arm, data, seen, now, paths = dumping
+    arm.resources.pop(VM.lower())
+    with pytest.raises(Failure) as exc:
+        dumps(_standard(), now, paths)
+    assert exc.value.code == ExitCode.REFUSED
+    assert "vecten-acme-prod-main" in exc.value.message and "no longer exists" in exc.value.message
+
+
+def test_a_dump_that_cannot_run_exits_4(dumping):
+    arm, data, seen, now, paths = dumping
+    original = arm._put
+
+    def refuse(request, path, key, body):
+        if "/runcommands/" in key:
+            return arm_fakes._response(request, 400, {"error": {"code": "BadRequest"}})
+        return original(request, path, key, body)
+
+    arm._put = refuse
+    with pytest.raises(Failure) as exc:
+        dumps(_standard(), now, paths)
+    assert exc.value.code == ExitCode.REFUSED and "nothing was destroyed" in exc.value.message
+
+
+def test_an_empty_dump_counts_as_missing(dumping):
+    arm, data, seen, now, paths = dumping
+    original = arm.on_run_command
+
+    def empty(path, body):
+        original(path, body)
+        data.container("vtbbackups", "backups")["acme/prod/20261130T120000Z/state-airflow.dump"] = (
+            b""
+        )
+
+    arm.on_run_command = empty
+    with pytest.raises(Failure) as exc:
+        dumps(_standard(), now, paths)
+    assert "state-airflow.dump" in exc.value.message
+
+
+def test_dump_links_take_https_only(dumping):
+    import json
+
+    arm, data, seen, now, paths = dumping
+    dumps(_standard(), now, paths)
+    urls = json.loads(seen[0]["properties"]["protectedParameters"][0]["value"])
+    assert all("spr=https" in url for url in urls.values())

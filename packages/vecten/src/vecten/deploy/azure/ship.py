@@ -49,8 +49,10 @@ DUMP_TIMEOUT_SECONDS = 4 * 3600
 SAS_LIFETIME = timedelta(hours=6)
 BACKUPS_CONTAINER = "backups"
 POLL_SECONDS = 5
-# A VM Terraform just created refuses commands until its VM agent reports in.
+# A VM Terraform just created refuses commands until its VM agent reports in, with a conflict
+# or, once the request is accepted, a failed operation naming this code.
 NOT_READY_WAIT_SECONDS = 600
+NOT_READY_CODES = frozenset({"VMAgentStatusCommunicationError", "Conflict"})
 TERMINAL = frozenset({"Succeeded", "Failed", "TimedOut", "Canceled"})
 STORAGE_RESOURCE = "https%3A%2F%2Fstorage.azure.com%2F"
 WAIT_FOR_USER_DATA = (
@@ -72,7 +74,12 @@ class Execution(NamedTuple):
 
 def host_client_id(arm: Arm, instance_id: str) -> str:
     """The client ID of the VM's one user-assigned identity, which signs everything it does."""
-    vm = arm.get(instance_id, VM_API) or {}
+    vm = arm.get(instance_id, VM_API)
+    if vm is None:
+        raise Failure(
+            ExitCode.REFUSED,
+            f"VM {instance_id.rsplit('/', 1)[-1]} no longer exists, so it can run no command",
+        )
     identities = list(((vm.get("identity") or {}).get("userAssignedIdentities") or {}).values())
     client = identities[0].get("clientId") if len(identities) == 1 else None
     if not isinstance(client, str) or not client:
@@ -173,27 +180,37 @@ def run_command(
         "outputBlobManagedIdentity": identity,
         "errorBlobManagedIdentity": identity,
         "timeoutInSeconds": timeout,
-        "asyncExecution": False,
+        # Provisioning then completes as the script starts, and the instance view is polled
+        # within the command's own timeout rather than the client's wait for an operation.
+        "asyncExecution": True,
         "treatFailureAsDeploymentFailure": False,
     }
     if protected:
         properties["protectedParameters"] = [{"name": k, "value": v} for k, v in protected.items()]
     body = {"location": region, "properties": properties}
-    waited = 0
-    while True:
-        try:
-            arm.put(path, RUN_API, body)
-            break
-        except ArmError as exc:
-            # A VM whose agent has not reported in yet refuses with a conflict.
-            if exc.status != 409 or waited >= NOT_READY_WAIT_SECONDS:
-                raise
-            sleep(POLL_SECONDS * 3)
-            waited += POLL_SECONDS * 3
+    # The delete runs whatever happens, including a create that failed or timed out, so no
+    # command is left running or listed on the VM; a command never created deletes as a 404.
     try:
+        waited = 0
+        while True:
+            try:
+                arm.put(path, RUN_API, body)
+                break
+            except ArmError as exc:
+                if (
+                    exc.status != 409 and exc.error not in NOT_READY_CODES
+                ) or waited >= NOT_READY_WAIT_SECONDS:
+                    raise
+                sleep(POLL_SECONDS * 3)
+                waited += POLL_SECONDS * 3
         polls = 2 * timeout // POLL_SECONDS + 12
         for _ in range(polls):
             found = arm.get(f"{path}?$expand=instanceView", RUN_API)
+            if found is None:
+                raise Failure(
+                    ExitCode.TOOL_FAILED,
+                    f"Run Command {name} no longer exists on VM {vm.rsplit('/', 1)[-1]}",
+                )
             state = _state(found)
             if state in TERMINAL:
                 view = found["properties"]["instanceView"]
@@ -206,6 +223,8 @@ def run_command(
         )
     finally:
         arm.delete(path, RUN_API)
+        for key in (out_key, err_key):
+            store.delete(key)
 
 
 def _invocation_failure(host: str, run: Execution) -> Failure:
@@ -254,24 +273,32 @@ def ship_host(
         if poll(url, window, healthy=HEALTH[component].healthy):
             continue
         message = f"{component} did not answer healthy at {url} within {window} s; "
-        undo = run_command(
-            arm,
-            store,
-            target.instance_id,
-            outputs.region,
-            client_id,
-            prefix,
-            f"rollback-{host}",
-            rollback_script(commit),
-        )
-        rolled_back = undo.state == "Succeeded" and undo.exit_code in (0, None)
-        log = agent_log(undo.stderr)
-        if rolled_back:
-            message += f"host {host} is back on its previous bundle"
+        log: list[str] = []
+        try:
+            undo = run_command(
+                arm,
+                store,
+                target.instance_id,
+                outputs.region,
+                client_id,
+                prefix,
+                f"rollback-{host}",
+                rollback_script(commit),
+            )
+        except Failure as exc:
+            # The poll failure is what the operator acts on; the rollback's own failure is
+            # reported beside it.
+            rolled_back = False
+            message += f"rollback could not be sent: {exc.message}"
         else:
-            line = agent_line(undo.stderr)
-            message += f"the rollback on host {host} failed too ({undo.state})"
-            message += f": {line}" if line else ""
+            rolled_back = undo.state == "Succeeded" and undo.exit_code in (0, None)
+            log = agent_log(undo.stderr)
+            if rolled_back:
+                message += f"host {host} is back on its previous bundle"
+            else:
+                line = agent_line(undo.stderr)
+                message += f"the rollback on host {host} failed too ({undo.state})"
+                message += f": {line}" if line else ""
         raise Failure(
             ExitCode.TOOL_FAILED,
             message + container_log_message(log),
@@ -316,6 +343,7 @@ def blob_sas_urls(account: str, container: str, paths: list[str], now: datetime)
             permission=BlobSasPermissions(create=True, write=True),
             start=start,
             expiry=expiry,
+            protocol="https",
         )
         urls[path] = f"https://{account}.blob.core.windows.net/{container}/{path}?{sas}"
     return urls
@@ -327,7 +355,6 @@ def final_dumps(
     env: str,
     now: datetime,
     backups_account: str,
-    client_id: str,
     server_paths: dict[str, str],
     *,
     on_created: Callable[[str], None],
@@ -336,8 +363,9 @@ def final_dumps(
     """Dump every database of every server still there into the backups account, through the
     setup host; the dumps' `az://` paths. A server already gone goes to `absent`.
 
-    Refuses with exit 4, so destroy removes nothing, when the setup host does not run the
-    dump or a dump it was asked for is missing afterwards.
+    Refuses with exit 4, so destroy removes nothing, when the setup host cannot run the dump,
+    the dump fails, or a dump it was asked for is missing or empty afterwards. The setup VM is
+    asked for nothing when no server is left to dump.
     """
     arm = Arm()
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
@@ -351,21 +379,29 @@ def final_dumps(
             names[f"{key}-{database}.dump"] = f"{project}/{env}/{stamp}/{key}-{database}.dump"
     if not names:
         return []
-    urls = blob_sas_urls(backups_account, BACKUPS_CONTAINER, sorted(names.values()), now)
     setup = outputs.setup_host
     target = outputs.hosts[setup]
-    run = run_command(
-        arm,
-        open_blob_store(outputs.bucket),
-        target.instance_id,
-        outputs.region,
-        client_id,
-        target.components[0],
-        f"dump-{setup}",
-        dump_script(),
-        protected={"VECTEN_DUMP_URLS": json.dumps({n: urls[p] for n, p in names.items()})},
-        timeout=DUMP_TIMEOUT_SECONDS,
-    )
+    try:
+        client_id = host_client_id(arm, target.instance_id)
+        urls = blob_sas_urls(backups_account, BACKUPS_CONTAINER, sorted(names.values()), now)
+        run = run_command(
+            arm,
+            open_blob_store(outputs.bucket),
+            target.instance_id,
+            outputs.region,
+            client_id,
+            target.components[0],
+            f"dump-{setup}",
+            dump_script(),
+            protected={"VECTEN_DUMP_URLS": json.dumps({n: urls[p] for n, p in names.items()})},
+            timeout=DUMP_TIMEOUT_SECONDS,
+        )
+    except Failure as exc:
+        raise Failure(
+            ExitCode.REFUSED,
+            f"the final dump on host {setup} could not run: {exc.message}; nothing was destroyed",
+            details={"host": setup},
+        ) from None
     if run.state != "Succeeded" or run.exit_code not in (0, None):
         line = agent_line(run.stderr)
         raise Failure(
@@ -379,10 +415,10 @@ def final_dumps(
     identifiers = []
     for name, path in names.items():
         identifier = f"az://{backups_account}/{BACKUPS_CONTAINER}/{path}"
-        if backups.size(path) is None:
+        if not backups.size(path):
             raise Failure(
                 ExitCode.REFUSED,
-                f"the final dump {name} is missing from {identifier}; nothing was destroyed",
+                f"the final dump {name} is missing or empty at {identifier}; nothing was destroyed",
             )
         on_created(identifier)
         identifiers.append(identifier)
