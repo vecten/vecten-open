@@ -130,9 +130,11 @@ def _under_host_lock(lines: list[str]) -> str:
 
 def ship_script(bundle_url: str, client_id: str, commit: str, invocation: str) -> str:
     """POSIX sh, since Run Command runs its script with `sh`. Once the agent has made the
-    release current, the host records `invocation` as the ship that did."""
+    release current, the host records `invocation` as the ship that did. The release is
+    unpacked under the VM's ship lock too, since another ship's agent removes every release
+    but the current and previous ones; the download, to a path of this ship's own, is not."""
     release = shlex.quote(f"{RELEASES}/{commit}")
-    archive = shlex.quote(f"{INCOMING}/{commit}.tar.gz")
+    archive = shlex.quote(f"{INCOMING}/{commit}-{invocation}.tar.gz")
     token_url = (
         "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01"
         f"&resource={STORAGE_RESOURCE}&client_id={client_id}"
@@ -142,7 +144,7 @@ def ship_script(bundle_url: str, client_id: str, commit: str, invocation: str) -
         [
             WAIT_FOR_USER_DATA,
             "set -eu",
-            f"mkdir -p {INCOMING} {release}",
+            f"mkdir -p {INCOMING}",
             "attempt=1",
             f"until token=$(curl -fsS -H Metadata:true {shlex.quote(token_url)} | {read_token}) "
             f'&& curl -fsS -H "Authorization: Bearer $token" -H "x-ms-version: 2023-11-03" '
@@ -150,10 +152,11 @@ def ship_script(bundle_url: str, client_id: str, commit: str, invocation: str) -
             f'  [ "$attempt" -lt {DOWNLOAD_ATTEMPTS} ] || {_failed("download")}',
             f"  attempt=$((attempt + 1)); sleep {DOWNLOAD_RETRY_SECONDS}",
             "done",
-            f"tar -xzf {archive} -C {release} --no-same-owner || {_failed('extract')}",
-            f"rm -f {archive}",
             _under_host_lock(
                 [
+                    f"mkdir -p {release}",
+                    f"tar -xzf {archive} -C {release} --no-same-owner || {_failed('extract')}",
+                    f"rm -f {archive}",
                     f"python3 {release}/.vecten/ship/apply.py ship --release {release}",
                     f"printf '%s\\n' {shlex.quote(invocation)} "
                     f"> {shlex.quote(INVOCATION_FILE + '.new')}",
