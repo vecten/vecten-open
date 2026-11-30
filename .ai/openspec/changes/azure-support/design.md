@@ -151,11 +151,15 @@ creates:
     principals. This is the
     Azure counterpart of the AWS permissions boundary.
   - Key Vault Secrets Officer on the five vaults.
-  - Storage Blob Data Contributor on `tfstate`, and on the environment group, so CI can
-    upload bundles to the environment's container (Contributor carries no data access).
+  - Vecten Blob Data Writer on `tfstate`, and Storage Blob Data Contributor on the
+    environment group, so CI can upload bundles to the environment's container
+    (Contributor carries no data access).
   - DNS Zone Contributor on the zone.
-- **Role assignments for `plan`:** Reader on the environment group, and the narrowest role
-  that can take the `tfstate` lease (spike S6).
+- **Role assignments for `plan`:** Reader on the environment group, and Vecten Blob Data
+  Writer on `tfstate` conditioned to the environment's state blobs (spike S6).
+- Neither CI identity holds Storage Blob Data Contributor on `tfstate`, which would let a
+  workflow delete the state container; the state account also keeps deleted containers for
+  seven days.
 - **DNS zone lookup.** Bootstrap finds the Azure DNS zone named by `dns_zone` in the
   subscription, as Scaleway's bootstrap finds the project holding it. It records the zone's
   resource group in `cloud_ids` and exits 3 naming the zone when none exists.
@@ -439,9 +443,10 @@ they change:
   keeps one ship or dump per host. `pg_dump` into Blob ran at about 40 MB/s of database on
   the smallest server.
 - **S5.** Azure follows Scaleway's write-only clause.
-- **S6.** The plan identity is Reader on the environment group plus Storage Blob Data
-  Contributor on `tfstate`, conditioned to the environment's state blobs and listings under
-  their key. The `azurerm` backend locks by leasing the state blob, so that identity can
+- **S6.** The plan identity is Reader on the environment group plus blob write on `tfstate`,
+  conditioned to the environment's state blobs and listings under their key; the spike used
+  Storage Blob Data Contributor, and bootstrap grants the same data actions through the
+  writer role. The `azurerm` backend locks by leasing the state blob, so that identity can
   also overwrite the state; versioning keeps it recoverable. Reader cannot refresh Key
   Vault secrets, so `cloud_only_plans_refresh = False`.
 - **S7.** The pinned Airflow image carries the Microsoft Azure provider; `wasb` writes under
