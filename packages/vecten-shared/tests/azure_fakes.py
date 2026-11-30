@@ -73,6 +73,8 @@ class FakeAzure(BaseAdapter):
         self.calls: list[tuple[str, str, str | None]] = []
         # status, error code and message every request answers with, when set
         self.fail: tuple[int, str, str] | None = None
+        # vaults that refuse every request, as Key Vault refuses an identity holding no role there
+        self.forbidden: set[str] = set()
         self.page_size = 2
         self.credential = FakeCredential()
 
@@ -142,6 +144,8 @@ class FakeAzure(BaseAdapter):
             status, code, message = self.fail
             body = json.dumps({"error": {"code": code, "message": message}}).encode()
             return _response(request, status, body, {"Content-Type": "application/json"})
+        if vault in self.forbidden:
+            return self._kv_error(request, 403, "Forbidden")
         secrets = self.vaults.get(vault)
         if secrets is None:
             return self._kv_error(request, 404, "VaultNotFound")

@@ -124,6 +124,21 @@ def test_impersonator_password_is_written_to_the_mcp_vault(root, azure):
     assert p.get_secret("MCP_IMPERSONATOR_PASSWORD") == "v2"
 
 
+def test_a_vms_listing_covers_the_vaults_its_identity_reads(root, azure):
+    # A platform VM holds a role on the platform vault only; every other vault refuses it.
+    azure.vaults[f"{PREFIX}-platform"]["HUBSPOT-API-KEY"] = ["a"]
+    azure.vaults[f"{PREFIX}-mcp"]["MCP-ALERT-TOKEN"] = ["b"]
+    azure.forbidden = {f"{PREFIX}-{scope}" for scope in SCOPES if scope != "platform"}
+    assert provider(root).list_secrets() == ["HUBSPOT_API_KEY"]
+
+
+def test_a_listing_failure_other_than_a_refusal_is_reported(root, azure):
+    azure.fail = (500, "InternalServerError", "boom")
+    with pytest.raises(Failure) as exc:
+        provider(root).list_secrets()
+    assert exc.value.code == ExitCode.TOOL_FAILED and "GetSecrets" in exc.value.message
+
+
 def test_list_secrets_reads_every_page_and_skips_foreign_names(root, azure):
     azure.vaults[f"{PREFIX}-platform"].update(
         {

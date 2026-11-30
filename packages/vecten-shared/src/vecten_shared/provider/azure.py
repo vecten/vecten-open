@@ -107,13 +107,21 @@ class AzureRuntimeProvider(OutputsRuntimeProvider):
         except AzureError as exc:
             raise _store_failure("SetSecret", exc) from None
 
+    # A VM's identity holds a role on its own scopes' vaults only, so a vault that refuses its
+    # listing holds no name it could read; the operator's listing sets this off and reports it.
+    skips_refused_vaults = True
+
     def list_secrets(self) -> list[str]:
-        from azure.core.exceptions import AzureError
+        from azure.core.exceptions import AzureError, HttpResponseError
 
         names: set[str] = set()
         for scope in SCOPES:
             try:
                 stored = [entry.name for entry in self._client(scope).list_properties_of_secrets()]
+            except HttpResponseError as exc:
+                if exc.status_code == 403 and self.skips_refused_vaults:
+                    continue
+                raise _store_failure("GetSecrets", exc) from None
             except AzureError as exc:
                 raise _store_failure("GetSecrets", exc) from None
             for entry in stored:
