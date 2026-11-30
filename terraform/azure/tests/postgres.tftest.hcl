@@ -203,3 +203,30 @@ run "private_endpoint_in_the_endpoints_subnet" {
     error_message = "the endpoints resolve through Azure's Postgres private zone"
   }
 }
+
+run "a_larger_tier_grows_an_existing_server" {
+  command = plan
+
+  variables {
+    size                        = "medium"
+    postgres_current_storage_gb = { state = 32, warehouse = 64 }
+  }
+
+  assert {
+    condition     = module.postgres["warehouse"].storage_mb == 262144 && module.postgres["state"].storage_mb == 32768
+    error_message = "an existing small server grows to the medium tier's 256 GB"
+  }
+}
+
+run "a_server_auto_grow_raised_keeps_its_size" {
+  command = plan
+
+  variables {
+    postgres_current_storage_gb = { state = 64, warehouse = 128 }
+  }
+
+  assert {
+    condition     = module.postgres["warehouse"].storage_mb == 131072 && module.postgres["state"].storage_mb == 65536
+    error_message = "a server past its tier's size is asked for what it holds, never less"
+  }
+}
