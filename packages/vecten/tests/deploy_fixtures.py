@@ -237,7 +237,7 @@ class FakeGit:
     def which(self):
         return "/usr/bin/git"
 
-    def run(self, args, cwd):
+    def run(self, args, cwd, input: str | None = None):
         self.calls.append(list(args))
         if args == ["rev-parse", "HEAD"]:
             return subprocess.CompletedProcess(args, 0, self.head + "\n", "")

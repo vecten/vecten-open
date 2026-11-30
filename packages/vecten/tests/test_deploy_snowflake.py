@@ -358,9 +358,9 @@ def test_the_destroy_message_names_the_environments_provisioner_role():
     }
     message = _destroy_message(data, provisioner_role="PROVISIONER_ACME_DEV")
     assert "the users and roles PROVISIONER_ACME_DEV created stay in Snowflake" in message
-    without_role: dict[str, str] = {}
     with pytest.raises(TypeError):
-        _destroy_message(data, **without_role)
+        # The required keyword is left out on purpose: the call must fail without it.
+        _destroy_message(data)  # ty: ignore[missing-argument]
 
 
 def test_the_root_takes_every_name_from_the_snowflake_names(tmp_path, monkeypatch):
