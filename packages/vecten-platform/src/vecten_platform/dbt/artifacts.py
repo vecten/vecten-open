@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Protocol
 
 from vecten_shared.records import write_text_atomic
+from vecten_shared.storage import ObjectStore, open_store, split_prefix
+from vecten_shared.storage.s3 import S3Store
 
 BUILT_COMMIT_KEY = "dbt/built_commit"
 BUILD_FINISHED_KEY = "dbt/build_finished_at"
@@ -52,35 +54,40 @@ class DirectorySink:
 
 
 @dataclass(frozen=True)
+class StoreSink:
+    """Keys in the environment's bucket, through the object store its URL names."""
+
+    store: ObjectStore
+
+    def put_text(self, key: str, text: str) -> None:
+        self.store.put(key, text.encode("utf-8"))
+
+    def put_file(self, key: str, path: Path) -> None:
+        self.store.put(key, path.read_bytes())
+
+    def get_text(self, key: str) -> str | None:
+        data = self.store.get(key)
+        return None if data is None else data.decode("utf-8")
+
+
+@dataclass(frozen=True)
 class S3Sink:
-    """Keys under `prefix` in the environment's bucket; the instance role grants the access."""
+    """Keys under `prefix` in the environment's S3 bucket; the instance role grants the access."""
 
     bucket: str
     prefix: str
 
-    def _client(self):
-        import boto3
-
-        return boto3.client("s3")
+    def _sink(self) -> StoreSink:
+        return StoreSink(S3Store(self.bucket, self.prefix))
 
     def put_text(self, key: str, text: str) -> None:
-        self._client().put_object(
-            Bucket=self.bucket, Key=self.prefix + key, Body=text.encode("utf-8")
-        )
+        self._sink().put_text(key, text)
 
     def put_file(self, key: str, path: Path) -> None:
-        self._client().upload_file(str(path), self.bucket, self.prefix + key)
+        self._sink().put_file(key, path)
 
     def get_text(self, key: str) -> str | None:
-        from botocore.exceptions import ClientError
-
-        try:
-            response = self._client().get_object(Bucket=self.bucket, Key=self.prefix + key)
-        except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
-                return None
-            raise
-        return response["Body"].read().decode("utf-8")
+        return self._sink().get_text(key)
 
 
 def artifact_root(environ: Mapping[str, str]) -> Path:
@@ -89,11 +96,12 @@ def artifact_root(environ: Mapping[str, str]) -> Path:
 
 def sink_from_environ(environ: Mapping[str, str]) -> ArtifactSink:
     url = environ.get(ARTIFACT_URL_VAR) or ""
+    if not url:
+        return DirectorySink(artifact_root(environ))
     if url.startswith("s3://"):
-        bucket, _, prefix = url[len("s3://") :].partition("/")
-        prefix = prefix.strip("/")
-        return S3Sink(bucket, f"{prefix}/" if prefix else "")
-    return DirectorySink(artifact_root(environ))
+        bucket, _, path = url[len("s3://") :].partition("/")
+        return S3Sink(bucket, split_prefix(path))
+    return StoreSink(open_store(url))
 
 
 def _run_segment(run_id: str) -> str:
