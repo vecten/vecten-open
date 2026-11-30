@@ -33,9 +33,10 @@ def test_costs_cover_every_cloud_tier_and_profile():
             for comps in (["mcp"], ["platform"]):
                 for warehouse in ("postgres", "snowflake"):
                     case = (cloud, tier, comps, warehouse)
-                    standard = costs.estimate(cloud, tier, comps, "standard", warehouse)
-                    minimal = costs.estimate(cloud, tier, comps, "minimal", warehouse)
-                    assert minimal.monthly_usd <= standard.monthly_usd, case
+                    # One component under minimal runs on the minimal VM, which can cost more
+                    # than the standard profile's VM for it, so only a positive figure holds.
+                    assert costs.estimate(cloud, tier, comps, "minimal", warehouse).monthly_usd > 0
+                    assert costs.estimate(cloud, tier, comps, "standard", warehouse).monthly_usd > 0
 
 
 @pytest.mark.parametrize("tier", ["small", "medium", "large"])
@@ -51,13 +52,16 @@ def test_minimal_profile_saves_with_both_components(cloud, tier):
             assert minimal.monthly_usd < standard.monthly_usd
 
 
-def test_minimal_single_component_vm_priced_as_standard():
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
+@pytest.mark.parametrize("tier", ["small", "medium", "large"])
+def test_minimal_single_component_runs_on_the_minimal_vm(cloud, tier):
+    # The module puts the one host, `main`, on the minimal VM whatever its components.
     costs = load_costs()
-    vm = costs.table["aws"]["vm"]
-    platform = costs.estimate("aws", "medium", ["platform"], "minimal")
-    mcp = costs.estimate("aws", "medium", ["mcp"], "minimal")
-    assert platform.lines[0].item == "VM (platform)" and platform.lines[0].usd == vm["small"]
-    assert mcp.lines[0].item == "VM (mcp)" and mcp.lines[0].usd == vm["medium"]
+    vm = costs.table[cloud]["vm"]
+    platform = costs.estimate(cloud, tier, ["platform"], "minimal")
+    mcp = costs.estimate(cloud, tier, ["mcp"], "minimal")
+    assert platform.lines[0].item == "VM (platform)" and platform.lines[0].usd == vm["minimal"]
+    assert mcp.lines[0].item == "VM (mcp)" and mcp.lines[0].usd == vm["minimal"]
 
 
 def test_estimate_dedupes_components():
@@ -168,8 +172,25 @@ def test_each_cloud_carries_the_date_its_figures_were_gathered(invoke):
     # Azure's prices were read on a later day than the table's default.
     assert costs.gathered_on_for("azure") > costs.gathered_on
     assert costs.gathered_on_for("aws") == costs.gathered_on
-    text = invoke("estimate", "--cloud", "azure").stdout
-    assert f"gathered on {costs.gathered_on_for('azure').isoformat()}" in text
+    # The default selection spans two dates, so each line carries its own and no footer
+    # claims one date for all.
+    assert doc["gathered_on"] == costs.gathered_on.isoformat()
+    lines = invoke("estimate").stdout.strip().splitlines()
+    assert [line.split(":")[0] for line in lines] == ["aws", "scaleway", "azure"]
+    for line in lines:
+        cloud = line.split(":")[0]
+        assert line.endswith(f", gathered on {costs.gathered_on_for(cloud).isoformat()}"), line
+
+
+def test_one_clouds_estimate_names_that_clouds_date_once(invoke):
+    costs = load_costs()
+    azure = costs.gathered_on_for("azure").isoformat()
+    figure = costs.estimate("azure", "small", ["platform", "mcp"], "standard").monthly_usd
+    text = invoke("estimate", "--cloud", "azure").stdout.strip()
+    assert text == f"azure: ~${figure:.0f}/month (standard)\nfigures gathered on {azure}"
+    assert (
+        json.loads(invoke("estimate", "--cloud", "azure", "--json").stdout)["gathered_on"] == azure
+    )
 
 
 def test_estimate_minimal_profile(invoke):

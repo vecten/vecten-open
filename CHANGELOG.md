@@ -43,6 +43,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   an Azure DNS zone, and `vecten estimate` prices Azure from its list prices in
   `germanywestcentral`; each cloud's figures carry the date they were read.
 
+### Fixed
+
+- `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
+  cloud's module deploys for it, rather than at that component's standard VM.
+
 ## [0.1.2] - 2026-11-26
 
 ### Added

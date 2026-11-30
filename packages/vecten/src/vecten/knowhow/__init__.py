@@ -106,12 +106,10 @@ class Costs:
         both = set(components) == {"platform", "mcp"}
         lines: list[CostLine] = []
         if profile == "minimal":
-            if both:
-                lines.append(CostLine("VM (both components)", t["vm"]["minimal"]))
-            else:
-                only = components[0]
-                vm_class = "small" if only == "platform" else size
-                lines.append(CostLine(f"VM ({only})", t["vm"][vm_class]))
+            # Every cloud's module puts the one host, `main`, on its minimal VM, whatever the
+            # components it runs.
+            label = "VM (both components)" if both else f"VM ({components[0]})"
+            lines.append(CostLine(label, t["vm"]["minimal"]))
             builds_warehouse = "platform" in components and warehouse == "postgres"
             if builds_warehouse:
                 # A cloud whose minimal instance class differs from the tier's warehouse
