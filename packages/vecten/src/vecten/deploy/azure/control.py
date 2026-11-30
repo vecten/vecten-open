@@ -14,6 +14,7 @@ import os
 import subprocess
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -31,7 +32,11 @@ from vecten.deploy.outputs import (
 from vecten.deploy.snowflake import snowflake_root
 from vecten.deploy.terraform import TerraformRoot, state_key
 from vecten.deploy.tfvars import check_tfvars, root_var_file
-from vecten_shared.azure_clients import azure_reason
+from vecten_shared.azure_clients import (
+    azure_reason,
+    github_federation,
+    github_federation_missing,
+)
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import provider_factory, register_provider, scope_for
 from vecten_shared.provider.azure import AzureRuntimeProvider, azure_secret_name
@@ -56,6 +61,11 @@ ROOT_VARS = (
 )
 SUBSCRIPTION_VAR = "AZURE_SUBSCRIPTION_ID"
 LOGIN_HINT = "not signed in to Azure; run `az login`, then `az account set --subscription <id>`"
+
+
+def _public_access(server: dict[str, Any] | None) -> Any:
+    properties = (server or {}).get("properties") or {}
+    return (properties.get("network") or {}).get("publicNetworkAccess")
 
 
 def az_account() -> dict[str, Any]:
@@ -187,6 +197,7 @@ class AzureControlPlane(AzureRuntimeProvider):
                 ExitCode.CONFIG,
                 f"deploy/terraform/{CLOUD_ROOT}/main.tf is missing; run `vecten init --deploy`",
             )
+        arm = self._arm_env()
         roots = [
             TerraformRoot(
                 CLOUD_ROOT,
@@ -197,13 +208,15 @@ class AzureControlPlane(AzureRuntimeProvider):
                     *((var, self.cloud_id(fact)) for var, fact in ROOT_VARS),
                     ("blob_writer_role_id", self.writer_role_id()),
                 ),
+                env=arm,
             )
         ]
         if cloud_only:
             return roots
         snowflake = snowflake_root(self.project_root, self.config(), env, self, read_only=read_only)
         if snowflake is not None:
-            roots.append(snowflake)
+            # Its state sits in the same account, which its backend signs in to as well.
+            roots.append(replace(snowflake, env={**arm, **(snowflake.env or {})}))
         return roots
 
     def backend_config(self, env: str, root: TerraformRoot) -> dict[str, str]:
@@ -215,15 +228,26 @@ class AzureControlPlane(AzureRuntimeProvider):
         }
 
     def terraform_env(self) -> dict[str, str]:
-        """The subscription and tenant for `azurerm`; in CI, the federated identity, which
-        the provider signs in as with a fresh GitHub token for each Azure token (S8)."""
+        """Nothing: Azure signs Terraform in through `az` or the job's OIDC token, never a
+        secret, and the IDs the roots need sit in each root's own environment."""
+        return {}
+
+    def _arm_env(self) -> dict[str, str]:
+        """The subscription and tenant for `azurerm` and its backend; in CI, the federated
+        identity, which they sign in as with a fresh GitHub token for each Azure token (S8)."""
+        missing = github_federation_missing()
+        if missing:
+            raise Failure(
+                ExitCode.CONFIG,
+                f"this job names AZURE_CLIENT_ID but lacks {', '.join(missing)}, so it could not "
+                "sign in to Azure with its OIDC token; set them in the workflow",
+            )
         env = {
             "ARM_SUBSCRIPTION_ID": self.cloud_id("subscription"),
             "ARM_TENANT_ID": self.cloud_id("tenant"),
         }
-        client = os.environ.get("AZURE_CLIENT_ID")
-        if os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL") and client:
-            env.update({"ARM_USE_OIDC": "true", "ARM_CLIENT_ID": client})
+        if github_federation():
+            env.update({"ARM_USE_OIDC": "true", "ARM_CLIENT_ID": os.environ["AZURE_CLIENT_ID"]})
         return env
 
     # --- outputs and the state account -------------------------------------------------------
@@ -351,10 +375,11 @@ class AzureControlPlane(AzureRuntimeProvider):
         except Failure as failure:
             if failure.code != ExitCode.PREREQUISITE:
                 raise
+            state = "is not set" if "is not set" in failure.message else "holds no value"
             raise Failure(
                 ExitCode.PREREQUISITE,
-                f"the admin secret {name} holds no value; run `vecten deploy --env {self.env}` "
-                "again, whose apply writes it",
+                f"the admin secret {name} {state}; run `vecten deploy --env {self.env}` again, "
+                "whose apply writes it",
                 details={"secret": name},
             ) from None
         try:
@@ -386,12 +411,7 @@ class AzureControlPlane(AzureRuntimeProvider):
             open_servers = [
                 self._server_path(instance).rsplit("/", 1)[-1]
                 for _, instance in instances
-                if (
-                    (arm.get(self._server_path(instance), SERVER_API) or {}).get("properties") or {}
-                )
-                .get("network", {})
-                .get("publicNetworkAccess")
-                == "Enabled"
+                if _public_access(arm.get(self._server_path(instance), SERVER_API)) == "Enabled"
             ]
             if open_servers:
                 raise Failure(

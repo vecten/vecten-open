@@ -1,10 +1,10 @@
 """Azure Resource Manager over azure-core's pipeline, without the per-service SDKs.
 
-Requests are signed with `vecten_shared.azure_clients.credential()`: the human's `az` login on
-the laptop, the workflow's federated identity in CI. A `PUT` that Azure finishes later answers
-201 or 202 with an operation to poll; `put` waits for it and returns the resource as it then
-stands. An error names the method, the resource type, the HTTP status and Azure's error code,
-never Azure's message, which can quote the request.
+Requests are signed with `vecten_shared.azure_clients.credential()`: the human's `az` login on the
+laptop, the workflow's federated identity in CI. A `PUT` or `PATCH` that Azure finishes later
+answers 201 or 202 with an operation to poll; `put` and `patch` wait for it and return the resource
+as it then stands. An error names the method, the resource type, the HTTP status and Azure's error
+code, never Azure's message, which can quote the request.
 """
 
 from __future__ import annotations

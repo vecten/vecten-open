@@ -55,8 +55,9 @@ class AzureBlobStore:
 
         try:
             self._blob(key).delete_blob()
-        except ResourceNotFoundError:
-            pass
+        except ResourceNotFoundError as exc:
+            if exc.error_code != "BlobNotFound":
+                raise
 
     def lease(self, key: str) -> tuple[bool, dict[str, str]] | None:
         """Whether the blob is leased, and its metadata; None when it does not exist."""
@@ -64,7 +65,9 @@ class AzureBlobStore:
 
         try:
             properties = self._blob(key).get_blob_properties()
-        except ResourceNotFoundError:
+        except ResourceNotFoundError as exc:
+            if exc.error_code != "BlobNotFound":
+                raise
             return None
         return properties.lease.state == "leased", dict(properties.metadata or {})
 

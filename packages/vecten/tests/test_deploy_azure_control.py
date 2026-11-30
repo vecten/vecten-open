@@ -216,24 +216,45 @@ def test_backend_points_at_the_state_account(tmp_path):
     }
 
 
-def test_terraform_env_on_the_laptop(tmp_path, monkeypatch):
-    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
-    monkeypatch.delenv("AZURE_CLIENT_ID", raising=False)
-    assert _project_with_root(tmp_path).terraform_env() == {
-        "ARM_SUBSCRIPTION_ID": SUB,
-        "ARM_TENANT_ID": CLOUD_IDS["tenant"],
-    }
+def test_terraform_env_holds_no_credential(tmp_path):
+    # Its values are masked in Terraform's output as credentials; Azure's are IDs.
+    assert _project_with_root(tmp_path).terraform_env() == {}
 
 
-def test_terraform_env_in_ci_signs_in_with_github(tmp_path, monkeypatch):
+def test_the_roots_name_the_subscription_on_the_laptop(tmp_path, monkeypatch):
+    for name in (
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "AZURE_CLIENT_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    (root,) = _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert root.env == {"ARM_SUBSCRIPTION_ID": SUB, "ARM_TENANT_ID": CLOUD_IDS["tenant"]}
+    assert root.secrets == ()
+
+
+def test_the_roots_sign_in_with_github_in_ci(tmp_path, monkeypatch):
     monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.example/?x=1")
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "runner-token")
     monkeypatch.setenv("AZURE_CLIENT_ID", "client-deploy")
-    assert _project_with_root(tmp_path).terraform_env() == {
+    monkeypatch.setenv("AZURE_TENANT_ID", CLOUD_IDS["tenant"])
+    (root,) = _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert root.env == {
         "ARM_SUBSCRIPTION_ID": SUB,
         "ARM_TENANT_ID": CLOUD_IDS["tenant"],
         "ARM_USE_OIDC": "true",
         "ARM_CLIENT_ID": "client-deploy",
     }
+
+
+def test_ci_without_the_tenant_refuses_rather_than_borrow_the_cli_login(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.example/?x=1")
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "runner-token")
+    monkeypatch.setenv("AZURE_CLIENT_ID", "client-deploy")
+    monkeypatch.delenv("AZURE_TENANT_ID", raising=False)
+    with pytest.raises(Failure) as exc:
+        _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert exc.value.code == ExitCode.CONFIG and "AZURE_TENANT_ID" in exc.value.message
 
 
 def test_an_unbootstrapped_environment_refuses(tmp_path):
@@ -543,3 +564,28 @@ def test_admin_connection_verifies_the_server_name_against_public_roots(applied)
             "sslrootcert": certifi.where(),
         }
     assert len(arm.calls) == before
+
+
+def test_an_admin_secret_that_is_not_set_says_so(applied):
+    plane, outputs, arm, data = applied
+    del data.vaults["kvexample0001-setup"]["SETUP-STATE-ADMIN-PASSWORD"]
+    with pytest.raises(Failure) as exc:
+        plane.after_cloud_apply(outputs)
+    assert "SETUP_STATE_ADMIN_PASSWORD is not set" in exc.value.message
+
+
+def test_a_server_whose_network_reads_null_is_not_open(applied):
+    plane, outputs, arm, _ = applied
+    arm.get(f"{SERVERS}/vecten-acme-prod-state-abcdef")["properties"]["network"] = None
+    plane.after_cloud_apply(outputs)
+
+
+def test_a_missing_state_container_is_an_error_not_an_absent_lock(tmp_path, monkeypatch):
+    fake = _blob_fake(monkeypatch)
+    del fake.blobs[("vtsstate", "tfstate")]
+    plane = _project_with_root(tmp_path)
+    (root,) = plane.terraform_roots("prod", cloud_only=True)
+    with pytest.raises(Failure) as exc:
+        plane.state_lock(root)
+    assert exc.value.code == ExitCode.TOOL_FAILED
+    assert plane.forget_outputs() != []

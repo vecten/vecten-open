@@ -38,19 +38,33 @@ def github_assertion() -> str:
     )
     try:
         with urlopen(request, timeout=30) as response:
-            token = json.load(response).get("value")
+            doc = json.load(response)
     except (OSError, ValueError) as exc:
         raise Failure(
             ExitCode.TOOL_FAILED, f"GitHub's OIDC token request failed: {type(exc).__name__}"
         ) from None
+    token = doc.get("value") if isinstance(doc, dict) else None
     if not isinstance(token, str) or not token:
         raise Failure(ExitCode.TOOL_FAILED, "GitHub's OIDC token request returned no token")
     return token
 
 
+def github_federation() -> bool:
+    """Whether this is a GitHub Actions job that signs in to Azure with its OIDC token."""
+    return all(os.environ.get(name) for name in (*_GITHUB_VARS, *_IDENTITY_VARS))
+
+
+def github_federation_missing() -> list[str]:
+    """The variables a job that names an Azure client and may request an OIDC token lacks
+    to sign in with it; without them it would fall back to a login that ages (spike S8)."""
+    if not (os.environ.get(_GITHUB_VARS[0]) and os.environ.get("AZURE_CLIENT_ID")):
+        return []
+    return [n for n in (*_GITHUB_VARS, *_IDENTITY_VARS) if not os.environ.get(n)]
+
+
 @cache
 def _default_credential() -> Any:
-    if all(os.environ.get(name) for name in (*_GITHUB_VARS, *_IDENTITY_VARS)):
+    if github_federation():
         from azure.identity import ClientAssertionCredential
 
         return ClientAssertionCredential(

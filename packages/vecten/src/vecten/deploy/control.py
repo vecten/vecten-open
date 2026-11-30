@@ -671,11 +671,12 @@ def provision_environment(plane: ControlPlane, env: str, terraform: TerraformRun
 
 
 def held_state_lock(plane: ControlPlane, env: str, roots: Sequence[TerraformRoot]) -> None:
-    """Refuse while another run holds a root's state lock, read from its `<key>.tflock`.
+    """Refuse while another run holds a root's state lock: through the plane's
+    `state_lock` where it has one, else from the root's `<key>.tflock` object.
 
     `destroy` snapshots before Terraform waits on the lock, so a second destroy would take a
-    full snapshot per instance before failing on it. A body that is not Terraform's lock
-    record still means the lock object exists.
+    full snapshot per instance before failing on it. A `.tflock` body that is not
+    Terraform's lock record still means the lock object exists.
     """
     for root in roots:
         reader = getattr(plane, "state_lock", None)
