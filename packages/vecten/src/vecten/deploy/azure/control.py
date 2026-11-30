@@ -17,12 +17,23 @@ from typing import Any, NoReturn
 from vecten.deploy.azure import bootstrap
 from vecten.deploy.azure.arm import Arm
 from vecten.deploy.control import CloudBootstrap
-from vecten.deploy.tfvars import check_tfvars
+from vecten.deploy.guards import require_bootstrapped
+from vecten.deploy.snowflake import snowflake_root
+from vecten.deploy.terraform import TerraformRoot, state_key
+from vecten.deploy.tfvars import check_tfvars, root_var_file
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import provider_factory, register_provider, scope_for
 from vecten_shared.provider.azure import AzureRuntimeProvider, azure_secret_name
 
 CLOUD_ROOT = "azure"
+STATE_CONTAINER = "tfstate"
+# The cloud root's variables, each from the `cloud_ids` fact bootstrap recorded.
+ROOT_VARS = (
+    ("resource_group_name", "resource_group"),
+    ("vault_prefix", "vault_prefix"),
+    ("storage_account_name", "env_account"),
+    ("dns_zone_resource_group", "dns_zone_group"),
+)
 SUBSCRIPTION_VAR = "AZURE_SUBSCRIPTION_ID"
 LOGIN_HINT = "not signed in to Azure; run `az login`, then `az account set --subscription <id>`"
 
@@ -79,6 +90,13 @@ class AzureControlPlane(AzureRuntimeProvider):
             )
         return found
 
+    def writer_role_id(self) -> str:
+        """The blob writer role's resource ID; vecten.toml records its name alone."""
+        return (
+            f"/subscriptions/{self.cloud_id('subscription')}/providers/"
+            f"Microsoft.Authorization/roleDefinitions/{self.cloud_id('writer_role')}"
+        )
+
     def _vault_prefix(self) -> str:
         # Bootstrap creates the vaults, so `secret set` works before the first deploy.
         return self.cloud_id("vault_prefix")
@@ -132,21 +150,68 @@ class AzureControlPlane(AzureRuntimeProvider):
             cloud_ids=prepared.cloud_ids,
         )
 
+    # --- Terraform ---------------------------------------------------------------------------
+
+    def terraform_roots(
+        self, env: str, *, cloud_only: bool = False, read_only: bool = False
+    ) -> list[TerraformRoot]:
+        """The cloud root, then any Snowflake root, which shares the state account.
+
+        The cloud root takes the names bootstrap recorded as `-var`s: they are names, not
+        secrets, and tfvars must not repeat them.
+        """
+        self._check_env(env)
+        root_dir = self.project_root / "deploy" / "terraform" / CLOUD_ROOT
+        if not (root_dir / "main.tf").is_file():
+            raise Failure(
+                ExitCode.CONFIG,
+                f"deploy/terraform/{CLOUD_ROOT}/main.tf is missing; run `vecten init --deploy`",
+            )
+        roots = [
+            TerraformRoot(
+                CLOUD_ROOT,
+                root_dir,
+                state_key(env, CLOUD_ROOT),
+                root_var_file(env),
+                extra_vars=(
+                    *((var, self.cloud_id(fact)) for var, fact in ROOT_VARS),
+                    ("blob_writer_role_id", self.writer_role_id()),
+                ),
+            )
+        ]
+        if cloud_only:
+            return roots
+        snowflake = snowflake_root(self.project_root, self.config(), env, self, read_only=read_only)
+        if snowflake is not None:
+            roots.append(snowflake)
+        return roots
+
+    def backend_config(self, env: str, root: TerraformRoot) -> dict[str, str]:
+        # `use_azuread_auth` is fixed in the rendered backend block.
+        return {
+            "storage_account_name": require_bootstrapped(self.config(), env),
+            "container_name": STATE_CONTAINER,
+            "key": root.key,
+        }
+
+    def terraform_env(self) -> dict[str, str]:
+        """The subscription and tenant for `azurerm`; in CI, the federated identity, which
+        the provider signs in as with a fresh GitHub token for each Azure token (S8)."""
+        env = {
+            "ARM_SUBSCRIPTION_ID": self.cloud_id("subscription"),
+            "ARM_TENANT_ID": self.cloud_id("tenant"),
+        }
+        client = os.environ.get("AZURE_CLIENT_ID")
+        if os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL") and client:
+            env.update({"ARM_USE_OIDC": "true", "ARM_CLIENT_ID": client})
+        return env
+
     # --- built in the next pull requests -------------------------------------------------------
 
     def _not_yet(self, member: str) -> NoReturn:
         raise Failure(
             ExitCode.REFUSED, f"{member} is not yet available on Azure in this vecten release"
         )
-
-    def terraform_roots(self, env: str, *, cloud_only: bool = False, read_only: bool = False):
-        self._not_yet("deploy")
-
-    def backend_config(self, env: str, root: Any) -> dict[str, str]:
-        self._not_yet("deploy")
-
-    def terraform_env(self) -> dict[str, str]:
-        self._not_yet("deploy")
 
     def store_outputs(self, raw: dict[str, Any]) -> Any:
         self._not_yet("deploy")

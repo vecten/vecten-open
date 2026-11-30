@@ -121,8 +121,6 @@ def test_bootstrap_env_hands_bootstrap_the_target(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("member", "args"),
     [
-        ("terraform_roots", ("prod",)),
-        ("terraform_env", ()),
         ("ship_hosts", (None, None, "prod", None, "c1")),
         ("require_admin_access", ()),
     ],
@@ -170,3 +168,92 @@ def test_secret_set_before_deploy_uses_the_recorded_vault_prefix(tmp_path, monke
     plane.put_secret("HUBSPOT_API_KEY", "v")
     assert fake.vaults["kvrecorded0001-platform"]["HUBSPOT-API-KEY"] == ["v"]
     assert plane.secret_id("HUBSPOT_API_KEY") == "kvrecorded0001-platform/HUBSPOT-API-KEY"
+
+
+CLOUD_IDS = {
+    "subscription": SUB,
+    "tenant": "00000000-0000-0000-0000-00000000000b",
+    "resource_group": "vecten-acme-prod",
+    "state_group": "vecten-acme-prod-state",
+    "state_account": "vtsstate",
+    "backups_account": "vtbbackups",
+    "env_account": "vteenv",
+    "vault_prefix": "kvexample0001",
+    "dns_zone_group": "dns",
+    "writer_role": "00000000-0000-0000-0000-0000000000ff",
+    "deploy_client": "client-deploy",
+    "plan_client": "client-plan",
+}
+
+
+def _project_with_root(tmp_path: Path) -> AzureControlPlane:
+    _bootstrapped(tmp_path, CLOUD_IDS)
+    root = tmp_path / "deploy" / "terraform" / "azure"
+    root.mkdir(parents=True)
+    (root / "main.tf").write_text("")
+    return AzureControlPlane(tmp_path, "prod")
+
+
+def test_cloud_root_takes_the_bootstrap_names(tmp_path):
+    (root,) = _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert root.name == "azure" and root.key == "prod/azure.tfstate"
+    assert dict(root.extra_vars) == {
+        "resource_group_name": "vecten-acme-prod",
+        "vault_prefix": "kvexample0001",
+        "storage_account_name": "vteenv",
+        "dns_zone_resource_group": "dns",
+        "blob_writer_role_id": f"/subscriptions/{SUB}/providers/Microsoft.Authorization"
+        "/roleDefinitions/00000000-0000-0000-0000-0000000000ff",
+    }
+
+
+def test_backend_points_at_the_state_account(tmp_path):
+    plane = _project_with_root(tmp_path)
+    (root,) = plane.terraform_roots("prod", cloud_only=True)
+    assert plane.backend_config("prod", root) == {
+        "storage_account_name": "vtsstate",
+        "container_name": "tfstate",
+        "key": "prod/azure.tfstate",
+    }
+
+
+def test_terraform_env_on_the_laptop(tmp_path, monkeypatch):
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL", raising=False)
+    monkeypatch.delenv("AZURE_CLIENT_ID", raising=False)
+    assert _project_with_root(tmp_path).terraform_env() == {
+        "ARM_SUBSCRIPTION_ID": SUB,
+        "ARM_TENANT_ID": CLOUD_IDS["tenant"],
+    }
+
+
+def test_terraform_env_in_ci_signs_in_with_github(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://token.example/?x=1")
+    monkeypatch.setenv("AZURE_CLIENT_ID", "client-deploy")
+    assert _project_with_root(tmp_path).terraform_env() == {
+        "ARM_SUBSCRIPTION_ID": SUB,
+        "ARM_TENANT_ID": CLOUD_IDS["tenant"],
+        "ARM_USE_OIDC": "true",
+        "ARM_CLIENT_ID": "client-deploy",
+    }
+
+
+def test_an_unbootstrapped_environment_refuses(tmp_path):
+    root = tmp_path / "deploy" / "terraform" / "azure"
+    root.mkdir(parents=True)
+    (root / "main.tf").write_text("")
+    _bootstrapped(tmp_path, {})
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "prod").terraform_roots("prod", cloud_only=True)
+    assert (
+        exc.value.code == ExitCode.PREREQUISITE
+        and "vecten bootstrap --env prod" in exc.value.message
+    )
+
+
+def test_a_missing_root_refuses(tmp_path):
+    _bootstrapped(tmp_path, CLOUD_IDS)
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "prod").terraform_roots("prod", cloud_only=True)
+    assert (
+        exc.value.code == ExitCode.CONFIG and "deploy/terraform/azure/main.tf" in exc.value.message
+    )
