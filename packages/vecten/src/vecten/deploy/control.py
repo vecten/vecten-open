@@ -37,6 +37,7 @@ from vecten.deploy.terraform import (
     terraform_state_list,
 )
 from vecten_shared.output import ExitCode, Failure
+from vecten_shared.provider import Provider
 
 if TYPE_CHECKING:
     from vecten_shared.config import VectenConfig
@@ -312,7 +313,11 @@ class ControlPlane(Protocol):
     def list_secrets(self) -> list[str]: ...
 
 
-def _named_factory() -> Callable[[Path, str], ControlPlane] | None:
+class CliProvider(ControlPlane, Provider, Protocol):
+    """A control plane that is also its cloud's provider, as `register_cli_provider` needs."""
+
+
+def _named_factory() -> Callable[[Path, str], CliProvider] | None:
     """The class `VECTEN_CONTROL_PLANE` names, or None when it is unset."""
     value = os.environ.get(CONTROL_PLANE_VAR)
     if not value:

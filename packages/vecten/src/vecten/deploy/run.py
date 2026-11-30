@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -178,7 +178,7 @@ def check_facts(config: VectenConfig, env: str) -> dict[str, bool]:
     return {"bootstrapped": is_bootstrapped(config, env), "deployed": is_deployed(config, env)}
 
 
-def export_facts(found: dict[str, bool | str]) -> None:
+def export_facts(found: Mapping[str, bool | str]) -> None:
     """Append a `name=value` line per fact to the step's output file when Actions provides
     one: `true` or `false` for a flag, the text itself for a name such as `env`."""
     path = os.environ.get(GITHUB_OUTPUT_VAR)
@@ -704,7 +704,7 @@ def workflow_repository() -> str:
 @contextmanager
 def actions_view(
     gh: ToolRunner | None, git: ToolRunner, project_root: Path, ref: str | None
-) -> Iterator[ActionsView]:
+) -> Generator[ActionsView]:
     """The commit `ref` names, else the checked-out one, with the promotion order and the
     environment facts of the remote default branch's head, fetched here.
 
