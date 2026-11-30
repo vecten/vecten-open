@@ -67,7 +67,9 @@ def test_deploy_layer_after_laptop_loop(invoke, workdir, monkeypatch):
         "vecten-answers.yml",
     }
     assert (proj / "connectors" / "hubspot.py").read_text() == "# user file\n"
-    assert load_config(proj).deploy.cloud == "aws"
+    deploy = load_config(proj).deploy
+    assert deploy is not None
+    assert deploy.cloud == "aws"
     runbook = (proj / "docs" / "runbook.md").read_text()
     assert "## AWS deployment" in runbook and "### Restore the warehouse" in runbook
     tunnel_psql = [line for line in runbook.splitlines() if "port=15432" in line]
@@ -187,8 +189,10 @@ def test_cloud_change_allowed_before_a_layer_is_rendered(invoke, workdir, monkey
     )
     assert r.exit_code == 0, r.stdout
     assert (proj / "deploy" / "terraform" / "scaleway").is_dir()
-    assert load_config(proj).deploy.cloud == "scaleway"
-    assert load_config(proj).deploy.region == "fr-par"
+    deploy = load_config(proj).deploy
+    assert deploy is not None
+    assert deploy.cloud == "scaleway"
+    assert deploy.region == "fr-par"
 
 
 def test_unknown_cloud_is_usage_not_refused(invoke, workdir, monkeypatch):
@@ -357,5 +361,6 @@ def test_a_rerun_keeps_the_promotion_order(invoke, workdir, monkeypatch):
     r = invoke("init", "--deploy", "--domain", "data2.acme.com", "--json")
     assert r.exit_code == 0, r.stdout
     config = load_config(proj)
+    assert config.deploy is not None
     assert config.deploy.domain == "data2.acme.com"
     assert config.deploy.promotion == ["dev", "prod"]

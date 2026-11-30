@@ -249,6 +249,7 @@ def test_the_human_message_warns_when_branch_policies_are_unavailable(
 def test_account_id_maps_a_missing_profile_to_a_prerequisite(project, monkeypatch):
     from botocore.exceptions import ProfileNotFound
 
+    from vecten.deploy.aws import AwsProvider
     from vecten.deploy.control import get_control_plane
     from vecten_shared.output import ExitCode, Failure
 
@@ -257,7 +258,9 @@ def test_account_id_maps_a_missing_profile_to_a_prerequisite(project, monkeypatc
 
     monkeypatch.setattr(clients, "client", missing)
     with pytest.raises(Failure) as caught:
-        get_control_plane("aws", project, "prod").account_id()
+        plane = get_control_plane("aws", project, "prod")
+        assert isinstance(plane, AwsProvider)
+        plane.account_id()
     assert caught.value.code == ExitCode.PREREQUISITE
     assert "aws sso login" in caught.value.message
 

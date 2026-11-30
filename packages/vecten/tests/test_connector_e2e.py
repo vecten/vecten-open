@@ -146,7 +146,9 @@ def test_connector_lifecycle_on_laptop_postgres(tmp_path):
         assert set_secret.returncode == 0, set_secret.stdout + set_secret.stderr
         # The skill declares the secret the connector reads; `up` then hands it to Airflow.
         config = load_config(proj)
-        config.connector("demo").secrets = ["DEMO_TOKEN"]
+        decl = config.connector("demo")
+        assert decl is not None
+        decl.secrets = ["DEMO_TOKEN"]
         save_config(proj, config)
         dag_file = proj / "orchestration" / "dags" / f"{DAG_ID}.py"
         assert str(dag_file.relative_to(proj)) in json.loads(add.stdout)["dags"]

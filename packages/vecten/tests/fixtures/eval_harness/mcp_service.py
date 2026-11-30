@@ -224,7 +224,9 @@ class DeployedMcp(threading.Thread):
         """Invite every admin the release names, and give each person the harness password."""
         from vecten_mcp.identity import warehouse_name
 
-        backend = self.runtime.oauth.backend
+        runtime = self.runtime
+        assert runtime is not None, "seed_people runs only once a release is served"
+        backend = runtime.oauth.backend
         state = backend.state
         for email in self.admins:
             if state.by_email(email) is None:
