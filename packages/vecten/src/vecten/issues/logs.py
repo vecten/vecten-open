@@ -59,7 +59,9 @@ def _from_events(events: list[dict]) -> LogFailure | None:
     exc_type = str(raised.get("exc_type") or "Exception")
     exc_value = str(raised.get("exc_value") or "")
     lines = [_render(e) for e in events[max(0, index - LINES_BEFORE) : index + 1]]
-    frames = raised.get("frames") if isinstance(raised.get("frames"), list) else []
+    frames = raised.get("frames")
+    if not isinstance(frames, list):
+        frames = []
     for frame in frames[-FRAMES:]:
         if isinstance(frame, dict):
             where = f'  File "{frame.get("filename")}", line {frame.get("lineno")}'
