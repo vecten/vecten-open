@@ -462,8 +462,8 @@ they change:
   host holds Key Vault Secrets Officer on those placeholders and could rewrite them. It already
   reads them, so a rewrite gains it nothing but breaking its own Airflow.
 - **Implicit resources.** The OS disk of each VM and the network interface of each private
-  endpoint are made by Azure, not declared, and carry no `vecten:` tags; they are found
-  through the environment's resource group.
+  endpoint are made by Azure, not declared; in the sandbox (2026-11-30) Azure copied the
+  parent's tags onto both, and they sit in the environment's resource group either way.
 - **DNS records** carry no tags (record sets hold metadata, and they sit in the zone's own
   group); Terraform's destroy removes them.
 
