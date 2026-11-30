@@ -545,3 +545,9 @@ The maintainer's review of the stack led to these changes, each in the PR that o
   that lost its claim rolls nothing back, and the rollback script refuses unless the VM still
   runs the failed release; the runbook replays each server's roles as the login it names; the
   live checks rehearse the restore before cleanup and purge only verified vaults.
+- **Third round.** Azure ignores `If-None-Match` on a resource group's PUT (probed on the
+  sandbox: a second conditional create overwrote the tags), so bootstrap's guarantee is narrowed
+  to names only the environment itself derives. Each ship records a unique invocation in
+  `/opt/vecten/ship-invocation` on the VM, and its rollback runs only while that file and
+  `current` still name this ship. The runbook's `provisioner` replay connects to `warehouse`.
+  The release rehearsal pushes before each deploy.
