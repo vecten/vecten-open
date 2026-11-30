@@ -1,4 +1,11 @@
-mock_provider "azurerm" {}
+mock_provider "azurerm" {
+  override_data {
+    target = data.azurerm_key_vault.scope
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/vecten-acme-prod/providers/Microsoft.KeyVault/vaults/kvexample0001-x"
+    }
+  }
+}
 
 variables {
   environment             = "prod"

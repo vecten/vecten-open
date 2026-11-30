@@ -920,3 +920,37 @@ def test_azure_module_constraints_follow_versions():
 
 def test_azure_module_decodes_the_sizing_slice():
     assert 'jsondecode(file("${path.module}/sizing.json"))' in (AZURE / "locals.tf").read_text()
+
+
+def test_azure_module_holds_no_credential():
+    forbidden = re.compile(r'resource "random_password"|\bpassword\s*=(?!=)')
+    files = _hcl_files(AZURE)
+    assert files
+    for path in files:
+        if path.suffix == ".tf":
+            assert not forbidden.search(path.read_text(encoding="utf-8")), path
+    code = "\n".join(p.read_text() for p in AZURE.glob("*.tf"))
+    for body in _blocks(code, 'resource "azurerm_key_vault_secret"'):
+        assert re.search(r"^\s*value_wo\s*=", body, re.M)
+        assert not re.search(r"^\s*value\s*=", body, re.M)
+    server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
+    (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
+    assert re.search(r"administrator_password_wo\s*=", body)
+
+
+def test_azure_private_dns_carries_no_tags():
+    # Azure drops tag names holding a colon on these two types, and a plan that sets one
+    # would propose it again after every apply.
+    code = (AZURE / "postgres.tf").read_text()
+    for header in (
+        'resource "azurerm_private_dns_zone"',
+        'resource "azurerm_private_dns_zone_virtual_network_link"',
+    ):
+        (body,) = _blocks(code, header)
+        assert "tags" not in body, header
+
+
+def test_azure_server_zone_is_left_to_azure():
+    server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
+    (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
+    assert re.search(r"ignore_changes\s*=\s*\[zone\]", body)

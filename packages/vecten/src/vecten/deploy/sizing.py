@@ -1,8 +1,9 @@
 """The sizing table: per cloud and tier, the VM and warehouse classes and the connection budget.
 
 `sizing.json` is the one table. `terraform/aws/sizing.json`, `terraform/scaleway/sizing.json` and
-`terraform/azure/sizing.json` are its cloud slices, which the cloud modules decode, and `terraform/snowflake/sizing.json` its
-Snowflake warehouse sizes, all held byte-identical by a test. `max_connections` sits below the
+`terraform/azure/sizing.json` are its cloud slices, which the cloud modules decode, and
+`terraform/snowflake/sizing.json` its Snowflake warehouse sizes, all held byte-identical by a
+test. `max_connections` sits below the
 managed Postgres default for the class (on RDS `DBInstanceClassMemory / 9531392`), so the budget
 holds without a parameter group override; `state_max_connections` is the same for the state
 class. Scaleway publishes no per-node default, so its figures are conservative guesses until read
