@@ -24,8 +24,9 @@ REPO = Path(__file__).resolve().parents[3]
 TERRAFORM = REPO / "terraform"
 AWS = TERRAFORM / "aws"
 SCALEWAY = TERRAFORM / "scaleway"
+AZURE = TERRAFORM / "azure"
 SNOWFLAKE = TERRAFORM / "snowflake"
-MODULE_ROOTS = ["aws", "scaleway", "snowflake"]
+MODULE_ROOTS = ["aws", "scaleway", "azure", "snowflake"]
 AGENT = REPO / "packages" / "vecten" / "src" / "vecten" / "deploy" / "vm" / "apply.py"
 OPTIONAL_VARIABLES = {
     "platform_size",
@@ -276,6 +277,8 @@ def test_module_constraints_follow_versions():
         (AWS, "hashicorp/aws", VERSIONS.terraform_aws_provider),
         (SCALEWAY, "scaleway/scaleway", VERSIONS.terraform_scaleway_provider),
         (SCALEWAY, "hashicorp/random", VERSIONS.terraform_random_provider),
+        (AZURE, "hashicorp/azurerm", VERSIONS.terraform_azurerm_provider),
+        (AZURE, "hashicorp/random", VERSIONS.terraform_random_provider),
         (SNOWFLAKE, "snowflakedb/snowflake", VERSIONS.terraform_snowflake_provider),
     ],
 )
@@ -899,3 +902,21 @@ def test_project_ci_reports_each_broken_root_in_one_run(tmp_path):
     assert "-  value=1" in result.stdout and "+  value = 1" in result.stdout
     assert "Checking Terraform root deploy/terraform/snowflake" in result.stdout
     assert "undeclared" in result.stderr
+
+
+def test_azure_module_constraints_follow_versions():
+    engine = f'required_version = "~> {VERSIONS.terraform}.0"'
+    azurerm = f'version = "~> {VERSIONS.terraform_azurerm_provider}.0"'
+    root = (AZURE / "versions.tf").read_text()
+    assert f'version = "~> {VERSIONS.terraform_random_provider}.0"' in root
+    assert 'source  = "hashicorp/random"' in root
+    modules = sorted((AZURE / "modules").glob("*/versions.tf"))
+    for versions in [AZURE / "versions.tf", *modules]:
+        text = versions.read_text()
+        assert engine in text, versions
+        assert azurerm in text, versions
+        assert 'source  = "hashicorp/azurerm"' in text, versions
+
+
+def test_azure_module_decodes_the_sizing_slice():
+    assert 'jsondecode(file("${path.module}/sizing.json"))' in (AZURE / "locals.tf").read_text()
