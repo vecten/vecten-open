@@ -121,3 +121,26 @@ def test_an_accepted_request_is_polled_at_its_location(arm, monkeypatch):
     done = client().put(path, "2023-05-01", {"location": "polandcentral"})
     assert done["properties"]["provisioningState"] == "Succeeded"
     assert polls == ["/operations/loc", "/operations/loc"]
+
+
+def test_an_accepted_delete_is_waited_for(arm, monkeypatch):
+    path = f"{GROUP}/providers/Microsoft.Compute/virtualMachines/vm/runCommands/x"
+    arm.add(path)
+    polls = []
+
+    def accepted(request, **kwargs):
+        if request.method == "DELETE":
+            arm.calls.append(("DELETE", path, None))
+            arm.resources.pop(path.lower(), None)
+            return fake_module._response(
+                request, 202, None, {"Location": "/operations/del", "Retry-After": "0"}
+            )
+        if "/operations/" in request.url:
+            polls.append(request.url)
+            return fake_module._response(request, 202 if len(polls) < 2 else 200, {})
+        return original(request, **kwargs)
+
+    original = arm.send
+    monkeypatch.setattr(arm, "send", accepted)
+    client().delete(path, "2024-07-01")
+    assert len(polls) == 2

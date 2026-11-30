@@ -138,9 +138,21 @@ class Arm:
         return self._check("POST", path, self._send("POST", MANAGEMENT + path, api_version, body))
 
     def delete(self, path: str, api_version: str) -> None:
+        """Delete, waiting while Azure answers 202 and finishes it later."""
         response = self._send("DELETE", MANAGEMENT + path, api_version)
-        if response.status_code != 404:
-            self._check("DELETE", path, response)
+        if response.status_code == 404:
+            return
+        self._check("DELETE", path, response)
+        operation = response.headers.get("Azure-AsyncOperation")
+        location = response.headers.get("Location")
+        if response.status_code == 202 and (operation or location):
+            self._wait(
+                "DELETE",
+                path,
+                operation and urljoin(MANAGEMENT, operation),
+                location and urljoin(MANAGEMENT, location),
+                response,
+            )
 
     def put(self, path: str, api_version: str, body: Any) -> dict:
         return self._write("PUT", path, api_version, body)
