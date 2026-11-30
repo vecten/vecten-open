@@ -661,6 +661,7 @@ def test_the_bundle_download_is_retried_while_the_vms_role_reaches_blob(tmp_path
     )
     (bin_dir / "curl").chmod(0o755)
     monkeypatch.setattr(ship, "INVOCATION_FILE", str(tmp_path / "ship-invocation"))
+    monkeypatch.setattr(ship, "HOST_LOCK_FILE", str(tmp_path / "ship.lock"))
     script = ship.ship_script(
         "https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT, "inv1"
     )
@@ -688,6 +689,7 @@ def test_a_download_that_never_succeeds_fails_naming_the_step(tmp_path, monkeypa
     (bin_dir / "curl").write_text("#!/bin/sh\nexit 22\n")
     (bin_dir / "curl").chmod(0o755)
     monkeypatch.setattr(ship, "INVOCATION_FILE", str(tmp_path / "ship-invocation"))
+    monkeypatch.setattr(ship, "HOST_LOCK_FILE", str(tmp_path / "ship.lock"))
     script = ship.ship_script(
         "https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT, "inv1"
     )
@@ -753,6 +755,7 @@ def test_the_rollback_runs_only_while_the_host_runs_this_ships_release(
     marker = tmp_path / "ship-invocation"
     monkeypatch.setattr(ship, "RELEASES", str(releases))
     monkeypatch.setattr(ship, "INVOCATION_FILE", str(marker))
+    monkeypatch.setattr(ship, "HOST_LOCK_FILE", str(tmp_path / "ship.lock"))
     for commit in (COMMIT, "b" * 40):
         agent = releases / commit / ".vecten" / "ship" / "apply.py"
         agent.parent.mkdir(parents=True)
@@ -786,3 +789,117 @@ def test_a_successful_ship_records_its_invocation_and_its_rollback_names_the_sam
     recorded = [ln for ln in ship_run.splitlines() if ln.startswith("printf")]
     (invocation,) = [ln.split()[2] for ln in recorded]
     assert f"= {invocation} ]" in rollback and "apply.py rollback" in rollback
+
+
+# The VM-local lock: a rollback's check and its change, and a ship's release change and its
+# marker, never interleave.
+
+SLOW_AGENT = """import os, sys, time
+here = os.path.abspath(__file__)
+releases = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(here))))
+log = os.path.join(os.path.dirname(releases), "agent.log")
+def point(link, target):
+    tmp = link + ".new"
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    os.symlink(target, tmp)
+    os.replace(tmp, link)
+with open(log, "a") as out:
+    out.write(sys.argv[1] + " start\\n")
+time.sleep(float(os.environ.get("AGENT_SECONDS", "0")))
+current = os.path.join(releases, "current")
+if sys.argv[1] == "ship":
+    point(current, sys.argv[3])
+else:
+    point(current, os.path.realpath(os.path.join(releases, "previous")))
+with open(log, "a") as out:
+    out.write(sys.argv[1] + " end\\n")
+"""
+
+
+def _host(tmp_path, monkeypatch):
+    import io
+    import tarfile
+
+    releases = tmp_path / "releases"
+    monkeypatch.setattr(ship, "RELEASES", str(releases))
+    monkeypatch.setattr(ship, "INCOMING", str(tmp_path / "incoming"))
+    monkeypatch.setattr(ship, "INVOCATION_FILE", str(tmp_path / "ship-invocation"))
+    monkeypatch.setattr(ship, "HOST_LOCK_FILE", str(tmp_path / "ship.lock"))
+    older = "0" * 40
+    for commit in (older, COMMIT):
+        agent = releases / commit / ".vecten" / "ship" / "apply.py"
+        agent.parent.mkdir(parents=True)
+        agent.write_text(SLOW_AGENT)
+    (releases / "previous").symlink_to(releases / older)
+    (releases / "current").symlink_to(releases / COMMIT)
+    (tmp_path / "ship-invocation").write_text("inv-a\n")
+    archive = tmp_path / "bundle.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo(".vecten/ship/apply.py")
+        info.size = len(SLOW_AGENT.encode())
+        tar.addfile(info, io.BytesIO(SLOW_AGENT.encode()))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *Metadata:true*) echo \'{"access_token": "t"}\'; exit 0;; esac\n'
+        'while [ "$#" -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+        f'cp {archive} "$out"\n'
+    )
+    (bin_dir / "curl").chmod(0o755)
+    return releases, bin_dir
+
+
+def _start(script, bin_dir, seconds):
+    import os
+    import subprocess
+
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "AGENT_SECONDS": seconds}
+    return subprocess.Popen(
+        ["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+    )
+
+
+def test_a_rollback_waiting_on_a_same_commit_retry_finds_the_retry_and_leaves_it(
+    tmp_path, monkeypatch
+):
+    import time
+
+    releases, bin_dir = _host(tmp_path, monkeypatch)
+    url = "https://vteenv.blob.core.windows.net/env/b.tar.gz"
+    retry = _start(ship.ship_script(url, CLIENT, COMMIT, "inv-b"), bin_dir, "1.5")
+    while not (tmp_path / "agent.log").exists():
+        time.sleep(0.05)
+    # A's rollback starts while B's retry holds the host and has not yet recorded itself.
+    rollback = _start(ship.rollback_script(COMMIT, "inv-a"), bin_dir, "0")
+    retry_err = retry.communicate(timeout=30)[1]
+    rollback_err = rollback.communicate(timeout=30)[1]
+    assert retry.returncode == 0, retry_err
+    assert rollback.returncode == 3 and "another ship" in rollback_err
+    assert (tmp_path / "agent.log").read_text().split("\n")[:-1] == ["ship start", "ship end"]
+    assert (releases / "current").resolve() == (releases / COMMIT).resolve()
+    assert (tmp_path / "ship-invocation").read_text() == "inv-b\n"
+
+
+def test_a_retry_waiting_on_a_rollback_runs_after_it_and_stays(tmp_path, monkeypatch):
+    import time
+
+    releases, bin_dir = _host(tmp_path, monkeypatch)
+    rollback = _start(ship.rollback_script(COMMIT, "inv-a"), bin_dir, "1.5")
+    while not (tmp_path / "agent.log").exists():
+        time.sleep(0.05)
+    url = "https://vteenv.blob.core.windows.net/env/b.tar.gz"
+    retry = _start(ship.ship_script(url, CLIENT, COMMIT, "inv-b"), bin_dir, "0")
+    rollback_err = rollback.communicate(timeout=30)[1]
+    retry_err = retry.communicate(timeout=30)[1]
+    assert rollback.returncode == 0, rollback_err
+    assert retry.returncode == 0, retry_err
+    assert (tmp_path / "agent.log").read_text().split("\n")[:-1] == [
+        "rollback start",
+        "rollback end",
+        "ship start",
+        "ship end",
+    ]
+    assert (releases / "current").resolve() == (releases / COMMIT).resolve()
+    assert (tmp_path / "ship-invocation").read_text() == "inv-b\n"

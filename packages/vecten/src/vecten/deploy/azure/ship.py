@@ -47,6 +47,18 @@ INCOMING = "/opt/vecten/incoming"
 # The ship that made the host's current release, which a retry of the same commit also sets,
 # so a rollback can tell its own release from a later ship's.
 INVOCATION_FILE = "/opt/vecten/ship-invocation"
+# Every ship's release change and marker write, and every rollback's check and change, run
+# holding this file's lock, so a rollback never sees a ship between its check and its change.
+HOST_LOCK_FILE = "/opt/vecten/ship.lock"
+# Takes the lock for good, then becomes `sh`, which keeps the descriptor; the kernel drops the
+# lock when the commands end, however they end, so a killed command leaves none behind.
+_HOLD_LOCK = (
+    "import fcntl, os, sys\n"
+    "fd = os.open(sys.argv[1], os.O_CREAT | os.O_WRONLY, 0o600)\n"
+    "os.set_inheritable(fd, True)\n"
+    "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+    "os.execvp('sh', ['sh', '-c', sys.argv[2]])"
+)
 SERVER_API = "2024-08-01"
 RUN_TIMEOUT_SECONDS = 1800
 # Run Command honours timeouts past 90 minutes (S4); about 40 MB/s of database on the smallest
@@ -108,6 +120,14 @@ def _failed(step: str) -> str:
     return f"{{ echo {shlex.quote(f'vecten ship: {step} failed')} >&2; exit 1; }}"
 
 
+def _under_host_lock(lines: list[str]) -> str:
+    """One shell line running `lines` while holding the VM's ship lock."""
+    body = "\n".join(["set -eu", *lines])
+    return " ".join(
+        ["python3 -c", shlex.quote(_HOLD_LOCK), shlex.quote(HOST_LOCK_FILE), shlex.quote(body)]
+    )
+
+
 def ship_script(bundle_url: str, client_id: str, commit: str, invocation: str) -> str:
     """POSIX sh, since Run Command runs its script with `sh`. Once the agent has made the
     release current, the host records `invocation` as the ship that did."""
@@ -132,9 +152,14 @@ def ship_script(bundle_url: str, client_id: str, commit: str, invocation: str) -
             "done",
             f"tar -xzf {archive} -C {release} --no-same-owner || {_failed('extract')}",
             f"rm -f {archive}",
-            f"python3 {release}/.vecten/ship/apply.py ship --release {release}",
-            f"printf '%s\\n' {shlex.quote(invocation)} > {shlex.quote(INVOCATION_FILE + '.new')}",
-            f"mv {shlex.quote(INVOCATION_FILE + '.new')} {shlex.quote(INVOCATION_FILE)}",
+            _under_host_lock(
+                [
+                    f"python3 {release}/.vecten/ship/apply.py ship --release {release}",
+                    f"printf '%s\\n' {shlex.quote(invocation)} "
+                    f"> {shlex.quote(INVOCATION_FILE + '.new')}",
+                    f"mv {shlex.quote(INVOCATION_FILE + '.new')} {shlex.quote(INVOCATION_FILE)}",
+                ]
+            ),
         ]
     )
 
@@ -152,10 +177,14 @@ def rollback_script(commit: str, invocation: str) -> str:
     return "\n".join(
         [
             "set -eu",
-            f'[ "$(readlink -f {current})" = "$(readlink -f {release})" ] '
-            f'&& [ "$(cat {marker} 2>/dev/null)" = {shlex.quote(invocation)} ] '
-            f"|| {{ echo {other} >&2; exit 3; }}",
-            f"python3 {release}/.vecten/ship/apply.py rollback",
+            _under_host_lock(
+                [
+                    f'[ "$(readlink -f {current})" = "$(readlink -f {release})" ] '
+                    f'&& [ "$(cat {marker} 2>/dev/null)" = {shlex.quote(invocation)} ] '
+                    f"|| {{ echo {other} >&2; exit 3; }}",
+                    f"python3 {release}/.vecten/ship/apply.py rollback",
+                ]
+            ),
         ]
     )
 
