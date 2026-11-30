@@ -1,0 +1,142 @@
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+from vecten.deploy import azure as azure_pkg
+from vecten.deploy.azure import bootstrap
+from vecten.deploy.azure.control import AzureControlPlane
+from vecten.deploy.control import SUPPORTED_CLOUDS, ControlPlane, get_control_plane
+from vecten_shared.output import ExitCode, Failure
+
+
+def _fake_module():
+    name = "vecten_tests_azure_arm_fake"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("azure_arm_fake.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+fakes = _fake_module()
+SUB = "00000000-0000-0000-0000-00000000000a"
+
+
+def test_azure_has_its_control_plane_before_projects_can_choose_it(tmp_path):
+    # A project names azure once the scaffold renders it, which also lists it as supported.
+    assert "azure" not in SUPPORTED_CLOUDS
+    plane = get_control_plane("azure", tmp_path, "prod")
+    assert isinstance(plane, AzureControlPlane)
+    assert isinstance(plane, ControlPlane)
+    assert plane.cloud == "azure"
+    assert plane.cloud_only_plans_refresh is False
+    assert plane.admin_grants == ("azure_pg_admin",)
+    assert plane.guarded_resources == ("azurerm_postgresql_flexible_server",)
+
+
+def test_check_login_takes_the_subscription_from_the_environment(tmp_path, monkeypatch):
+    fakes.FakeArm().install(monkeypatch)
+    monkeypatch.setenv("AZURE_SUBSCRIPTION_ID", SUB)
+    monkeypatch.setattr(
+        azure_pkg.control, "az_account", lambda: pytest.fail("az must not run in CI")
+    )
+    assert AzureControlPlane(tmp_path, "prod").check_login() == SUB
+
+
+def test_check_login_asks_az_on_the_laptop(tmp_path, monkeypatch):
+    fakes.FakeArm().install(monkeypatch)
+    monkeypatch.delenv("AZURE_SUBSCRIPTION_ID", raising=False)
+    monkeypatch.setattr(azure_pkg.control, "az_account", lambda: {"id": SUB, "tenantId": "t"})
+    assert AzureControlPlane(tmp_path, "prod").check_login() == SUB
+
+
+def test_no_login_exits_3(tmp_path, monkeypatch):
+    monkeypatch.delenv("AZURE_SUBSCRIPTION_ID", raising=False)
+
+    def no_login():
+        raise Failure(ExitCode.PREREQUISITE, "not signed in to Azure; run `az login`")
+
+    monkeypatch.setattr(azure_pkg.control, "az_account", no_login)
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "prod").check_login()
+    assert exc.value.code == ExitCode.PREREQUISITE and "az login" in exc.value.message
+
+
+def test_bootstrap_env_hands_bootstrap_the_target(tmp_path, monkeypatch):
+    arm = fakes.FakeArm().install(monkeypatch)
+    arm.credential.claims = {"oid": "operator-oid", "idtyp": "user", "tid": "tenant-x"}
+    monkeypatch.setenv("AZURE_SUBSCRIPTION_ID", SUB)
+    monkeypatch.setattr(
+        azure_pkg.control,
+        "check_tfvars",
+        lambda root, config, env: {"region": "polandcentral", "dns_zone": "acme.example"},
+    )
+    seen = {}
+
+    def prepare(arm_client, target):
+        seen["target"] = target
+        return bootstrap.Prepared(
+            state_bucket="vtsstate",
+            cloud_ids={"subscription": SUB},
+            environment_variables={"AZURE_CLIENT_ID": "c"},
+            repository_variables={"AZURE_TENANT_ID": "tenant-x"},
+            report={"created": ["x"]},
+        )
+
+    monkeypatch.setattr(azure_pkg.control.bootstrap, "prepare", prepare)
+    plane = AzureControlPlane(tmp_path, "prod")
+    config = type("C", (), {"project": type("P", (), {"name": "acme"})()})()
+    monkeypatch.setattr(plane, "config", lambda: config)
+    account = plane.check_login()
+    result = plane.bootstrap_env(
+        "prod",
+        "acme/data",
+        "main",
+        account,
+        subject_prefixes=["repo:acme/data", "repo:acme@1/data@2"],
+    )
+    target = seen["target"]
+    assert (target.project, target.env, target.region, target.subscription) == (
+        "acme",
+        "prod",
+        "polandcentral",
+        SUB,
+    )
+    assert target.tenant == "tenant-x" and target.dns_zone == "acme.example"
+    assert target.subject_prefixes == ("repo:acme/data", "repo:acme@1/data@2")
+    assert (target.operator_id, target.operator_type) == ("operator-oid", "User")
+    assert target.branch == "main"
+    assert result.state_bucket == "vtsstate"
+    assert result.environment_variables == {"AZURE_CLIENT_ID": "c"}
+    assert result.repository_variables == {"AZURE_TENANT_ID": "tenant-x"}
+    assert result.environment_secrets == {} and result.repository_secrets == {}
+    assert result.cloud_ids == {"subscription": SUB}
+
+
+@pytest.mark.parametrize(
+    ("member", "args"),
+    [
+        ("terraform_roots", ("prod",)),
+        ("terraform_env", ()),
+        ("ship_hosts", (None, None, "prod", None, "c1")),
+        ("require_admin_access", ()),
+    ],
+)
+def test_members_still_to_come_refuse(tmp_path, member, args):
+    with pytest.raises(Failure) as exc:
+        getattr(AzureControlPlane(tmp_path, "prod"), member)(*args)
+    assert exc.value.code == ExitCode.REFUSED
+    assert "not yet available on Azure" in exc.value.message
+
+
+def test_the_cli_provider_for_azure_is_the_control_plane(tmp_path):
+    from vecten.deploy.control import register_cli_provider
+    from vecten_shared.provider import get_provider
+
+    register_cli_provider("azure")
+    assert isinstance(get_provider("azure", tmp_path, "prod"), AzureControlPlane)

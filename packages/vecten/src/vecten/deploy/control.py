@@ -44,7 +44,11 @@ if TYPE_CHECKING:
 
 SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway")
 # The module whose import registers a cloud's control-plane class as that cloud's provider.
-_CLI_PROVIDER_MODULES = {"aws": "vecten.deploy.aws", "scaleway": "vecten.deploy.scaleway"}
+_CLI_PROVIDER_MODULES = {
+    "aws": "vecten.deploy.aws",
+    "scaleway": "vecten.deploy.scaleway",
+    "azure": "vecten.deploy.azure.control",
+}
 # Plan actions that change nothing in the cloud.
 NO_CHANGE = frozenset({"no-op", "read"})
 # The cloud root's variable that lifts deletion protection and lets the bucket be emptied.
@@ -342,6 +346,10 @@ def get_control_plane(cloud: str, project_root: Path, env: str) -> ControlPlane:
         from vecten.deploy.scaleway import ScalewayProvider
 
         return ScalewayProvider(project_root, env)
+    if cloud == "azure":
+        from vecten.deploy.azure.control import AzureControlPlane
+
+        return AzureControlPlane(project_root, env)
     raise Failure(
         ExitCode.CONFIG,
         f"unknown cloud {cloud!r}; one of: {', '.join(repr(c) for c in SUPPORTED_CLOUDS)}",

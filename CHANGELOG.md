@@ -12,6 +12,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The runtime packages run on Azure: secrets come from Key Vault, one vault per secret scope,
   and the dbt artifacts and the built commit go through an object store that speaks Azure
   Blob Storage as well as S3. Deploying to Azure is still to come in this release.
+- `vecten bootstrap` prepares an Azure environment: its resource groups, state and backups
+  storage accounts, one Key Vault per secret scope, a data-only blob writer role, and the
+  `deploy` and `plan` managed identities, which GitHub Actions signs in as through federated
+  credentials; GitHub gets variables only, no Azure secret.
 
 ## [0.1.2] - 2026-11-26
 
