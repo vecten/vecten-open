@@ -79,7 +79,10 @@ locals {
         key,
         contains(dbs, "warehouse") ? (var.profile == "minimal" ? local.tier.minimal_class : local.tier.warehouse_class) : local.sizing.state_class,
       )
-      storage_gb       = contains(dbs, "warehouse") ? local.tier.warehouse_storage_gb : local.sizing.state_storage_gb
+      storage_gb = max(
+        contains(dbs, "warehouse") ? local.tier.warehouse_storage_gb : local.sizing.state_storage_gb,
+        lookup(var.postgres_current_storage_gb, key, 0),
+      )
       log_line_prefix  = contains(dbs, "warehouse") ? var.log_line_prefix : null
       password_version = key == "warehouse" ? var.warehouse_admin_password_version : var.state_admin_password_version
     }

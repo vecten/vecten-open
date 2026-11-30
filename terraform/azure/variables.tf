@@ -154,6 +154,20 @@ variable "root_volume_size_gb" {
   }
 }
 
+# Set by `vecten deploy` from Azure on every plan: storage auto-grow raises a server past what
+# its tier asks, and the provider replaces a server asked for less than it holds.
+variable "postgres_current_storage_gb" {
+  description = "Storage in GB each existing Flexible Server holds now, keyed by state or warehouse; an absent key is a server still to create."
+  type        = map(number)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for k in keys(var.postgres_current_storage_gb) : contains(["state", "warehouse"], k)])
+    error_message = "postgres_current_storage_gb keys must be among: state, warehouse."
+  }
+}
+
 variable "instance_type_overrides" {
   description = "VM sizes and Flexible Server SKUs that win over sizing.json, keyed by platform, mcp, main, state or warehouse."
   type        = map(string)
