@@ -285,7 +285,7 @@ def auth_routes(service, gate=None, *, surface="combined"):
         pending = state.get("flows", digest(flow), now=service.clock())
         if pending and pending.get("gate"):
             # The provider's redirect is a GET, so no form-action rule covers this one.
-            url = gate.finish(flow, principal)
+            url = configured_gate().finish(flow, principal)
             state.remove("browser_flows", digest(flow))
             return browser_session(request, RedirectResponse(url, status_code=303), principal)
         return browser_session(
@@ -370,10 +370,16 @@ def auth_routes(service, gate=None, *, surface="combined"):
             raise ValueError("sign in through an authorization flow first")
         return principal
 
+    def configured_gate():
+        # A flow the gate began outlives a restart without the gate.
+        if gate is None:
+            raise ValueError("the gate is not configured")
+        return gate
+
     def finish_gate(flow, principal):
         # The form posted to this origin; CSP form-action would stop an HTTP redirect from it
         # to the service's hostname.
-        url = gate.finish(flow, principal)
+        url = configured_gate().finish(flow, principal)
         state.remove("browser_flows", digest(flow))
         return redirect_page(url)
 
