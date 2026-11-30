@@ -1,5 +1,6 @@
 """The CLI's own environment after `install_lock`: what it installed is usable at once."""
 
+import importlib
 import sys
 
 from vecten import extensions
@@ -22,7 +23,8 @@ def test_an_editable_extension_imports_in_the_process_that_installed_it(tmp_path
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delitem(sys.modules, "acme_fresh_pkg", raising=False)
     extensions.install_lock("", tmp_path / "project", ["extensions/acme-fresh"])
-    import acme_fresh_pkg
+    # The package exists only once `install_lock` has run, so it cannot be imported statically.
+    acme_fresh_pkg = importlib.import_module("acme_fresh_pkg")
 
     assert acme_fresh_pkg.VALUE == 7
     sys.modules.pop("acme_fresh_pkg", None)

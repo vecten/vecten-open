@@ -308,10 +308,10 @@ def test_every_vm_host_runs_with_its_environments_snowflake_account(tmp_path, ho
 def test_only_a_snowflake_vm_stack_carries_the_account(tmp_path, mode, warehouse):
     deploy = DEPLOY if mode == "vm" else None
     config = cfg(["platform", "mcp"], warehouse=warehouse, deploy=deploy)
-    kwargs = {"hosts": VM_HOSTS} if mode == "vm" else {}
-    plain = generate_compose(config, mode, ["platform", "mcp"], tmp_path, **kwargs)
+    hosts = VM_HOSTS if mode == "vm" else None
+    plain = generate_compose(config, mode, ["platform", "mcp"], tmp_path, hosts=hosts)
     given = generate_compose(
-        config, mode, ["platform", "mcp"], tmp_path, snowflake_account="ACME-DEV", **kwargs
+        config, mode, ["platform", "mcp"], tmp_path, hosts=hosts, snowflake_account="ACME-DEV"
     )
     assert given == plain
     assert "VECTEN_SNOWFLAKE_ACCOUNT" not in yaml.safe_dump(given)

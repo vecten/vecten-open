@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -112,7 +113,7 @@ def test_a_refused_request_names_the_installation_and_no_key_material(tmp_path):
 
     def fetch(url, jwt):
         seen.append(jwt)
-        raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, io.BytesIO())
+        raise urllib.error.HTTPError(url, 401, "Unauthorized", Message(), io.BytesIO())
 
     with pytest.raises(SystemExit) as refused:
         mod().installation_token(cfg, tmp_path / "cache", 1_800_000_000, fetch)
