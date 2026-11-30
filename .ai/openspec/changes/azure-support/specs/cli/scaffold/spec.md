@@ -47,7 +47,7 @@ The rendered project SHALL contain `deploy/terraform/<cloud>/` for the chosen cl
 #### Scenario: Azure with Postgres
 
 - **WHEN** `init` is run with `cloud=azure` and `warehouse=postgres` and both components
-- **THEN** `deploy/terraform/azure/` exists and the workflows sign in to Azure through `azure/login` with OIDC
+- **THEN** `deploy/terraform/azure/` exists and the workflows sign in to Azure with the job's OIDC token, holding no Azure secret
 - **AND** no `deploy/terraform/aws/`, `scaleway/` or `snowflake/` exists, and no workflow names AWS or Scaleway credentials
 
 #### Scenario: MCP-only over an existing Snowflake

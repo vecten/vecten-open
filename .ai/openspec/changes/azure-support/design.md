@@ -357,8 +357,9 @@ or snapshot restore.
   intake.
 - Default region `germanywestcentral`, the counterpart of AWS's `eu-central-1`, with the
   live checks passing `--region polandcentral` **(design call)**.
-- Templates `deploy/terraform/azure/` and workflows with `azure/login` pinned by commit in
-  `[github_actions]`. Terraform authenticates with `ARM_USE_OIDC`.
+- Templates `deploy/terraform/azure/` and workflows with `id-token: write` and the IDs as
+  variables: `vecten` and Terraform (`ARM_USE_OIDC`) each ask GitHub for a fresh token, so no
+  `azure/login` step is needed (S8).
 - The Azure runbook sections, including restore.
 - `knowhow/cloud.md`, `costs.toml` (for `estimate`), `domain.md`, and `sizing.json` entries.
 - `docs/deploy-azure.md`; the cloud lists in the other docs and in README.
