@@ -5,6 +5,9 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import typer
+
+# Typer bundles its own click and annotates TyperCommand.parse_args with that Context, which
+# typer.Context subclasses; the override must take the base class.
 from typer._click import Context as ClickContext
 from typer.core import TyperCommand
 
