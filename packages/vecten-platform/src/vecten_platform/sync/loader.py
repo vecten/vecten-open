@@ -40,6 +40,8 @@ def _bind_package(connectors_dir: Path) -> None:
         spec = importlib.util.spec_from_file_location(
             package, init, submodule_search_locations=[str(connectors_dir)]
         )
+        if spec is None:
+            raise ImportError(f"no module spec for connectors package {init}")
     else:
         spec = importlib.machinery.ModuleSpec(package, None, is_package=True)
         spec.submodule_search_locations = [str(connectors_dir)]
