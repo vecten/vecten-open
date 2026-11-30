@@ -515,3 +515,27 @@ they change:
   The design already avoids shared-key access.
 - **The dump.** A logical dump of a large warehouse is slow and has a size ceiling that a
   snapshot does not. The runbook must say so plainly.
+
+## Review outcomes (2026-11-30)
+
+The maintainer's review of the stack led to these changes, each in the PR that owns the code:
+
+- **One ship or dump per host (#218, #224).** A lease on `locks/<host>` in the environment's
+  container holds the host from before the bundle upload or the dump through the health poll
+  and any rollback; a renewal thread keeps it, and it lapses within a minute of a dead holder.
+  Listing the VM's commands first left a gap two callers shared. Run Command names carry a
+  random suffix. Azure answers a create over a leased blob with `LeaseIdMissing` (412), which
+  the sandbox showed and the fake now mirrors.
+- **A VM's secret listing (#219).** A vault that refuses a VM's identity is skipped, since that
+  identity reads only its own scopes; the operator's listing reports the refusal.
+- **Storage (#220, #222, #226).** `deploy` reads each server's storage and the module asks for
+  the larger of that and the tier's, replacing `ignore_changes` on `storage_mb`.
+- **Group ownership (#221, #228).** Groups carry `vecten:role`; bootstrap refuses, before any
+  write, a group whose tags name another project, environment or role, or carry none, and an
+  environment ending in `-state`. The live-check teardown checks tags and contents before
+  deleting a group.
+- **Public access (#222).** Only an explicit `Disabled` proves a server private.
+- **Restore (#226).** The runbook restores every database a project's final dump holds, by its
+  real dump name; both restore paths still await the live-check rehearsal.
+- **Estimate (#227).** Each cloud's figures carry their date, and `minimal` with one component is
+  priced at the minimal VM on every cloud.
