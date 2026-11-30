@@ -68,5 +68,6 @@ python-version = "3.14"
 extra-paths = ["packages/vecten/tests/fixtures", "packages/vecten/tests/fixtures/mock_cloud"]
 
 [tool.ty.analysis]
-# Airflow is installed in the Airflow image only; the workspace never resolves it.
-allowed-unresolved-imports = ["airflow.**"]
+# Airflow, and the FastAPI it serves its UI with, are installed in the Airflow image only; the
+# workspace never resolves them.
+allowed-unresolved-imports = ["airflow.**", "fastapi.**"]
