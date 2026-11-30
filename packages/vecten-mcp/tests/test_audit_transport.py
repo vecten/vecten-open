@@ -85,7 +85,9 @@ def audited(tmp_path):
         return {"reason": "join_required"}
 
     def sql(sql: str, question: str = "", parameters: list | None = None):
-        runtime, caller = current_request.get()
+        context = current_request.get()
+        assert context is not None
+        runtime, caller = context
         if runtime.queries:
             from vecten_mcp.audit import receipt
 

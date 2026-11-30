@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlparse
 
 with warnings.catch_warnings():
@@ -25,6 +26,12 @@ with warnings.catch_warnings():
         "ignore", message="The anyio.abc.BlockingPortal alias", category=DeprecationWarning
     )
     from starlette.testclient import TestClient
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from psycopg import Connection
+    from psycopg.rows import TupleRow
 
 SHARED_TESTS = Path(__file__).parents[2] / "vecten-shared/tests"
 _spec = importlib.util.spec_from_file_location(
@@ -53,7 +60,7 @@ LAPTOP_PASSWORDS = {
 
 @dataclass
 class LaptopPg:
-    connect: object
+    connect: Callable[[str, str, str], Connection[TupleRow]]
     container: str
     host: str
     port: int

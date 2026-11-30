@@ -170,6 +170,10 @@ def test_explicit_intermediate_schema_grants(schema):
 
 
 class RefusingAdapter(Adapter):
+    def __init__(self):
+        super().__init__()
+        self.refuse = False
+
     def dataset_grant(self, role, source, grant=True):
         from snowflake.connector.errors import ProgrammingError
 

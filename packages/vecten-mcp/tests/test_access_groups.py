@@ -27,6 +27,8 @@ class Adapter:
     def __init__(self, existing=()):
         self.roles, self.granted, self.ops = set(existing), {}, []
         self.problems = {}
+        self.recheck_bindings = False
+        self.required_access_version = ACCESS_VERSION
 
     def create_group(self, role):
         if role in self.roles:

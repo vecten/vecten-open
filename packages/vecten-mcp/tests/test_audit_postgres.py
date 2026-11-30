@@ -403,8 +403,9 @@ def test_gate_role_can_use_gate_state_but_cannot_modify_identity_or_issuer_sessi
             port=conn.info.port,
             database="mcp_state",
         )
-    owner = StateStore(owner_url)
-    gate = StateStore(owner_url.set(username="mcp_gate", password="fixture-gate"), initialize=False)
+    gate_url = owner_url.set(username="mcp_gate", password="fixture-gate")
+    owner = StateStore(owner_url.render_as_string(hide_password=False))
+    gate = StateStore(gate_url.render_as_string(hide_password=False), initialize=False)
     try:
         user = owner.invite("gate-fixture@example.org", "Fixture", "gatefixture", provisioned=True)
         pid = user["id"]

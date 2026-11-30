@@ -16,14 +16,11 @@ NO_HOST = (
 
 
 def failing(*messages):
-    calls = []
     pending = list(messages)
 
     def attempt(role, password):
-        calls.append((role, password))
         raise psycopg.OperationalError(pending.pop(0))
 
-    attempt.calls = calls
     return attempt
 
 

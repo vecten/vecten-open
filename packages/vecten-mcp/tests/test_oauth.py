@@ -426,7 +426,9 @@ def test_client_endpoints_keep_their_json_errors(auth):
 
 def _set_password_through_the_page(http, token):
     page = http.get("/set-password")
-    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    found = re.search(r'name="csrf" value="([^"]+)"', page.text)
+    assert found is not None
+    csrf = found.group(1)
     return http.post(
         "/set-password", data={"csrf": csrf, "token": token, "password": "another-long-password"}
     )

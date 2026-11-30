@@ -27,11 +27,12 @@ def _field(name):
 def osi(tmp_path):
     directory = tmp_path / "osi"
     directory.mkdir()
+    fields = [[_field("id")] for _ in SOURCES]
+    fields[0].append(_field("amount"))
     datasets = [
-        {"name": name, "source": source, "fields": [_field("id")]}
-        for name, source in SOURCES.items()
+        {"name": name, "source": source, "fields": dataset_fields}
+        for (name, source), dataset_fields in zip(SOURCES.items(), fields, strict=True)
     ]
-    datasets[0]["fields"].append(_field("amount"))
     metrics = [
         {
             "name": "revenue",

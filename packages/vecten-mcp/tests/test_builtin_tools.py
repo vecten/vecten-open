@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mcp.types import TextContent
 
 from vecten_mcp.access import AccessService
 from vecten_mcp.administration import Administration
@@ -261,7 +262,9 @@ def test_sdk_client_refusal_then_agent_sql_share_a_chain(builtins):
                 streamable_http_client("https://mcp.example/mcp", http_client=transport)
             ) as sdk:
                 refused = await sdk.call_tool("query_metrics", {"metrics": ["turnover"]})
-                body = json.loads(refused.content[0].text)
+                content = refused.content[0]
+                assert isinstance(content, TextContent)
+                body = json.loads(content.text)
                 assert body["reason"] == "unknown_metric"
                 assert body["receipt"]["sql_sha256"] is None
                 fallback = await sdk.call_tool(

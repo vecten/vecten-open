@@ -454,10 +454,13 @@ def test_existing_warehouse_script_and_catalog_draft(tmp_path, monkeypatch):
             lambda *a, **kw: SimpleNamespace(get_secret=lambda name: "fixture-master"),
         )
         native_connect = psycopg.connect
+
         # This throw-away Docker server has no TLS certificate; only this test disables TLS.
-        monkeypatch.setattr(
-            "psycopg.connect", lambda **kw: native_connect(**(kw | {"sslmode": "disable"}))
-        )
+        def connect_without_tls(**kwargs):
+            kwargs["sslmode"] = "disable"
+            return native_connect(**kwargs)
+
+        monkeypatch.setattr("psycopg.connect", connect_without_tls)
         rows = catalog_rows(tmp_path, config, ["core"], "postgres")
         draft = introspection_document(rows, "postgres")
         model = tmp_path / "osi"
