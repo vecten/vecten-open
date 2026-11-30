@@ -140,3 +140,9 @@ def test_the_cli_provider_for_azure_is_the_control_plane(tmp_path):
 
     register_cli_provider("azure")
     assert isinstance(get_provider("azure", tmp_path, "prod"), AzureControlPlane)
+
+
+def test_an_environment_ending_in_state_is_refused(tmp_path):
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "qa-state")
+    assert exc.value.code == ExitCode.USAGE and "-state" in exc.value.message

@@ -59,6 +59,14 @@ class AzureControlPlane(AzureRuntimeProvider):
     guarded_resources = ("azurerm_postgresql_flexible_server",)
 
     def __init__(self, project_root: Path, env: str):
+        # `<prefix>-state` names an environment's state group, so an environment whose name
+        # ends in `-state` would name its environment group after another one's state group.
+        if env.endswith("-state"):
+            raise Failure(
+                ExitCode.USAGE,
+                f"environment {env!r} ends in -state, which Azure reserves for state resource "
+                "groups; choose another name",
+            )
         super().__init__(project_root, env)
         self.orphaned_volumes: dict[str, list[str]] = {}
         self._subscription: str | None = None
