@@ -217,9 +217,24 @@ def test_services_are_kept_off_instance_metadata_and_the_azure_host_endpoint(age
 
     run = FakeRun()
     agent.isolate_services({"cloud": "azure", "service_network": BRIDGE}, run)
+    # The host endpoint is also Azure's DNS resolver, so only its agent ports are dropped.
     assert run.rules == {
         ("DOCKER-USER", "-i", BRIDGE, "-d", "169.254.169.254", "-j", "DROP"),
-        ("DOCKER-USER", "-i", BRIDGE, "-d", "168.63.129.16", "-j", "DROP"),
+        (
+            "DOCKER-USER",
+            "-i",
+            BRIDGE,
+            "-d",
+            "168.63.129.16",
+            "-p",
+            "tcp",
+            "-m",
+            "multiport",
+            "--dports",
+            "80,32526",
+            "-j",
+            "DROP",
+        ),
     }
 
 
@@ -252,13 +267,15 @@ def test_azure_plugins_go_where_ubuntus_docker_reads_them(agent):
     assert agent.PLUGIN_DIRS["azure"] == agent.PLUGIN_DIRS["scaleway"]
 
 
-FAKE_PG_DUMP = """#!/usr/bin/env python3
+FAKE_DOCKER = """#!/usr/bin/env python3
 import os, sys
 args = sys.argv[1:]
-with open(os.environ["PG_DUMP_LOG"], "a") as log:
+with open("LOG_PATH", "a") as log:
     password = "set" if os.environ.get("PGPASSWORD") else "unset"
+    seen = sorted(k for k in os.environ if k.startswith("VECTEN"))
     user = os.environ.get("PGUSER", "")
-    log.write(" ".join(args) + " user=" + user + " password=" + password + "\\n")
+    fields = [" ".join(args), "user=" + user, "password=" + password]
+    log.write(" ".join(fields) + " vecten_env=" + ",".join(seen) + "\\n")
 db = args[args.index("-d") + 1]
 if db == "broken":
     sys.stderr.write("pg_dump: error: connection to server failed\\n")
@@ -282,17 +299,24 @@ DUMP_OUTPUTS = {
         },
     }
 }
+STAMP = "acme/prod/20261130T120000Z/"
+
+
+def dump_urls(*names):
+    names = names or ("state-airflow.dump", "state-mcp_state.dump", "warehouse-warehouse.dump")
+    return {n: f"{BACKUPS_ROOT}{STAMP}{n}?{SAS}" for n in names}
 
 
 @pytest.fixture
 def pg_dump(agent, tmp_path, monkeypatch):
-    script = tmp_path / "pg_dump"
-    script.write_text(FAKE_PG_DUMP)
-    script.chmod(0o755)
+    script = tmp_path / "docker"
     log = tmp_path / "pg_dump.log"
-    monkeypatch.setattr(agent, "PG_DUMP", str(script))
-    monkeypatch.setenv("PG_DUMP_LOG", str(log))
+    script.write_text(FAKE_DOCKER.replace("LOG_PATH", str(log)))
+    script.chmod(0o755)
+    monkeypatch.setattr(agent, "DOCKER", str(script))
+    monkeypatch.setenv("VECTEN_DUMP_URLS", "must-not-reach-the-child")
     monkeypatch.setattr(agent, "DUMP_BLOCK_BYTES", 64)
+    monkeypatch.setattr(agent, "RETRY_SECONDS", 0)
     return log
 
 
@@ -305,30 +329,57 @@ def masters(fake):
         )
 
 
+def dump(agent, fake, urls=None, outputs=None):
+    return agent.dump(
+        outputs or DUMP_OUTPUTS, urls or dump_urls(), backend(agent, fake), "postgres:17"
+    )
+
+
 def test_each_database_streams_in_blocks_and_commits_a_block_list(agent, fake, pg_dump, masters):
-    lines = agent.dump(DUMP_OUTPUTS, DUMP_URL, backend(agent, fake))
-    stamp = "acme/prod/20261130T120000Z/"
+    lines = dump(agent, fake)
     assert fake.backups == {
-        f"{stamp}state-airflow.dump": b"dump-of-airflow;" * 10,
-        f"{stamp}state-mcp_state.dump": b"dump-of-mcp_state;" * 10,
-        f"{stamp}warehouse-warehouse.dump": b"dump-of-warehouse;" * 10,
+        f"{STAMP}state-airflow.dump": b"dump-of-airflow;" * 10,
+        f"{STAMP}state-mcp_state.dump": b"dump-of-mcp_state;" * 10,
+        f"{STAMP}warehouse-warehouse.dump": b"dump-of-warehouse;" * 10,
     }
-    assert fake.block_counts[f"{stamp}state-airflow.dump"] == 3
+    assert fake.block_counts[f"{STAMP}state-airflow.dump"] == 3
     assert lines == [
-        f"backups/{stamp}state-airflow.dump 160",
-        f"backups/{stamp}state-mcp_state.dump 180",
-        f"backups/{stamp}warehouse-warehouse.dump 180",
+        f"backups/{STAMP}state-airflow.dump 160",
+        f"backups/{STAMP}state-mcp_state.dump 180",
+        f"backups/{STAMP}warehouse-warehouse.dump 180",
     ]
 
 
-def test_pg_dump_takes_the_master_credential_from_its_environment(agent, fake, pg_dump, masters):
-    agent.dump(DUMP_OUTPUTS, DUMP_URL, backend(agent, fake))
+def test_pg_dump_runs_from_the_pinned_image_with_the_credential_in_its_environment(
+    agent, fake, pg_dump, masters
+):
+    dump(agent, fake)
     first = pg_dump.read_text().splitlines()[0]
     assert first.startswith(
-        "-Fc -h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -d airflow"
+        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE postgres:17 pg_dump -Fc "
+        "-h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -d airflow"
     )
-    assert first.endswith("user=vecten_admin password=set")
+    assert "user=vecten_admin password=set vecten_env=" in first
+    assert first.endswith("vecten_env=")
     assert "state-pw" not in pg_dump.read_text()
+
+
+def test_only_the_databases_the_urls_name_are_dumped(agent, fake, pg_dump, masters):
+    lines = dump(agent, fake, dump_urls("state-airflow.dump", "state-mcp_state.dump"))
+    assert sorted(fake.backups) == [f"{STAMP}state-airflow.dump", f"{STAMP}state-mcp_state.dump"]
+    assert len(lines) == 2
+
+
+def test_a_url_for_a_database_the_outputs_lack_is_refused(agent, fake, pg_dump, masters):
+    with pytest.raises(agent.AgentError) as exc:
+        dump(agent, fake, dump_urls("state-airflow.dump", "elsewhere-x.dump"))
+    assert "elsewhere-x.dump" in str(exc.value) and fake.backups == {}
+
+
+def test_nothing_to_dump_is_refused(agent, fake, pg_dump, masters):
+    with pytest.raises(agent.AgentError) as exc:
+        agent.dump(DUMP_OUTPUTS, {}, backend(agent, fake), "postgres:17")
+    assert "VECTEN_DUMP_URLS" in str(exc.value)
 
 
 def test_a_failing_dump_names_instance_and_database_and_never_the_sas(
@@ -337,17 +388,23 @@ def test_a_failing_dump_names_instance_and_database_and_never_the_sas(
     outputs = json.loads(json.dumps(DUMP_OUTPUTS))
     outputs["postgres"]["warehouse"]["databases"] = ["broken"]
     with pytest.raises(agent.AgentError) as exc:
-        agent.dump(outputs, DUMP_URL, backend(agent, fake))
+        dump(
+            agent,
+            fake,
+            {**dump_urls("state-airflow.dump"), **dump_urls("warehouse-broken.dump")},
+            outputs,
+        )
     assert (
         "warehouse" in str(exc.value) and "broken" in str(exc.value) and "exit 3" in str(exc.value)
     )
     assert "SIGNATURE" not in str(exc.value) and "sig=" not in str(exc.value)
 
 
-def test_a_dump_url_without_a_sas_is_refused(agent, fake, pg_dump, masters):
+def test_a_url_without_a_sas_is_refused(agent, fake, pg_dump, masters):
+    urls = {"state-airflow.dump": f"{BACKUPS_ROOT}{STAMP}state-airflow.dump"}
     with pytest.raises(agent.AgentError) as exc:
-        agent.dump(DUMP_OUTPUTS, DUMP_URL.split("?")[0], backend(agent, fake))
-    assert "VECTEN_DUMP_URL" in str(exc.value)
+        dump(agent, fake, urls)
+    assert "SAS" in str(exc.value)
     assert fake.backups == {}
 
 
@@ -358,6 +415,49 @@ def test_a_refused_block_names_the_blob_and_never_the_sas(
         fake, "_backup", lambda *args: (403, b"<Error><Code>AuthorizationFailure</Code></Error>")
     )
     with pytest.raises(agent.AgentError) as exc:
-        agent.dump(DUMP_OUTPUTS, DUMP_URL, backend(agent, fake))
+        dump(agent, fake)
     assert "state-airflow.dump" in str(exc.value) and "403" in str(exc.value)
     assert "SIGNATURE" not in str(exc.value)
+
+
+def test_a_passing_server_error_on_a_block_is_retried(agent, fake, pg_dump, masters, monkeypatch):
+    original = fake._backup
+    failures = {"left": 2}
+
+    def flaky(method, url, headers, body):
+        if failures["left"] and "comp=block&" in url:
+            failures["left"] -= 1
+            return 503, b""
+        return original(method, url, headers, body)
+
+    monkeypatch.setattr(fake, "_backup", flaky)
+    dump(agent, fake)
+    assert fake.backups[f"{STAMP}state-airflow.dump"] == b"dump-of-airflow;" * 10
+
+
+def test_dump_current_reads_the_urls_from_the_environment(agent, monkeypatch):
+    monkeypatch.setenv("VECTEN_DUMP_URLS", "not json")
+    with pytest.raises(agent.AgentError) as exc:
+        agent.dump_urls_from_environment()
+    assert "VECTEN_DUMP_URLS" in str(exc.value) and "not json" not in str(exc.value)
+    monkeypatch.setenv("VECTEN_DUMP_URLS", json.dumps(dump_urls()))
+    assert agent.dump_urls_from_environment() == dump_urls()
+
+
+def test_an_azure_stack_without_the_host_identity_refuses(agent):
+    host = {
+        "cloud": "azure",
+        "env": "prod",
+        "region": "polandcentral",
+        "bucket": BUCKET,
+        "commit": "c" * 40,
+        "airflow_parallelism": 4,
+        "mcp_pool_cap": 3,
+    }
+    with pytest.raises(agent.AgentError) as exc:
+        agent.stack_env(host)
+    assert "client_id" in str(exc.value)
+
+
+def test_client_id_is_an_optional_host_key(agent):
+    assert agent.OPTIONAL_HOST_KEYS["client_id"] == ""

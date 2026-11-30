@@ -110,7 +110,13 @@ LEGACY_HOST_DEFAULTS = {
 }
 LEGACY_OUTPUT_KEYS = ("bucket", "secret_prefix")
 # Omitted from host records when the project has no corresponding declaration.
-OPTIONAL_HOST_KEYS = {"areas": [], "source_layer_areas": [], "airflow_api_accounts": {}}
+OPTIONAL_HOST_KEYS = {
+    "areas": [],
+    "source_layer_areas": [],
+    "airflow_api_accounts": {},
+    # The identity an Azure host signs with; no other cloud records one.
+    "client_id": "",
+}
 _AREA = re.compile(r"[a-z][a-z0-9]{0,56}")
 # What the watcher needs before any release exists on the host; user data writes it.
 WATCH_KEYS = ("host", "components", "bucket", "region", "project_id", "secret_prefix")
@@ -121,9 +127,10 @@ METADATA_ADDRESSES = {
     "scaleway": "169.254.42.42",
     "azure": "169.254.169.254",
 }
-# Further addresses a cloud serves its VMs from: Azure's host endpoint carries the VM agent's
-# and the extensions' own traffic, which no service container has reason to reach.
-HOST_ENDPOINTS = {"azure": ("168.63.129.16",)}
+# Further addresses a cloud serves its VMs from, with the ports to keep services off: Azure's
+# host endpoint serves the VM agent and the extensions on 80 and 32526, and is also the DNS
+# resolver every container on the VM uses, so port 53 stays open.
+HOST_ENDPOINTS = {"azure": (("168.63.129.16", "80,32526"),)}
 # A Linux interface name; it is an iptables argument, so it may not start with `-`.
 _INTERFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 # Bounded, so a stuck holder of the xtables lock fails the step by name instead of hanging it.
@@ -165,7 +172,10 @@ AZURE_TOKEN_MARGIN_SECONDS = 300
 AZURE_STORAGE_VERSION = "2023-11-03"
 # The content type Terraform gives a secret it creates for a VM to fill.
 AZURE_UNSET = "vecten/unset"
-PG_DUMP = "pg_dump"
+DOCKER = "docker"
+# Attempts for one request that Azure documents as safe to repeat after a server error.
+REQUEST_ATTEMPTS = 4
+RETRY_SECONDS = 5
 # Azure takes blocks up to 4000 MiB; 8 MiB keeps the agent's memory small and a dump of
 # 100 GB within the 50,000 blocks a blob may hold.
 DUMP_BLOCK_BYTES = 8 * 1024 * 1024
@@ -866,7 +876,9 @@ class AzureBackend(Backend):
         query = urllib.parse.urlencode(
             {"api-version": "2018-02-01", "resource": resource, "client_id": self.client_id}
         )
-        status, raw = self._send("GET", f"{AZURE_IMDS_TOKEN}?{query}", {"Metadata": "true"})
+        status, raw = _retried(
+            lambda: self._send("GET", f"{AZURE_IMDS_TOKEN}?{query}", {"Metadata": "true"})
+        )
         try:
             doc = json.loads(raw) if status == 200 else None
             token, expires = doc["access_token"], float(doc["expires_on"])
@@ -934,7 +946,7 @@ class AzureBackend(Backend):
         status, raw = self._send("GET", url, self._blob_headers())
         if status == 200:
             return raw
-        # A host may list its own prefixes, so a missing blob answers 404 rather than 403.
+        # The host may read under the prefix, so a missing blob answers 404 rather than 403.
         if status == 404:
             return None
         raise AgentError(f"reading {self.bucket}/{key} answered HTTP {status}")
@@ -1111,7 +1123,9 @@ def stack_env(host: dict, key: tuple[str, str] | None = None) -> dict[str, str]:
         # The containers sign with the host's identity, which the instance metadata service
         # serves them; Airflow's Blob log handler takes its client ID from the connection.
         account, _, container = bucket[len("az://") :].partition("/")
-        client_id = host.get("client_id") or ""
+        client_id = host.get("client_id")
+        if not client_id:
+            raise AgentError("host.json names no client_id, the identity an Azure host signs with")
         connection = {
             "conn_type": "wasb",
             "host": f"https://{account}.blob.core.windows.net",
@@ -1173,8 +1187,10 @@ def isolate_services(host: dict, run: Run, create_chain: bool = False) -> None:
     if create_chain:
         # Fails harmlessly when the chain exists.
         run([*iptables, "-N", "DOCKER-USER"])
-    for target in (address, *HOST_ENDPOINTS.get(host["cloud"], ())):
-        rule = ["DOCKER-USER", "-i", bridge, "-d", target, "-j", "DROP"]
+    targets = [(address, None), *HOST_ENDPOINTS.get(host["cloud"], ())]
+    for target, ports in targets:
+        match = ["-p", "tcp", "-m", "multiport", "--dports", ports] if ports else []
+        rule = ["DOCKER-USER", "-i", bridge, "-d", target, *match, "-j", "DROP"]
         if run([*iptables, "-C", *rule]).returncode == 0:
             continue
         result = run([*iptables, "-I", *rule])
@@ -1268,85 +1284,142 @@ def _master(backend: Backend, key: str, instance: dict) -> tuple[str, str]:
         ) from None
 
 
+def _retried(request: Callable[[], tuple[int, bytes]]) -> tuple[int, bytes]:
+    """`request` again after a server error, a throttle or a lost connection, which Azure
+    documents as safe to retry for token, block and block list requests."""
+    for attempt in range(1, REQUEST_ATTEMPTS + 1):
+        try:
+            status, raw = request()
+        except AgentError:
+            if attempt == REQUEST_ATTEMPTS:
+                raise
+        else:
+            if status < 500 and status not in (410, 429) or attempt == REQUEST_ATTEMPTS:
+                return status, raw
+        time.sleep(RETRY_SECONDS * attempt)
+    raise AgentError("retry loop ended without an answer")
+
+
 def _put_dump(url: str, name: str, body: bytes, http_send: Http) -> None:
-    status, _ = http_send("PUT", url, {"x-ms-version": AZURE_STORAGE_VERSION}, body)
+    headers = {"x-ms-version": AZURE_STORAGE_VERSION}
+    status, _ = _retried(lambda: http_send("PUT", url, headers, body))
     if status not in (200, 201):
         raise AgentError(f"writing the dump {name} answered HTTP {status}")
 
 
+def dump_urls_from_environment() -> dict[str, str]:
+    """`VECTEN_DUMP_URLS`, which Run Command passes as a protected parameter, kept out of its
+    logs and instance view: a JSON object from dump name to its blob URL with a SAS."""
+    try:
+        urls = json.loads(os.environ.get("VECTEN_DUMP_URLS", ""))
+    except ValueError:
+        urls = None
+    if not isinstance(urls, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in urls.items()
+    ):
+        raise AgentError("VECTEN_DUMP_URLS is not a JSON object of dump names and URLs")
+    return urls
+
+
 def dump(
-    outputs: dict, dump_url: str, backend: Backend, http_send: Http | None = None
+    outputs: dict,
+    urls: dict[str, str],
+    backend: Backend,
+    image: str,
+    http_send: Http | None = None,
 ) -> list[str]:
-    """Stream `pg_dump -Fc` of every database on every instance into Blob Storage; returns
+    """Stream `pg_dump -Fc` of each database `urls` names into its blob; returns
     `<container>/<blob> <bytes>` per dump.
 
-    `dump_url` names the container and the prefix for this destroy and carries a
-    user-delegation SAS that can only create and write there, so it is never printed. Each
-    dump goes up in blocks of `DUMP_BLOCK_BYTES` as `pg_dump` writes it, then one block list
-    commits it, so a dump larger than memory never sits on the VM's disk.
+    Each URL carries a user-delegation SAS that can only create and write that one blob, so
+    no URL is printed or passed to a child process. `pg_dump` runs from the pinned Postgres
+    image, as the setup SQL does, so its major matches the servers'. Each dump goes up in
+    blocks of `DUMP_BLOCK_BYTES` as `pg_dump` writes it, then one block list commits it, so a
+    dump larger than memory never sits on the VM's disk.
     """
-    base, sep, sas = dump_url.partition("?")
-    if not sep or not sas or not base.startswith("https://"):
-        raise AgentError("VECTEN_DUMP_URL names no container URL with a SAS token")
+    if not urls:
+        raise AgentError("VECTEN_DUMP_URLS names no dump")
+    wanted = {
+        f"{key}-{database}.dump": (key, database)
+        for key, instance in outputs["postgres"].items()
+        for database in instance["databases"]
+    }
+    unknown = sorted(set(urls) - set(wanted))
+    if unknown:
+        raise AgentError(f"VECTEN_DUMP_URLS names {', '.join(unknown)}, which no instance holds")
+    for name, url in urls.items():
+        base, sep, sas = url.partition("?")
+        if not sep or not sas or not base.startswith("https://"):
+            raise AgentError(f"the URL for {name} carries no SAS token")
     # The backend's own sender, so a test's fake transport reaches the dump requests too.
     send = http_send or getattr(backend, "_send", _module_http)
-    prefix = base.rstrip("/") + "/"
+    credentials: dict[str, tuple[str, str]] = {}
     lines = []
-    for key in sorted(outputs["postgres"]):
+    for name in sorted(urls):
+        key, database = wanted[name]
         instance = outputs["postgres"][key]
-        user, password = _master(backend, key, instance)
-        for database in instance["databases"]:
-            name = f"{key}-{database}.dump"
-            blob = prefix + urllib.parse.quote(name)
-            env = {**os.environ, "PGUSER": user, "PGPASSWORD": password, "PGSSLMODE": "require"}
-            args = [
-                PG_DUMP,
-                "-Fc",
-                "-h",
-                instance["host"],
-                "-p",
-                str(instance["port"]),
-                "-d",
-                database,
-            ]
-            process = subprocess.Popen(
-                args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env
-            )
-            assert process.stdout is not None
-            ids, size = [], 0
-            try:
-                while True:
-                    chunk = process.stdout.read(DUMP_BLOCK_BYTES)
-                    if not chunk:
-                        break
-                    block = base64.b64encode(f"{len(ids):08d}".encode()).decode()
-                    query = urllib.parse.urlencode({"comp": "block", "blockid": block})
-                    _put_dump(f"{blob}?{sas}&{query}", name, chunk, send)
-                    ids.append(block)
-                    size += len(chunk)
-            finally:
-                process.stdout.close()
-                code = process.wait()
-            # pg_dump's error text can quote the connection, so only its exit code is named.
-            if code != 0:
-                raise AgentError(
-                    f"pg_dump of {database} on the {key} instance failed (exit {code})"
-                )
-            listing = "".join(f"<Latest>{i}</Latest>\n" for i in ids)
-            body = f'<?xml version="1.0" encoding="utf-8"?>\n<BlockList>\n{listing}</BlockList>'
-            _put_dump(f"{blob}?{sas}&comp=blocklist", name, body.encode(), send)
-            path = urllib.parse.urlsplit(blob).path.lstrip("/")
-            lines.append(f"{urllib.parse.unquote(path)} {size}")
+        if key not in credentials:
+            credentials[key] = _master(backend, key, instance)
+        user, password = credentials[key]
+        blob, _, sas = urls[name].partition("?")
+        # Only what docker and pg_dump need: the SAS URLs stay out of the child.
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "PGUSER": user,
+            "PGPASSWORD": password,
+            "PGSSLMODE": "require",
+        }
+        args = [
+            DOCKER,
+            "run",
+            "--rm",
+            "--network",
+            "host",
+            *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE"),
+            image,
+            "pg_dump",
+            "-Fc",
+            "-h",
+            instance["host"],
+            "-p",
+            str(instance["port"]),
+            "-d",
+            database,
+        ]
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        assert process.stdout is not None
+        ids, size = [], 0
+        try:
+            while True:
+                chunk = process.stdout.read(DUMP_BLOCK_BYTES)
+                if not chunk:
+                    break
+                block = base64.b64encode(f"{len(ids):08d}".encode()).decode()
+                query = urllib.parse.urlencode({"comp": "block", "blockid": block})
+                _put_dump(f"{blob}?{sas}&{query}", name, chunk, send)
+                ids.append(block)
+                size += len(chunk)
+        finally:
+            process.stdout.close()
+            code = process.wait()
+        # pg_dump's error text can quote the connection, so only its exit code is named.
+        if code != 0:
+            raise AgentError(f"pg_dump of {database} on the {key} instance failed (exit {code})")
+        listing = "".join(f"<Latest>{i}</Latest>\n" for i in ids)
+        body = f'<?xml version="1.0" encoding="utf-8"?>\n<BlockList>\n{listing}</BlockList>'
+        _put_dump(f"{blob}?{sas}&comp=blocklist", name, body.encode(), send)
+        path = urllib.parse.urlsplit(blob).path.lstrip("/")
+        lines.append(f"{urllib.parse.unquote(path)} {size}")
     return lines
 
 
 def dump_current(releases: Path, run: Run) -> list[str]:
-    """`dump` for the current release, with the URL Run Command passes as a protected
-    parameter, which Azure keeps out of its logs and the instance view."""
-    url = os.environ.get("VECTEN_DUMP_URL", "")
+    """`dump` for the current release, with the URLs Run Command passes."""
+    urls = dump_urls_from_environment()
     release = (releases / "current").resolve()
     host = load_host(release)
-    return dump(load_outputs(release, host["env"]), url, backend_for(host, run))
+    outputs = load_outputs(release, host["env"])
+    return dump(outputs, urls, backend_for(host, run), host["postgres_image"])
 
 
 def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = None) -> None:
