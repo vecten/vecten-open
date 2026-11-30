@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from vecten_shared.config import VectenConfig
     from vecten_shared.provider.environment import EnvironmentOutputs, PostgresOutput
 
-SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway")
+SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway", "azure")
 # The VM resource each cloud module declares in its host module, and its address there.
 HOST_TYPES = ("aws_instance", "scaleway_instance_server", "azurerm_linux_virtual_machine")
 HOST_ADDRESS = re.compile(

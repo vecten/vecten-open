@@ -33,7 +33,7 @@ variable "database_public_cidrs" {
   default = null
 }
 
-[%- if cloud == 'aws' %]
+[%- if cloud in ('aws', 'azure') %]
 
 variable "log_line_prefix" {
   type    = string
@@ -59,7 +59,7 @@ variable "dags_paused_at_creation" {
   type    = bool
   default = null
 }
-[%- if cloud == 'scaleway' %]
+[%- if cloud in ('scaleway', 'azure') %]
 
 # Raising one sets a new admin password on that instance and in its secret together.
 variable "state_admin_password_version" {
@@ -71,6 +71,8 @@ variable "warehouse_admin_password_version" {
   type    = number
   default = null
 }
+[%- endif %]
+[%- if cloud == 'scaleway' %]
 
 # `vecten deploy` sets these with -var on every plan from the IDs bootstrap records in
 # vecten.toml, so none of them belongs in tfvars.
@@ -82,4 +84,13 @@ variable "operator_principal" {
   type    = string
   default = null
 }
+[%- elif cloud == 'azure' %]
+
+# `vecten deploy` sets these with -var on every plan from the names bootstrap records in
+# vecten.toml, so none of them belongs in tfvars.
+variable "resource_group_name" { type = string }
+variable "vault_prefix" { type = string }
+variable "storage_account_name" { type = string }
+variable "dns_zone_resource_group" { type = string }
+variable "blob_writer_role_id" { type = string }
 [%- endif %]

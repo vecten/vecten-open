@@ -34,6 +34,7 @@ terraform_module_ref: {type: str, ask: false}
 terraform_engine: {type: str, ask: false}
 terraform_snowflake_provider: {type: str, ask: false}
 terraform_scaleway_provider: {type: str, ask: false}
+terraform_azurerm_provider: {type: str, ask: false}
 github_runner: {type: str, ask: false}
 action_checkout: {type: str, ask: false}
 action_setup_uv: {type: str, ask: false}

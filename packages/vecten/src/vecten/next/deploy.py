@@ -32,7 +32,7 @@ from vecten_shared.stack_secrets import STACK_MANAGED
 
 # `none` records that the human has no account yet; the question stays open and, asked again,
 # carries the guides to show first. An agent acting on the item records it like any answer.
-CLOUDS = ("aws", "scaleway", DECLINED)
+CLOUDS = ("aws", "scaleway", "azure", DECLINED)
 NO_ACCOUNT_HINT = f"Answer {DECLINED} if you do not have one yet."
 PUSH = Item("command", "Push the project's changes to GitHub", "vecten github push")
 RENDER_DEPLOY = Item("command", "Render the deploy layer", "vecten init --deploy")

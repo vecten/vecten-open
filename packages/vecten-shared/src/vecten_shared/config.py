@@ -47,7 +47,7 @@ Component = Literal["platform", "mcp"]
 Size = Literal["small", "medium", "large"]
 Profile = Literal["standard", "minimal"]
 WarehouseKind = Literal["postgres", "snowflake"]
-Cloud = Literal["aws", "scaleway"]
+Cloud = Literal["aws", "scaleway", "azure"]
 
 
 class Strict(BaseModel):

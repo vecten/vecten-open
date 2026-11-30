@@ -27,9 +27,8 @@ fakes = _fake_module()
 SUB = "00000000-0000-0000-0000-00000000000a"
 
 
-def test_azure_has_its_control_plane_before_projects_can_choose_it(tmp_path):
-    # A project names azure once the scaffold renders it, which also lists it as supported.
-    assert "azure" not in SUPPORTED_CLOUDS
+def test_azure_is_a_supported_cloud_with_its_control_plane(tmp_path):
+    assert "azure" in SUPPORTED_CLOUDS
     plane = get_control_plane("azure", tmp_path, "prod")
     assert isinstance(plane, AzureControlPlane)
     assert isinstance(plane, ControlPlane)

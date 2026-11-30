@@ -802,7 +802,7 @@ def _init_and_validate(directory: Path) -> None:
 
 
 DEPLOY_FORMS = [p for p in MATRIX if p.render_deploy]
-LOCAL_MODULES = {"aws": AWS, "scaleway": SCALEWAY, "snowflake": SNOWFLAKE}
+LOCAL_MODULES = {"aws": AWS, "scaleway": SCALEWAY, "azure": AZURE, "snowflake": SNOWFLAKE}
 
 
 @pytest.mark.terraform

@@ -9,7 +9,7 @@ DEPLOY = {"domain": "data.acme.com", "dns_zone": "acme.com", "github_repository"
 def build_matrix() -> list[ScaffoldParams]:
     out = []
     for cloud, warehouse, components, profile in product(
-        ("aws", "scaleway", None),
+        ("aws", "scaleway", "azure", None),
         ("postgres", "snowflake"),
         (["platform", "mcp"], ["mcp"], ["platform"]),
         ("standard", "minimal"),
@@ -23,7 +23,7 @@ def build_matrix() -> list[ScaffoldParams]:
         "postgres://dw.internal:5432/analytics",
         "snowflake://ab12345.eu-central-1/analytics",
     ):
-        for cloud, profile in product(("aws", "scaleway", None), ("standard", "minimal")):
+        for cloud, profile in product(("aws", "scaleway", "azure", None), ("standard", "minimal")):
             answers = {**LOCAL, "has_warehouse": "yes", "warehouse_url": url}
             if cloud:
                 answers.update(DEPLOY, cloud=cloud)
