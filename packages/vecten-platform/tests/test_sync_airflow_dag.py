@@ -148,7 +148,7 @@ def test_guard_runs_before_anything_else():
     assert guard.upstream_task_ids == set()
     assert dag.get_task("discover").upstream_task_ids == {"guard"}
     with pytest.raises(ValueError, match="guard"):
-        build_sync_dag("hubspot", "default", [], guard="halted")
+        build_sync_dag("hubspot", "default", [], guard="halted")  # ty: ignore[invalid-argument-type]
 
 
 def test_timezone_reads_the_cron_string_in_local_time():

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import dlt
 import pytest
+from dlt.common.schema.typing import TWriteDispositionConfig
 
 from vecten_platform.sync import context
 from vecten_platform.sync.loader import load_connector
@@ -63,9 +64,11 @@ def test_one_failing_object_does_not_block_or_reset_the_others(demo, duckdb_dest
     by_name = {o.object: o for o in outcomes}
     assert by_name["good_a"].ok and by_name["good_a"].rows == 2
     assert by_name["good_b"].ok and by_name["good_b"].rows == 1
-    assert not by_name["bad"].ok and "upstream returned 500" in by_name["bad"].error
-    assert "\n" not in by_name["bad"].error
-    assert by_name["bad"].error.startswith("RuntimeError:")
+    bad_error = by_name["bad"].error
+    assert not by_name["bad"].ok and bad_error is not None
+    assert "upstream returned 500" in bad_error
+    assert "\n" not in bad_error
+    assert bad_error.startswith("RuntimeError:")
     assert [r[1] for r in rows(tmp_path / "wh.duckdb", "good_a")] == ["a1", "a2"]
     # Each object is its own pipeline, so the failed one left no state and the others kept theirs.
     import duckdb
@@ -199,6 +202,7 @@ def test_a_schema_recording_error_reports_the_fixture_it_was_writing(
         "demo", demo.source, "good_b", duckdb_dest, tmp_path / "dlt", record_dir=record_dir
     )
     assert not outcome.ok
+    assert outcome.error is not None
     assert outcome.error.startswith("ValueError: recording schema for ")
     assert str(record_dir / "good_b.jsonl") in outcome.error
 
@@ -383,7 +387,9 @@ def test_recorded_json_column_survives_offline_replay(duckdb_dest, tmp_path, mon
     table = replay.default_schema.tables["records"]
     assert table["columns"]["id"]["primary_key"]
     assert table["write_disposition"] == "merge"
-    assert table["x-normalizer"]["max_nesting"] == 0
+    normalizer = table["x-normalizer"]
+    assert normalizer is not None
+    assert normalizer["max_nesting"] == 0
     assert replay.default_schema.data_table_names() == ["records"]
 
 
@@ -440,7 +446,9 @@ def test_recorded_routes_and_legacy_fixtures_share_a_source(duckdb_dest, tmp_pat
     schema = dlt.attach("replay__crm", pipelines_dir=str(work / "dlt")).default_schema
     assert set(schema.data_table_names()) == {"one", "two", "legacy", "legacy__labels"}
     for name in ("one", "two"):
-        assert schema.tables[name]["x-normalizer"]["max_nesting"] == 0
+        normalizer = schema.tables[name]["x-normalizer"]
+        assert normalizer is not None
+        assert normalizer["max_nesting"] == 0
 
 
 @pytest.mark.parametrize("variant", [False, True])
@@ -541,7 +549,7 @@ def test_invalid_unit_fails_before_loading_its_rows(
         return [orders]
 
     result = run_object("demo", source, "orders", duckdb_dest, tmp_path / "dlt")
-    assert not result.ok and reason in result.error
+    assert not result.ok and result.error is not None and reason in result.error
     assert result.rows == 0
 
 
@@ -569,7 +577,7 @@ def test_metered_resource_stops_on_stale_or_circular_cursor(skip_finish, duckdb_
     calls.clear()
     # A fresh directory restores the pending cursor from the destination on its first extract.
     result = run_object("metered", source, "items", duckdb_dest, tmp_path / "fresh")
-    assert not result.ok
+    assert not result.ok and result.error is not None
     assert ("without calling finish_unit" if skip_finish else "repeated a cursor") in result.error
     assert calls == (["B"] if skip_finish else ["B", "A"])
 
@@ -604,7 +612,9 @@ def test_counts_recovered_package_and_new_tables(duckdb_dest, tmp_path, normaliz
 def test_checkpointed_primary_key_merges_preserve_earlier_units(strategy, duckdb_dest, tmp_path):
     from vecten_platform.sync import finish_unit, unit_cursor
 
-    disposition = {"disposition": "merge", "strategy": strategy} if strategy else "merge"
+    disposition: TWriteDispositionConfig = (
+        {"disposition": "merge", "strategy": strategy} if strategy else "merge"
+    )
 
     @dlt.resource(name="orders", write_disposition=disposition, primary_key="id")
     def orders():
@@ -640,7 +650,8 @@ def test_checkpoint_refuses_a_routed_table_with_a_column_merge_key(duckdb_dest, 
         return [orders]
 
     result = run_object("demo", source, "orders", duckdb_dest, tmp_path / "dlt")
-    assert not result.ok and "merge key" in result.error and result.rows == 0
+    assert not result.ok and result.error is not None
+    assert "merge key" in result.error and result.rows == 0
 
 
 def test_unsafe_checkpoint_is_refused_before_its_first_paid_request(duckdb_dest, tmp_path):
@@ -660,7 +671,8 @@ def test_unsafe_checkpoint_is_refused_before_its_first_paid_request(duckdb_dest,
         return [orders]
 
     result = run_object("demo", source, "orders", duckdb_dest, tmp_path / "dlt")
-    assert not result.ok and "merge key" in result.error
+    assert not result.ok and result.error is not None
+    assert "merge key" in result.error
     assert paid == [] and result.rows == 0 and result.tables == ()
 
 
@@ -695,4 +707,5 @@ def test_checkpoint_waits_for_row_hints_until_the_unit_finishes(
         assert result.ok, result.error
         assert [r[0] for r in rows(tmp_path / "wh.duckdb", "orders")] == [0, 1]
     else:
-        assert not result.ok and error in result.error and result.rows == 0
+        assert not result.ok and result.error is not None
+        assert error in result.error and result.rows == 0

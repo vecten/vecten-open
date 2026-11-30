@@ -91,10 +91,15 @@ def test_dbt_snowflake_is_fitted_to_the_emulation_only_inside_it(tmp_path):
         asked.append(materialization_name)
 
     with mock.patch.object(Manifest, "find_materialization_macro_by_name", record):
+        # The emulated hook and the recorder ignore their instance, so neither is initialised.
+        adapter = object.__new__(SnowflakeAdapter)
+        manifest = object.__new__(Manifest)
         with snowflake_emulation(tmp_path):
-            assert SnowflakeAdapter.pre_model_hook(None, {"snowflake_warehouse": "BIG_WH"}) is None
+            assert (
+                SnowflakeAdapter.pre_model_hook(adapter, {"snowflake_warehouse": "BIG_WH"}) is None
+            )
             for name in ("dynamic_table", "table", "view"):
-                Manifest.find_materialization_macro_by_name(None, "acme", name, "snowflake")
+                Manifest.find_materialization_macro_by_name(manifest, "acme", name, "snowflake")
         assert asked == ["table", "table", "view"]
     assert SnowflakeAdapter.pre_model_hook is hook
     assert Manifest.find_materialization_macro_by_name is find
