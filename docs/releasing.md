@@ -1701,7 +1701,7 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 ### Destroy
 
 For each environment of `<created>` whose `destroyed_at` is `null`, once its checks are done.
-`vecten` commands are the project form. Every `aws` and `scw` line in steps 4 and 5 runs
+`vecten` commands are the project form. Every `aws`, `scw` and `az` line in steps 4 to 6 runs
 through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front of it.
 
 1. On Snowflake, note `snowflake_base` under `[environments.prod]` in `<project>/vecten.toml`
@@ -1813,11 +1813,35 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    key, which the wrapper does not hand to `aws`, so the bucket and its two projects are a
    hand-off: the maintainer empties the bucket in the Scaleway console (Object Storage, the
    bucket, Empty bucket), then the agent reruns the delete and the two project deletions.
-6. Delete the repository:
+6. On Azure, remove what bootstrap made. `<vault prefix>`, `<dns zone group>` and the
+   subscription are in `cloud_ids` under `[environments.prod]` in `<project>/vecten.toml`. The
+   deploy identity's role on the DNS zone sits outside both resource groups, so remove it while
+   the identity still exists:
+
+   ```sh
+   # The deploy identity's role on the DNS zone
+   az identity show -g <prefix>-state -n <prefix>-deploy --query principalId -o tsv
+   az role assignment list \
+     --scope /subscriptions/<subscription>/resourceGroups/<dns zone group>/providers/Microsoft.Network/dnszones/<azure-zone> \
+     --query "[?principalId=='<principal id>'].id" -o tsv
+   az role assignment delete --ids <assignment id>
+   # The two resource groups, with the vaults, the state and backups accounts, the identities
+   # and every role assigned inside them
+   az group delete -n <prefix> --yes
+   az group delete -n <prefix>-state --yes
+   # The vaults, which Azure keeps deleted for seven days under names a later bootstrap reuses
+   az keyvault list-deleted --query "[?starts_with(name, '<vault prefix>-')].name" -o tsv
+   az keyvault purge -n <vault>
+   ```
+
+   Run `purge` once per name the listing prints. Leave the subscription's `Vecten Blob Data
+   Writer` role: every Azure environment of the subscription shares it (not yet tried against a
+   live account).
+7. Delete the repository:
    `~/vecten-live-tools/scripts/live/live run -- gh repo delete <sandbox-org>/<name> --yes`.
-7. Set the entry's `destroyed_at` in `<created>` to `<now>`. Leave `<project>` on the laptop:
+8. Set the entry's `destroyed_at` in `<created>` to `<now>`. Leave `<project>` on the laptop:
    it holds the evidence.
-8. Sweep:
+9. Sweep:
 
    ```sh
    ~/vecten-live-tools/scripts/live/live cost sweep \
@@ -1987,7 +2011,7 @@ laptop. It holds, in this order:
 
 `<created>` is the second file: `{"environments": [...]}`, one entry per environment as
 [One combination](#one-combination-start-to-finish) step 5 shows, written when the
-environment is recorded and given `destroyed_at` when Destroy step 7 is reached.
+environment is recorded and given `destroyed_at` when Destroy step 8 is reached.
 
 ### Resuming
 

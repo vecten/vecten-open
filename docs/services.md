@@ -70,7 +70,7 @@ A new hostname needs a DNS record, which only Terraform creates, so it takes one
    `vecten next`, which lists the project's next steps, offers `vecten deploy --env prod` while
    the environment's outputs on your machine (`.vecten/environments/prod.json`, written by the last deploy) lack the hostname.
 2. **Deploy.** `vecten deploy --env prod` passes every bound label to Terraform, which creates one A record
-   per label, pointing at the VM that runs the service, on AWS and on Scaleway alike, and lists
+   per label, pointing at the VM that runs the service, on AWS, Scaleway and Azure alike, and lists
    it in the environment's outputs.
 3. **Certificate.** The ship that the deploy runs adds the hostname to the host's list of names
    to certify. The host waits up to five minutes for the record to point at it, then gets a
@@ -336,8 +336,10 @@ little as possible:
   `AIRFLOW_CONN_*` connection. On a VM, the VM agent, the program that applies each ship, adds
   a firewall rule
   (`iptables`, in Docker's `DOCKER-USER` chain) that drops traffic from the service bridges to the
-  cloud's instance metadata address (169.254.169.254 on AWS, 169.254.42.42 on Scaleway), where a
-  container would otherwise obtain the VM's own cloud credentials. The rule is added on every
+  cloud's instance metadata address (169.254.169.254 on AWS and Azure, 169.254.42.42 on Scaleway),
+  where a container would otherwise obtain the VM's own cloud credentials, and on Azure also to
+  the agent ports of the host endpoint 168.63.129.16, whose port 53 stays open because it is the
+  DNS resolver every container uses. The rule is added on every
   ship before any container starts, and at boot by the unit `vecten-services-guard.service`
   before Docker starts.
 - **Only its declared secrets.** The agent reads the names the extension's manifest declares
@@ -424,7 +426,8 @@ volumes of services no longer bound on platform: vecten-acme-prod_svc-acme-old-d
 The line is in the `ship` workflow's log, and `--json` there lists them under
 `orphaned_volumes`, by host. Vecten never removes one. On AWS you can remove it with
 `docker volume rm <name>` through Systems Manager Run Command, the AWS service `vecten ship`
-itself uses to run commands on a VM; a Scaleway VM accepts no SSH and no
+itself uses to run commands on a VM, and on Azure through `az vm run-command invoke`; a Scaleway
+VM accepts no SSH and no
 run command, so there it stays until the VM is replaced. On Scaleway the first ship after
 upgrading Vecten does not list volumes yet, because the VM still runs the previous release's
 copy of the agent.

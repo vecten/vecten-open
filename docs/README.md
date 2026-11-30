@@ -15,7 +15,7 @@ are for running, building on and looking things up.
 
 ## Run it
 
-- [Deploying to AWS](deploy-aws.md) and [Deploying to Scaleway](deploy-scaleway.md): what an environment is, the steps, the cost.
+- [Deploying to AWS](deploy-aws.md), [Deploying to Scaleway](deploy-scaleway.md) and [Deploying to Azure](deploy-azure.md): what an environment is, the steps, the cost.
 - [Operating a running platform](operations.md): `vecten issues`, evidence, alerts, the `operate` skill.
 - [Admin panel and usage analytics](admin-panel.md): who asks what, and what is missing.
 

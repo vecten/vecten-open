@@ -21,7 +21,7 @@ with a receipt that proves how it was answered. Runs on your own cloud.
 
 Vecten Open is two open-source pieces behind one CLI, `vecten`. The **platform** builds the
 warehouse: dlt ingestion, Apache Airflow orchestration, dbt models to one schema convention,
-on Postgres or Snowflake, deployed to AWS or Scaleway with Terraform. The **MCP** serves it to
+on Postgres or Snowflake, deployed to AWS, Scaleway or Azure with Terraform. The **MCP** serves it to
 agents over the Model Context Protocol, the open protocol assistants such as Claude use to reach
 data, with one warehouse identity per person and an audit of every answer. Both work on an
 existing warehouse too. An agent does the building; you lead it.
@@ -70,7 +70,7 @@ Databricks, BigQuery and Redshift is planned.
 ## Documentation
 
 - Start here: [the data warehouse](docs/warehouse.md) · [connectors](docs/connectors.md) · [orchestration](docs/orchestration.md) · [the MCP](docs/mcp.md) · [the `vecten` CLI](docs/cli.md) · [agentic flow and malleable software](docs/agentic-flow.md) · [why Vecten Open, and when not](docs/why-vecten.md)
-- Run it: [deploying to AWS](docs/deploy-aws.md) · [deploying to Scaleway](docs/deploy-scaleway.md) · [operating a running platform](docs/operations.md) · [admin panel and usage analytics](docs/admin-panel.md)
+- Run it: [deploying to AWS](docs/deploy-aws.md) · [deploying to Scaleway](docs/deploy-scaleway.md) · [deploying to Azure](docs/deploy-azure.md) · [operating a running platform](docs/operations.md) · [admin panel and usage analytics](docs/admin-panel.md)
 - Build on it: [authoring the semantic model](docs/semantic-model.md) · [querying metrics](docs/query-metrics.md) · [correcting a business definition](docs/feedback-loop.md) · [extensions](docs/extensions.md) · [the agent guide](docs/agent-guide.md) · [skill evaluations](docs/skill-evaluations.md)
 - Reference: [MCP tools](docs/mcp-tools.md) · [identity and access](docs/mcp-identity.md) · [audit records](docs/mcp-audit.md) · [exit codes](docs/exit-codes.md) · [glossary](docs/GLOSSARY.md) · [the full index](docs/README.md)
 
@@ -90,23 +90,24 @@ Airflow alone, because the MCP's Snowflake login works deployed only. With an ag
 Claude Code at an empty directory, say what you want, and it runs `vecten next --json` and
 follows the items. The skills it uses install as a Claude Code plugin:
 `/plugin install vecten --marketplace vecten/vecten-open`. When it is time for the cloud,
-[deploy to AWS](docs/deploy-aws.md) or [to Scaleway](docs/deploy-scaleway.md): `vecten estimate`
+[deploy to AWS](docs/deploy-aws.md), [to Scaleway](docs/deploy-scaleway.md) or
+[to Azure](docs/deploy-azure.md): `vecten estimate`
 tells you what it will cost first.
 
-## What v0.1 does and does not do
+## What v0.2 does and does not do
 
-This is a beta. v0.1 deploys to AWS and Scaleway, with Postgres or Snowflake, one warehouse
-per deployment, GitHub Actions as the CI. Azure, GCP, other CI hosts, BigQuery and Databricks
+This is a beta. v0.2 deploys to AWS, Scaleway and Azure, with Postgres or Snowflake, one
+warehouse per deployment, GitHub Actions as the CI. GCP, other CI hosts, BigQuery and Databricks
 are outside it. No analyst dashboard, no Kubernetes, no built-in model inference, no connector
 catalogue: sources use dlt or your own code. Metric queries operate on one dataset. Minor
 releases in the 0.x series may break things; pin the minor. The [exit codes](docs/exit-codes.md)
 are stable within a minor release.
 
-| | v0.1 |
+| | v0.2 |
 |---|---|
 | Python | 3.14 (`uv tool install` fetches it) |
 | Host | a POSIX laptop with Docker; images for linux/amd64 and linux/arm64 |
-| Clouds | AWS, Scaleway (Terraform 1.16, run by GitHub Actions) |
+| Clouds | AWS, Scaleway, Azure (Terraform 1.16, run by GitHub Actions) |
 | Warehouses | Postgres 17 (managed by the cloud), Snowflake (your account) |
 | Stack | Apache Airflow 3.3, dbt 1.12, dlt 1.31, an Apache Ossie semantic model |
 
