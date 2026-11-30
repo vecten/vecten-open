@@ -68,7 +68,7 @@ module's `tests/`; real deploys happen on the maintainers' sandboxes before a re
 Write comments that explain the constraint that makes the code correct. Keep change history
 in Git. The dev group includes
 the windbag comment linter. Run `uv run windbag check --staged` before committing. CI uses the same staged check for the comments introduced by the entire
-pull request. To audit existing comments too, run `uv run windbag check --all`. Both checks use
+pull request; `make comments` runs that check locally on your committed branch. To audit existing comments too, run `uv run windbag check --all`. Both checks use
 windbag's default rules.
 
 To enable the supplied pre-commit hook in a fresh clone, run

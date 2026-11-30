@@ -29,6 +29,7 @@ ROOT_FILES = {
     "conftest.py",
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
+    "scripts/comment_lint.py",
     "scripts/preflight.py",
 }
 PUBLIC_DIRS = {"packages", "terraform", "images", "plugins", ".claude-plugin", ".github"}
