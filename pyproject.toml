@@ -31,6 +31,7 @@ dev = [
     "pytest-xdist>=3.8,<4",
     "markdown-it-py>=4.2,<5",
     "windbag>=0.2,<0.3",
+    "ty>=0.0.114,<0.0.115",
 ]
 
 [tool.ruff]
@@ -60,3 +61,12 @@ timeout = 600
 filterwarnings = [
     "error",
 ]
+
+[tool.ty.environment]
+python-version = "3.14"
+# Test helpers the suites import by bare name, as pytest's importlib mode resolves them.
+extra-paths = ["packages/vecten/tests/fixtures", "packages/vecten/tests/fixtures/mock_cloud"]
+
+[tool.ty.analysis]
+# Airflow is installed in the Airflow image only; the workspace never resolves it.
+allowed-unresolved-imports = ["airflow.**"]

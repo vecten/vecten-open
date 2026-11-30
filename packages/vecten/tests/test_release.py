@@ -183,7 +183,16 @@ def test_every_docs_page_is_exported():
 def test_every_root_file_the_tests_and_ci_need_is_exported():
     # The root conftest defines --shard, which CI passes, and closes the state stores whose
     # ResourceWarnings would otherwise fail the suite under filterwarnings = error.
-    assert {"conftest.py", "pyproject.toml", "uv.lock"} <= exporter().ROOT_FILES
+    assert {
+        "conftest.py",
+        "pyproject.toml",
+        "uv.lock",
+        ".ty-baseline.json",
+    } <= exporter().ROOT_FILES
+
+
+def test_public_agents_md_names_the_type_check_ci_runs():
+    assert "uv run ty check --baseline .ty-baseline.json" in exporter().PUBLIC_AGENTS
 
 
 def test_contributing_pytest_selection_matches_agents_md():

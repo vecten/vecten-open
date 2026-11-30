@@ -26,6 +26,7 @@ ROOT_FILES = {
     ".gitignore",
     ".dockerignore",
     "conftest.py",
+    ".ty-baseline.json",
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
 }
@@ -72,6 +73,8 @@ PUBLIC_AGENTS = (
     "\n"
     "- Setup: `uv sync --locked --all-packages`\n"
     "- Lint: `uv run ruff check .` and `uv run ruff format --check .`\n"
+    "- Types: `uv run ty check --baseline .ty-baseline.json`. New code adds no entries to the\n"
+    "  baseline; after fixing a baselined error, rerun with `--update-baseline` and commit it.\n"
     '- Unit tests: `uv run pytest -m "not docker and not network and not terraform and not '
     'browser and not snowflake_live" -n auto --dist loadgroup`\n'
     "- Docker, network, Terraform and browser tiers run in CI; run one locally with its marker.\n"
