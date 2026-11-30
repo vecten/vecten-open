@@ -16,7 +16,7 @@ Every resource that accepts tags, of those `bootstrap` and the Terraform module 
 
 ### Requirement: Azure bounds what the deploy identity can grant
 
-On Azure the deploy identity's Role Based Access Control Administrator assignment on the environment's group SHALL be conditioned to the four data roles hosts need (Key Vault Secrets User and Officer, Storage Blob Data Reader, bootstrap's blob writer role) for service principals, so CI cannot grant control or remove its Contributor or that assignment. Bootstrap writes the condition before the host identities exist, so the runbook SHALL say those roles can go to any service principal of the tenant.
+On Azure the deploy identity's Role Based Access Control Administrator assignment on the environment's group SHALL be conditioned to the four data roles hosts need (two Key Vault secret roles, Storage Blob Data Reader, bootstrap's blob writer role) for service principals, so CI cannot grant control or remove its own Contributor or that assignment. Bootstrap writes the condition before the host identities exist; the runbook SHALL say those roles can go to any service principal of the tenant.
 
 #### Scenario: Host role assigned
 
