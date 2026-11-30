@@ -1535,7 +1535,9 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     a shell on a Scaleway host waits for step 17.
 17. **The shell overlay** on Scaleway, last, as [A shell on a host](#a-shell-on-a-host) says.
 18. **Destroy**, as [Destroy](#destroy) says, once every check on this environment has its
-    result and no open decision needs the environment.
+    result and no open decision needs the environment. On `azure-postgres`, run the
+    [Azure restore rehearsal](#azure-restore-rehearsal) first: Destroy's `--delete-data` takes
+    no final dump, and the rehearsal is the release's proof that one restores.
 
 ### The sign-in sitting
 
@@ -1698,6 +1700,50 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
    `live run --github upstream -- gh issue create --repo vecten/vecten-open`; its link goes in
    the row's note.
 
+### Azure restore rehearsal
+
+On Azure the final dumps `vecten destroy` takes are a deleted environment's only lasting copy
+of its data, so a release ships only once a run has restored them on `azure-postgres` and
+recorded what came back. It runs after every other check on that environment and before
+[Destroy](#destroy). `<project>` is that environment's project; `az` lines run through the
+wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's.
+
+1. Set `database_public_cidrs` in `deploy/envs/prod.tfvars` to your address and run
+   `vecten deploy --env prod`. Sign in to each server as `vecten_admin`, as the generated
+   runbook's "Admin access" shows, and write to `<run>/azure-postgres-before.txt` what the
+   restore must bring back:
+
+   ```sql
+   -- every server: the roles and their memberships
+   SELECT m.rolname AS member, r.rolname AS role FROM pg_auth_members a
+     JOIN pg_roles m ON m.oid = a.member JOIN pg_roles r ON r.oid = a.roleid
+    WHERE m.rolname !~ '^(pg_|azure)' ORDER BY 1, 2;
+   -- each database: who owns what
+   SELECT n.nspname, c.relname, pg_get_userbyid(c.relowner) FROM pg_class c
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname !~ '^(pg_|information_schema)' AND c.relkind IN ('r', 'v', 'm')
+    ORDER BY 1, 2;
+   ```
+
+   The person of the sign-in sitting has a role there, made by the MCP, and the query of step
+   14 answered.
+2. Destroy with the final dumps, that is without `--delete-data`:
+   `vecten destroy --env prod --confirm prod --json`. Write the dump paths it prints into
+   `<results>`.
+3. `vecten deploy --env prod`, with the same tfvars.
+4. Follow the generated `docs/runbook.md`, "Restore the databases", the path after a destroy,
+   line by line, every placeholder filled from the step before. A line that fails, or works
+   only after a change, is a finding against the runbook ([Findings](#findings)).
+5. `vecten ship --env prod`. It exits 0 only once every host answers, which needs the service
+   logins (`loader`, `airflow`, `mcp_state`, `provisioner`, `impersonator`) to sign in with
+   the passwords the deploy of step 3 gave them.
+6. Write the same queries' results to `<run>/azure-postgres-after.txt` and `diff` the two
+   files: every owner and membership matches. In a sign-in sitting, the maintainer asks the
+   question of step 14 again; the same answer is the evidence that the MCP's registry and the
+   people's roles agree.
+7. Record one row per step, `azure-postgres: restore rehearsal <n>`, then go on to Destroy,
+   whose `--delete-data` removes the restored environment.
+
 ### Destroy
 
 For each environment of `<created>` whose `destroyed_at` is `null`, once its checks are done.
@@ -1827,8 +1873,8 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    ```
 
    Each group's tags are `vecten:project` = `<name>`, `vecten:env` = `prod` and `vecten:role` =
-   `environment` or `state`, and its name is `<prefix>` or `<prefix>-state` of an entry of
-   `<created>`; bootstrap refuses to write to a group whose tags name another environment, so
+   `environment` or `state`, and its name is the one `cloud_ids` records for an entry of
+   `<created>`, `<prefix>-<six hex characters>` or that with `-state`; bootstrap refuses to write to a group whose tags name another environment, so
    tags it wrote are this run's. After `vecten destroy`, `<resource group>` holds exactly the
    five vaults `<vault prefix>-platform`, `-mcp`, `-setup`, `-admin` and `-deploy`, and
    `<state group>` exactly the storage accounts `state_account` and `backups_account` of
@@ -1848,12 +1894,17 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    # and every role assigned inside them
    az group delete -n <resource group> --yes
    az group delete -n <state group> --yes
-   # The vaults, which Azure keeps deleted for seven days under names a later bootstrap reuses
-   az keyvault list-deleted --query "[?starts_with(name, '<vault prefix>-')].name" -o tsv
+   # The five vaults verified above, which Azure keeps deleted for seven days under names a
+   # later bootstrap reuses: each one only if it was deleted from <resource group>
+   az keyvault show-deleted -n <vault> --query properties.vaultId -o tsv
    az keyvault purge -n <vault>
    ```
 
-   Run `purge` once per name the listing prints. Leave the subscription's `Vecten Blob Data
+   Run both once per vault of the five, `<vault prefix>-platform`, `-mcp`, `-setup`, `-admin`
+   and `-deploy`, and purge one only when `show-deleted` prints
+   `/subscriptions/<subscription>/resourceGroups/<resource group>/providers/Microsoft.KeyVault/vaults/<vault>`.
+   Leave any other deleted vault, even one whose name starts with `<vault prefix>-`, and report
+   it to the maintainer. Leave the subscription's `Vecten Blob Data
    Writer` role: every Azure environment of the subscription shares it (not yet tried against a
    live account).
 7. Delete the repository:
