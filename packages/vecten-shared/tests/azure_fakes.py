@@ -78,6 +78,9 @@ class FakeAzure(BaseAdapter):
         self.page_size = 2
         # (account, container) -> leased blob names; (account, container, blob) -> metadata
         self.leases: dict[tuple[str, str], set[str]] = {}
+        # (account, container, blob) -> the lease ID that holds it; every lease call, in order
+        self.lease_ids: dict[tuple[str, str, str], str] = {}
+        self.lease_actions: list[tuple[str | None, str]] = []
         self.delegation_keys: list[tuple[str, object]] = []
         self.metadata: dict[tuple[str, str, str], dict[str, str]] = {}
         self.credential = FakeCredential()
@@ -132,6 +135,25 @@ class FakeAzure(BaseAdapter):
         query = parse_qs(urlsplit(request.url).query)
         if not name and query.get("comp") == ["list"]:
             return self._list_blobs(request, container, blobs, query.get("prefix", [""])[0])
+        if request.method == "PUT" and query.get("comp") == ["lease"]:
+            return self._lease(request, account, container, name)
+        if request.method == "PUT" and query.get("comp") == ["metadata"]:
+            if not self._holds(request, account, container, name):
+                return _response(request, 412, headers={"x-ms-error-code": "LeaseIdMissing"})
+            self.metadata[(account, container, name)] = {
+                k[len("x-ms-meta-") :]: v
+                for k, v in request.headers.items()
+                if k.lower().startswith("x-ms-meta-")
+            }
+            return _response(request, 200, headers={"ETag": '"1"', "Last-Modified": LAST_MODIFIED})
+        if request.method == "PUT" and not self._holds(request, account, container, name):
+            return _response(request, 412, headers={"x-ms-error-code": "LeaseIdMissing"})
+        if (
+            request.method == "PUT"
+            and request.headers.get("If-None-Match") == "*"
+            and name in blobs
+        ):
+            return _error(request, 409, "BlobAlreadyExists")
         if request.method == "PUT":
             body = request.body or b""
             blobs[name] = body if isinstance(body, bytes) else body.encode()
@@ -178,6 +200,38 @@ class FakeAzure(BaseAdapter):
             headers["Content-Range"] = f"bytes 0-{len(data) - 1}/{len(data)}"
             return _response(request, 206, data, headers)
         return _response(request, 405)
+
+    def _holds(self, request, account: str, container: str, name: str) -> bool:
+        held = self.lease_ids.get((account, container, name))
+        return held is None or request.headers.get("x-ms-lease-id") == held
+
+    def _lease(self, request, account: str, container: str, name: str):
+        if name not in self.blobs[(account, container)]:
+            return _response(request, 404, headers={"x-ms-error-code": "BlobNotFound"})
+        action = request.headers.get("x-ms-lease-action")
+        key = (account, container, name)
+        self.lease_actions.append((action, name))
+        headers = {"ETag": '"1"', "Last-Modified": LAST_MODIFIED}
+        if action == "acquire":
+            if key in self.lease_ids:
+                return _response(request, 409, headers={"x-ms-error-code": "LeaseAlreadyPresent"})
+            lease_id = (
+                request.headers.get("x-ms-proposed-lease-id") or f"lease-{len(self.lease_actions)}"
+            )
+            self.lease_ids[key] = lease_id
+            self.leases.setdefault((account, container), set()).add(name)
+            return _response(request, 201, headers=headers | {"x-ms-lease-id": lease_id})
+        if not self._holds(request, account, container, name) or key not in self.lease_ids:
+            return _response(
+                request, 409, headers={"x-ms-error-code": "LeaseIdMismatchWithLeaseOperation"}
+            )
+        if action == "renew":
+            return _response(request, 200, headers=headers | {"x-ms-lease-id": self.lease_ids[key]})
+        if action == "release":
+            del self.lease_ids[key]
+            self.leases[(account, container)].discard(name)
+            return _response(request, 200, headers=headers)
+        return _response(request, 400, headers={"x-ms-error-code": "InvalidHeaderValue"})
 
     def _list_blobs(self, request, container: str, blobs: dict, prefix: str):
         items = "".join(
