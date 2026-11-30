@@ -116,6 +116,21 @@ def test_runtime_writes_only_the_rotated_names(root, azure):
     assert azure.calls == []
 
 
+def test_a_terraform_placeholder_reads_as_not_set_until_a_vm_writes_it(root, azure):
+    # Terraform creates each secret a VM writes, with this content type and a stand-in value,
+    # so the VM's role on it can exist before the VM generates the value.
+    azure.vaults[f"{PREFIX}-mcp"]["MCP-SIGNING-KEY"] = ["unset"]
+    azure.content_types[(f"{PREFIX}-mcp", "MCP-SIGNING-KEY")] = "vecten/unset"
+    p = provider(root)
+    with pytest.raises(Failure) as exc:
+        p.get_secret("MCP_SIGNING_KEY")
+    assert exc.value.code == ExitCode.PREREQUISITE and "not set" in exc.value.message
+    assert "MCP_SIGNING_KEY" not in p.list_secrets()
+    p.put_secret("MCP_SIGNING_KEY", '{"private": "k"}')
+    assert p.get_secret("MCP_SIGNING_KEY") == '{"private": "k"}'
+    assert "MCP_SIGNING_KEY" in p.list_secrets()
+
+
 def test_impersonator_password_is_written_to_the_mcp_vault(root, azure):
     p = provider(root)
     p.put_secret("MCP_IMPERSONATOR_PASSWORD", "v1")
