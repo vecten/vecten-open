@@ -954,3 +954,41 @@ def test_azure_server_zone_is_left_to_azure():
     server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
     (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
     assert re.search(r"ignore_changes\s*=\s*\[zone\]", body)
+
+
+def test_azure_outputs_match_the_shared_list():
+    names = re.findall(r'^output "(\w+)"', (AZURE / "outputs.tf").read_text(), re.M)
+    assert names == list(OUTPUT_NAMES)
+
+
+@pytest.mark.parametrize("output", ["hosts", "postgres"])
+def test_azure_outputs_carry_the_aws_fields(output):
+    def fields(module: Path) -> list[str]:
+        (block,) = _blocks((module / "outputs.tf").read_text(), f'output "{output}"')
+        return re.findall(r"^\s+(\w+)\s+=", block.split("=>", 1)[1], re.M)
+
+    assert fields(AZURE) == fields(AWS)
+
+
+def test_azure_user_data_pins_follow_versions():
+    locals_tf = (AZURE / "locals.tf").read_text()
+    for name, pinned in (
+        ("compose_plugin_version", VERSIONS.docker_compose_plugin),
+        ("buildx_plugin_version", VERSIONS.docker_buildx_plugin),
+        ("certbot_image", VERSIONS.certbot_image),
+        ("postgres_major", VERSIONS.postgres_major),
+    ):
+        found = re.search(rf'{name}\s*=\s*"([^"]+)"', locals_tf)
+        assert found and found.group(1) == str(pinned), name
+    template = (AZURE / "modules" / "host" / "user_data.sh.tftpl").read_text()
+    for name in ("compose_plugin_version", "buildx_plugin_version", "certbot_image"):
+        assert "${" + name + "}" in template, name
+    assert "postgresql-client-${postgres_major}" in template
+
+
+def test_azure_vm_login_key_has_no_private_half():
+    host = AZURE / "modules" / "host"
+    assert (host / "no_login.pub").read_text().startswith("ssh-ed25519 ")
+    for path in AZURE.rglob("*"):
+        if path.is_file() and ".terraform" not in path.parts:
+            assert "PRIVATE KEY" not in path.read_text(errors="ignore"), path
