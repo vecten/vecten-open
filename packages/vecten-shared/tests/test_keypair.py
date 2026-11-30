@@ -41,6 +41,7 @@ def test_the_public_body_is_what_snowflake_takes():
     body = public_body(key)
     assert "\n" not in body and "-----" not in body
     der = serialization.load_der_public_key(__import__("base64").b64decode(body))
+    assert isinstance(der, rsa.RSAPublicKey)
     assert der.public_numbers() == key.public_key().public_numbers()
 
 

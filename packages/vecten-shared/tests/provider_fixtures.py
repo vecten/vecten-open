@@ -222,6 +222,7 @@ class FakeSecretManager:
                 )
             if method == "POST" and route[3:] == []:
                 assert headers.get("Content-Type") == "application/json"
+                assert body is not None
                 secret["versions"].append(base64.b64decode(json.loads(body)["data"]))
                 return self._json(200, {"revision": len(secret["versions"])})
         return self._not_found()

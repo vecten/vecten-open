@@ -33,6 +33,7 @@ def read_grant_body(sql):
         return sql.split("EXECUTE AS OWNER AS $$", 1)[1].split("$$", 1)[0]
     literal = sql.split("EXECUTE AS OWNER AS '", 1)[1]
     end = re.search(r"(?<!')'(?:'')*;", literal)
+    assert end is not None
     body = literal[: end.start() + len(end.group(0)) - 2]
     return body.replace("''", "'").replace("\\\\", "\\")
 

@@ -47,7 +47,9 @@ def test_ordinary_secret_names_are_accepted(name):
     ],
 )
 def test_reserved_and_malformed_secret_names_are_refused(name, said):
-    assert said in d.secret_problem(name)
+    problem = d.secret_problem(name)
+    assert problem is not None
+    assert said in problem
 
 
 def test_a_secret_goes_to_the_component_its_prefix_names():
