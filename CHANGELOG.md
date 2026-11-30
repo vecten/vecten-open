@@ -40,7 +40,7 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   `docs/runbook.md`, from what bootstrap creates to restoring a server from its final dump.
 - `vecten guide cloud` and `guide domain` walk through an Azure subscription, the `az` login and
   an Azure DNS zone, and `vecten estimate` prices Azure from its list prices in
-  `germanywestcentral`.
+  `germanywestcentral`; each cloud's figures carry the date they were read.
 
 ## [0.1.2] - 2026-11-26
 
