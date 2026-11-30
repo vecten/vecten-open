@@ -10,7 +10,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -269,6 +269,44 @@ def run_json(cmd: Sequence[str]) -> object:
         raise ListingError(f"{cmd[0]} printed output that is not JSON") from None
 
 
+# Every cloud CLI listing is read through these, so a listing in another shape is reported by
+# the command and the field it lacks, where a bare KeyError would print only the key.
+Record = Mapping[str, object]
+
+
+def _record(value: object, what: str) -> Record:
+    if not isinstance(value, dict):
+        raise ListingError(f"{what} is not a JSON object")
+    return value
+
+
+def _records(value: object, what: str) -> list[Record]:
+    if not isinstance(value, list):
+        raise ListingError(f"{what} is not a JSON list")
+    return [_record(item, f"an item of {what}") for item in value]
+
+
+def _text(record: Record, field: str) -> str:
+    value = record.get(field)
+    if not isinstance(value, str):
+        raise ListingError(f"a listed item has no text {field}")
+    return value
+
+
+def _texts(value: object, what: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ListingError(f"{what} is not a list of text")
+    return value
+
+
+def run_records(cmd: Sequence[str], key: str | None = None) -> list[Record]:
+    """The JSON list a command prints, or the list under `key` of the object it prints."""
+    document = run_json(cmd)
+    if key is None:
+        return _records(document, f"the output of {cmd[0]}")
+    return _records(_record(document, f"the output of {cmd[0]}").get(key), f"{cmd[0]} {key}")
+
+
 def _tag_value(tags: Sequence[str], wanted: str) -> str | None:
     for tag in tags:
         key, _, value = tag.partition("=")
@@ -277,10 +315,14 @@ def _tag_value(tags: Sequence[str], wanted: str) -> str | None:
     return None
 
 
-def _azure_tags(item: dict) -> tuple[str | None, str | None]:
+def _azure_tags(item: Record) -> tuple[str | None, str | None]:
     # Azure matches tag names in any case and returns them in the case they were written with.
-    tags = {str(key).lower(): value for key, value in (item.get("tags") or {}).items()}
-    return tags.get(TAG), tags.get(ENV_TAG)
+    listed = _record(item.get("tags") or {}, "azure tags")
+    tags = {key.lower(): value for key, value in listed.items()}
+    project, env = tags.get(TAG), tags.get(ENV_TAG)
+    if not isinstance(project, str | None) or not isinstance(env, str | None):
+        raise ListingError("an azure tag value is not text")
+    return project, env
 
 
 def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[str, str], Lister]:
@@ -294,18 +336,18 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
     """
 
     def aws_tagged() -> list[Found]:
-        regions = [r["RegionName"] for r in run_json(AWS_REGIONS)["Regions"]]
+        regions = [_text(r, "RegionName") for r in run_records(AWS_REGIONS, "Regions")]
         out: list[Found] = []
         failures = []
         for region in regions:
             try:
-                items = run_json([*AWS_TAGGED, "--region", region])["ResourceTagMappingList"]
-                for item in items:
-                    tags = {t["Key"]: t["Value"] for t in item["Tags"]}
+                cmd = [*AWS_TAGGED, "--region", region]
+                for item in run_records(cmd, "ResourceTagMappingList"):
+                    pairs = _records(item.get("Tags"), "ResourceTagMappingList Tags")
+                    tags = {_text(t, "Key"): _text(t, "Value") for t in pairs}
                     if TAG in tags:
-                        out.append(
-                            Found("tagged", item["ResourceARN"], tags[TAG], tags.get(ENV_TAG))
-                        )
+                        arn = _text(item, "ResourceARN")
+                        out.append(Found("tagged", arn, tags[TAG], tags.get(ENV_TAG)))
             except Exception as error:
                 failures.append(f"region {region}: {_first(str(error))}")
         if failures:
@@ -313,32 +355,33 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
         return out
 
     def aws_secrets() -> list[Found]:
-        names = [s["Name"] for s in run_json(AWS_SECRETS)["SecretList"]]
+        names = [_text(s, "Name") for s in run_records(AWS_SECRETS, "SecretList")]
         return [Found("secret", n, *n.split("/")[1:3]) for n in names if n.count("/") >= 3]
 
     def aws_roles() -> list[Found]:
-        names = [r["RoleName"] for r in run_json(AWS_ROLES)["Roles"]]
+        names = [_text(r, "RoleName") for r in run_records(AWS_ROLES, "Roles")]
         wanted = [n for n in names if n.startswith(PREFIX) and n.endswith(("-deploy", "-plan"))]
         return [Found("role", n, *owner(n)) for n in wanted]
 
     def aws_policies() -> list[Found]:
-        names = [p["PolicyName"] for p in run_json(AWS_POLICIES)["Policies"]]
+        names = [_text(p, "PolicyName") for p in run_records(AWS_POLICIES, "Policies")]
         wanted = [n for n in names if n.startswith(PREFIX) and n.endswith("-boundary")]
         return [Found("boundary-policy", n, *owner(n)) for n in wanted]
 
     def aws_buckets() -> list[Found]:
-        names = [b["Name"] for b in run_json(AWS_BUCKETS)["Buckets"]]
+        names = [_text(b, "Name") for b in run_records(AWS_BUCKETS, "Buckets")]
         wanted = [n for n in names if n.startswith(PREFIX) and "-state-" in n]
         return [Found("state-bucket", n, *owner(n)) for n in wanted]
 
     def marker_projects() -> list[dict[str, str]]:
         out = []
-        for item in run_json(SCW_PROJECTS):
+        for item in run_records(SCW_PROJECTS):
             parts = str(item.get("description") or "").split(":", 2)
             if len(parts) == 3 and parts[0] == "vecten" and parts[1] in ("resources", "state"):
                 project, _, env = parts[2].rpartition(":")
-                label = f"{item['name']} ({item['id']})"
-                out.append({"id": item["id"], "label": label, "project": project, "env": env})
+                project_id = _text(item, "id")
+                label = f"{_text(item, 'name')} ({project_id})"
+                out.append({"id": project_id, "label": label, "project": project, "env": env})
         return out
 
     projects_once: list = []
@@ -357,20 +400,20 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
         return [Found("project", p["label"], p["project"], p["env"]) for p in scw_marker_projects()]
 
     def scw_applications() -> list[Found]:
-        apps = run_json(SCW_APPLICATIONS)
+        named = [(_text(a, "name"), _text(a, "id")) for a in run_records(SCW_APPLICATIONS)]
         return [
-            Found("application", f"{a['name']} ({a['id']})", *owner(a["name"]))
-            for a in apps
-            if a["name"].startswith(PREFIX)
+            Found("application", f"{name} ({app_id})", *owner(name))
+            for name, app_id in named
+            if name.startswith(PREFIX)
         ]
 
     def scw_keys() -> list[Found]:
-        names = {a["id"]: a["name"] for a in run_json(SCW_APPLICATIONS)}
+        names = {_text(a, "id"): _text(a, "name") for a in run_records(SCW_APPLICATIONS)}
         out = []
-        for key in run_json(SCW_KEYS):
-            name = names.get(key.get("application_id"), "")
+        for key in run_records(SCW_KEYS):
+            name = names.get(str(key.get("application_id")), "")
             if name.startswith(PREFIX):
-                out.append(Found("api-key", key["access_key"], *owner(name)))
+                out.append(Found("api-key", _text(key, "access_key"), *owner(name)))
         return out
 
     def scw_tagged(template: list[str], kind: str) -> list[Found]:
@@ -385,11 +428,11 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
         for project in projects:
             cmd = [part.format(project_id=project["id"]) for part in template]
             try:
-                for item in run_json(cmd):
-                    tags = item.get("tags") or []
+                for item in run_records(cmd):
+                    tags = _texts(item.get("tags") or [], "scaleway tags")
                     tagged = _tag_value(tags, TAG)
                     if tagged:
-                        name = f"{item['name']} ({item['id']})"
+                        name = f"{_text(item, 'name')} ({_text(item, 'id')})"
                         out.append(Found(kind, name, tagged, _tag_value(tags, ENV_TAG)))
             except Exception as error:
                 failures.append(f"project {project['label']}: {_first(str(error))}")
@@ -399,31 +442,31 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
 
     def azure_groups() -> list[Found]:
         found = []
-        for group in run_json(AZ_GROUPS):
+        for group in run_records(AZ_GROUPS):
             project, env = _azure_tags(group)
             if project:
-                found.append(Found("resource-group", group["name"], project, env))
+                found.append(Found("resource-group", _text(group, "name"), project, env))
         return found
 
     def azure_resources() -> list[Found]:
         # A resource is reported with its group, not on its own, only when it carries the
         # group's own tags; group names are case-insensitive and Azure reports them in either
         # case.
-        groups = {g["name"].lower(): _azure_tags(g) for g in run_json(AZ_GROUPS)}
+        groups = {_text(g, "name").lower(): _azure_tags(g) for g in run_records(AZ_GROUPS)}
         found = []
-        for resource in run_json(AZ_RESOURCES):
+        for resource in run_records(AZ_RESOURCES):
             project, env = _azure_tags(resource)
             group = groups.get(str(resource.get("resourceGroup", "")).lower())
             if project and group != (project, env):
-                found.append(Found("resource", resource["id"], project, env))
+                found.append(Found("resource", _text(resource, "id"), project, env))
         return found
 
     def azure_deleted_vaults() -> list[Found]:
         found = []
-        for vault in run_json(AZ_DELETED_VAULTS):
-            project, env = _azure_tags(vault.get("properties") or {})
+        for vault in run_records(AZ_DELETED_VAULTS):
+            project, env = _azure_tags(_record(vault.get("properties") or {}, "vault properties"))
             if project:
-                found.append(Found("deleted-vault", vault["name"], project, env))
+                found.append(Found("deleted-vault", _text(vault, "name"), project, env))
         return found
 
     return {
@@ -499,15 +542,16 @@ def purge_deleted_vaults(
     if not names:
         return [], []
     try:
-        listed = run_json(AZ_DELETED_VAULTS)
+        listed = run_records(AZ_DELETED_VAULTS)
     except ListingError as error:
         return [], [f"could not purge azure deleted vaults: {_first(str(error))}"]
     requested, failed = [], []
     for vault in listed:
         name = vault.get("name")
-        if name not in names:
+        if not isinstance(name, str) or name not in names:
             continue
-        location = str((vault.get("properties") or {}).get("location"))
+        properties = vault.get("properties") or {}
+        location = str(properties.get("location") if isinstance(properties, dict) else None)
         try:
             run_cloud([*AZ_PURGE, "--name", name, "--location", location])
         except ListingError as error:
