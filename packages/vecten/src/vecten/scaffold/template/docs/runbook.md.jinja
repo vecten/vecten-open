@@ -1371,14 +1371,16 @@ carries no roles while its grants name them, so restore each server's roles firs
 every role that exists already, Azure's own and the ones the deploy's setup SQL made, and carries
 on; the others come back without passwords.[% if 'mcp' in components and managed_warehouse %] On the `[[ warehouse_server ]]` server run it as
 `provisioner`, whose password is `MCP_PROVISIONER_PASSWORD`: the MCP manages the people's roles as
-the role that created them.[% endif %]
+the role that created them. `provisioner` may connect to `warehouse` only, and roles belong to the
+whole server whichever database the session opens.[% endif %]
 
 [%- for server in (['state', 'warehouse'] if managed_warehouse and profile == 'standard' else ['state']) %]
 [%- set login = 'provisioner' if 'mcp' in components and managed_warehouse and server == warehouse_server else 'vecten_admin' %]
+[%- set database = 'warehouse' if login == 'provisioner' else 'postgres' %]
 
     az storage blob download --auth-mode login --account-name <backups_account> \
       --container-name backups --name <final>/[[ server ]]-roles.sql --file [[ server ]]-roles.sql
-    psql -f [[ server ]]-roles.sql "host=<[[ server ]] server>.postgres.database.azure.com dbname=postgres user=[[ login ]] sslmode=verify-full sslrootcert=system"
+    psql -f [[ server ]]-roles.sql "host=<[[ server ]] server>.postgres.database.azure.com dbname=[[ database ]] user=[[ login ]] sslmode=verify-full sslrootcert=system"
 [%- endfor %]
 
 Then restore each database in the table from its final dump, on its server:
