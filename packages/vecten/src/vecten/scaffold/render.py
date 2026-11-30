@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def template_root() -> Path:
     return Path(str(resources.files("vecten.scaffold")))
 
 
-def DEPLOY_LAYER_PATHS(cloud: str, warehouse: str, components: list[str]) -> list[str]:
+def DEPLOY_LAYER_PATHS(cloud: str, warehouse: str, components: Sequence[str]) -> list[str]:
     paths = ["deploy/envs/prod.tfvars"]
     modules = ("main", "variables", "backend", "outputs")
     paths += [f"deploy/terraform/{cloud}/{n}.tf" for n in modules]
