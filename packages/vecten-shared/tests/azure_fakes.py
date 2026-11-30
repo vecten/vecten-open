@@ -70,6 +70,9 @@ class FakeAzure(BaseAdapter):
         self.blobs: dict[tuple[str, str], dict[str, bytes]] = {}
         # vault name -> {secret name: [values, oldest first]}
         self.vaults: dict[str, dict[str, list[str]]] = {}
+        # (vault, secret name) -> the latest version's content type, as Terraform sets on a
+        # placeholder; a version a write adds carries none
+        self.content_types: dict[tuple[str, str], str] = {}
         self.calls: list[tuple[str, str, str | None]] = []
         # status, error code and message every request answers with, when set
         self.fail: tuple[int, str, str] | None = None
@@ -179,6 +182,7 @@ class FakeAzure(BaseAdapter):
             if request.method == "PUT":
                 value = json.loads(request.body)["value"]
                 secrets.setdefault(name, []).append(value)
+                self.content_types.pop((vault, name), None)
                 return self._bundle(request, vault, name, value)
             if request.method == "GET":
                 if not secrets.get(name):
@@ -196,6 +200,8 @@ class FakeAzure(BaseAdapter):
             "id": f"https://{vault}.vault.azure.net/secrets/{name}/1",
             "attributes": {"enabled": True},
         }
+        if (vault, name) in self.content_types:
+            doc["contentType"] = self.content_types[(vault, name)]
         return _response(
             request, 200, json.dumps(doc).encode(), {"Content-Type": "application/json"}
         )
@@ -206,7 +212,15 @@ class FakeAzure(BaseAdapter):
         page = names[start : start + self.page_size]
         doc: dict = {
             "value": [
-                {"id": f"https://{vault}.vault.azure.net/secrets/{name}", "attributes": {}}
+                {
+                    "id": f"https://{vault}.vault.azure.net/secrets/{name}",
+                    "attributes": {},
+                    **(
+                        {"contentType": self.content_types[(vault, name)]}
+                        if (vault, name) in self.content_types
+                        else {}
+                    ),
+                }
                 for name in page
             ]
         }
