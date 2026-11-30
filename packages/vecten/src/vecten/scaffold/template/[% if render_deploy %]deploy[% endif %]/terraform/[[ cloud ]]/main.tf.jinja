@@ -99,6 +99,8 @@ module "environment" {
   dns_zone_resource_group = var.dns_zone_resource_group
   blob_writer_role_id     = var.blob_writer_role_id
 
+  postgres_current_storage_gb = var.postgres_current_storage_gb
+
   state_admin_password_version     = var.state_admin_password_version
   warehouse_admin_password_version = var.warehouse_admin_password_version
 [%- endif %]

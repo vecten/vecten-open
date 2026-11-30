@@ -857,3 +857,37 @@ def test_the_runbook_states_that_fixed_names_hold_an_account_alone(tmp_path):
     assert "One environment per Snowflake account" in section
     assert "`VECTEN_PROVISIONER`" in section and "`ANALYST`" in section
     assert "_<BASE>_<ENV>" not in section
+
+
+def _azure_final_dumps(params) -> dict[str, str]:
+    """Database -> the final dump `final_dumps` writes, from the instances the module makes."""
+    managed = "platform" in params.components and params.warehouse == "postgres"
+    on_state = [
+        db
+        for db, wanted in (("airflow", "platform"), ("mcp_state", "mcp"))
+        if wanted in params.components
+    ]
+    dumps = {db: f"state-{db}.dump" for db in on_state}
+    if managed:
+        server = "state" if params.profile == "minimal" else "warehouse"
+        dumps["warehouse"] = f"{server}-warehouse.dump"
+    return dumps
+
+
+@pytest.mark.parametrize(
+    "params", [p for p in MATRIX if p.render_deploy and p.cloud == "azure"], ids=label
+)
+def test_azure_runbook_restores_every_database_the_final_dump_holds(tmp_path, params):
+    target = tmp_path / "proj"
+    render_project(target, params)
+    runbook = (target / "docs" / "runbook.md").read_text()
+    section = runbook[
+        runbook.index("## Azure deployment") : runbook.index("### One queue per environment")
+    ]
+    assert "### Restore the databases" in section
+    for database, dump in _azure_final_dumps(params).items():
+        assert f"<final>/{dump}" in section, (database, dump)
+        assert f"| `{database}` |" in section, database
+    if params.profile == "minimal":
+        assert "warehouse-warehouse.dump" not in section and "warehouse-roles.sql" not in section
+    assert ("two passes" in section) is ("mcp" in params.components)

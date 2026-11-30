@@ -1300,25 +1300,43 @@ names the server; outside the network that name resolves to its public endpoint:
 `sslrootcert=system` needs a `psql` of Postgres 16 or later. The password is [% if 'platform' in components and warehouse == 'postgres' %]the value of `ADMIN_<FIRSTNAME>_PASSWORD`, read with
 `az keyvault secret show --vault-name <vault_prefix>-admin --name ADMIN-<FIRSTNAME>-PASSWORD --query value --output tsv`[% else %]the `password` field of `SETUP_STATE_ADMIN_PASSWORD`, read with
 `az keyvault secret show --vault-name <vault_prefix>-setup --name SETUP-STATE-ADMIN-PASSWORD --query value --output tsv`[% endif %].
-[% if 'platform' in components and warehouse == 'postgres' %]
-### Restore the warehouse
+[%- set managed_warehouse = 'platform' in components and warehouse == 'postgres' %]
+[%- set warehouse_server = 'state' if profile == 'minimal' else 'warehouse' %]
+### Restore the databases
 
 Every server keeps automated backups for seven days, with point-in-time restore to any moment
-in them, and `vecten destroy` adds a final `pg_dump` of every database to the backups account.
-Both paths below copy the data into the current server through its public endpoint, so set
-`database_public_cidrs` and deploy first. Neither has been tried against a live server yet. They sign in as `vecten_admin` with the password in
-`SETUP_[% if profile == 'minimal' %]STATE[% else %]WAREHOUSE[% endif %]_ADMIN_PASSWORD`, and
-`<server>` is the current server's name.
-Under `standard`, restoring `warehouse` leaves the `state` server, with Airflow's metadata[% if 'mcp' in components %] and
-the MCP audit[% endif %], untouched. Under `minimal` the one server, `state`, holds all three
-databases; read `state` for `warehouse` below.
+in them, and `vecten destroy` adds a final dump of every database, and of each server's roles, to
+the backups account. Both paths below copy the data into the current servers through their
+public endpoint, so set `database_public_cidrs` and deploy first. Neither has been tried against
+a live server yet. Every command signs in as `vecten_admin`, with the password in
+`SETUP_<SERVER>_ADMIN_PASSWORD` of the server it reaches, `<server>` is that server's current
+name, and `<final>` is the folder of destroy's dumps,
+`[[ project_name ]]/<env>/<UTC yyyymmddTHHMMSSZ>`, as destroy printed it.
 
-To return to a moment within the last seven days, restore into a new server beside the current
-one. `<restored>` is its name: unused anywhere in Azure, at most 63 lowercase letters, digits and
-hyphens, such as `<prefix>-restored` shortened to fit.
+| Database | Server | Final dump | Restored with |
+|---|---|---|---|
+[%- if managed_warehouse %]
+| `warehouse` | `[[ warehouse_server ]]` | `<final>/[[ warehouse_server ]]-warehouse.dump` | `--role=loader`, which owns every object in it |
+[%- endif %]
+[%- if 'platform' in components %]
+| `airflow` | `state` | `<final>/state-airflow.dump` | `--role=airflow` |
+[%- endif %]
+[%- if 'mcp' in components %]
+| `mcp_state` | `state` | `<final>/state-mcp_state.dump` | two passes, below |
+[%- endif %]
 
-1. Restore the server into a new one beside it; it comes back with the network settings and
-   admin password the server had at that moment:
+Each server's roles are `<final>/<server key>-roles.sql`, `<server key>` being `state`[% if managed_warehouse and profile == 'standard' %] or `warehouse`[% endif %].
+[%- if managed_warehouse and profile == 'standard' %]
+Restoring `warehouse` leaves the `state` server, with Airflow's metadata[% if 'mcp' in components %] and the MCP
+audit[% endif %], untouched.
+[%- endif %]
+
+To return to a moment within the last seven days, restore a server into a new one beside it.
+`<restored>` is the new server's name: unused anywhere in Azure, at most 63 lowercase letters,
+digits and hyphens, such as `<prefix>-restored` shortened to fit.
+
+1. Restore the server; it comes back with the network settings and admin password it had at
+   that moment:
 
        az postgres flexible-server restore --resource-group <prefix> --name <restored> \
          --source-server <server> --restore-time <UTC time, as 2026-01-31T09:00:00Z>
@@ -1331,46 +1349,40 @@ hyphens, such as `<prefix>-restored` shortened to fit.
          --name <restored> --rule-name operator \
          --start-ip-address <your address> --end-ip-address <your address>
 
-3. Dump the database from the restored server and restore it over the current one:
+3. Dump each database you want back from the restored server, then restore it over the current
+   one as the table says:
 
-       pg_dump -Fc -f warehouse.dump \
-         "host=<restored>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system"
-       pg_restore --clean --if-exists --no-owner --role=loader --single-transaction \
-         -d "host=<server>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system" \
-         warehouse.dump
+       pg_dump -Fc -f <database>.dump \
+         "host=<restored>.postgres.database.azure.com dbname=<database> user=vecten_admin sslmode=verify-full sslrootcert=system"
+       pg_restore --clean --if-exists --no-owner --role=<role> --single-transaction \
+         -d "host=<server>.postgres.database.azure.com dbname=<database> user=vecten_admin sslmode=verify-full sslrootcert=system" \
+         <database>.dump
 
 4. Delete the restored server once the data checks out:
 
        az postgres flexible-server delete --resource-group <prefix> --name <restored> --yes
 
 After a destroy, run `vecten deploy --env <env>` first, so the servers exist again, then restore
-each database from its final dump. The dump of `<instance>`'s database `<database>` is the blob
-`[[ project_name ]]/<env>/<UTC yyyymmddTHHMMSSZ>/<instance>-<database>.dump` in the `backups`
-container of `backups_account`, as destroy printed it, and beside them each server's roles are
-`<instance>-roles.sql`; your login reads both. A database dump carries no roles while its grants
-name them, so restore the roles first. psql reports every role that exists already, Azure's own
-and the ones the deploy's setup SQL made, and carries on; the others come back without
-passwords.[% if 'mcp' in components %] Run it as `provisioner`, whose password is
-`MCP_PROVISIONER_PASSWORD`: the MCP manages the people's roles as the role that created them.[% endif %]
+every database from its final dump; your login reads the backups account. A database dump
+carries no roles while its grants name them, so restore each server's roles first. psql reports
+every role that exists already, Azure's own and the ones the deploy's setup SQL made, and carries
+on; the others come back without passwords.[% if 'mcp' in components and managed_warehouse %] On the `[[ warehouse_server ]]` server run it as
+`provisioner`, whose password is `MCP_PROVISIONER_PASSWORD`: the MCP manages the people's roles as
+the role that created them.[% endif %]
 
     az storage blob download --auth-mode login --account-name <backups_account> \
-      --container-name backups --name <path of warehouse-roles.sql> --file roles.sql
-    psql -f roles.sql "host=<server>.postgres.database.azure.com dbname=postgres user=[% if 'mcp' in components %]provisioner[% else %]vecten_admin[% endif %] sslmode=verify-full sslrootcert=system"
+      --container-name backups --name <final>/<server key>-roles.sql --file roles.sql
+    psql -f roles.sql "host=<server>.postgres.database.azure.com dbname=postgres user=vecten_admin sslmode=verify-full sslrootcert=system"
     az storage blob download --auth-mode login --account-name <backups_account> \
-      --container-name backups --name <path of warehouse-warehouse.dump> --file warehouse.dump
-    pg_restore --clean --if-exists --no-owner --role=loader --single-transaction \
-      -d "host=<server>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system" \
-      warehouse.dump
-[%- if 'mcp' in components and profile == 'standard' %]
+      --container-name backups --name <final>/<server key>-<database>.dump --file <database>.dump
+    pg_restore --clean --if-exists --no-owner --role=<role> --single-transaction \
+      -d "host=<server>.postgres.database.azure.com dbname=<database> user=vecten_admin sslmode=verify-full sslrootcert=system" \
+      <database>.dump
+[%- if managed_warehouse and 'mcp' in components and profile == 'standard' %]
 
 With the MCP, restore `state` as well, from the final dumps the same destroy took: the deploy
 created an empty `state`, so the MCP's registry of the people it signs in no longer matches their
-roles in the restored warehouse, and the MCP refuses to start until the two agree. On the
-`state` server, after its `state-roles.sql`, restore `airflow` with `--role=airflow`, signing in
-with the password in `SETUP_STATE_ADMIN_PASSWORD`.
-[%- elif profile == 'minimal' %]
-
-Restore `airflow` the same way, with `--role=airflow`.
+roles in the restored warehouse, and the MCP refuses to start until the two agree.
 [%- endif %]
 [%- if 'mcp' in components %]
 
@@ -1390,11 +1402,11 @@ passes, the maintainer's objects first, each listed from the dump:
 [%- endif %]
 
 The roles are the setup SQL's, and the deploy gave them new passwords, so a restored database
-works with the current ones.[% if profile == 'minimal' or 'mcp' in components %] The restored
-`airflow` database holds connections and variables encrypted with the old `AIRFLOW_FERNET_KEY`,
-which the deploy replaced, so Airflow can no longer read them: set them again in Airflow.[% endif %]
-Then run `vecten ship --env <env>`, so the stack starts on the restored data.
-[% endif %]
+works with the current ones.[% if 'platform' in components %] The restored `airflow` database
+holds connections and variables encrypted with the old `AIRFLOW_FERNET_KEY`, which the deploy
+replaced, so Airflow can no longer read them: set them again in Airflow.[% endif %] Then run
+`vecten ship --env <env>`, so the stack starts on the restored data.
+
 ### Destroy
 
 `vecten destroy --env <env>` runs from the laptop with your Azure login. It asks you to type the
@@ -1466,7 +1478,7 @@ dumps with `az storage blob delete --auth-mode login --account-name <backups_acc
 - An apply that would delete or replace a server is refused: `vecten deploy` exits 4 naming the
   server and applies nothing, because flexible servers offer no deletion protection. Revert the
   change that causes it, or replace the server deliberately, by hand: dump its databases as
-  "Restore the warehouse" shows, run `terraform apply` in `deploy/terraform/azure` with your
+  "Restore the databases" shows, run `terraform apply` in `deploy/terraform/azure` with your
   Azure login and the names bootstrap recorded in `cloud_ids`, then restore them into the new
   server:
 

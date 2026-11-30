@@ -10,10 +10,13 @@ needs travels as a protected parameter, which Azure keeps out of its logs and in
 from __future__ import annotations
 
 import json
+import os
+import secrets
 import shlex
 import time
-from collections.abc import Callable
-from datetime import datetime, timedelta
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -55,6 +58,13 @@ NOT_READY_WAIT_SECONDS = 600
 NOT_READY_CODES = frozenset({"VMAgentStatusCommunicationError", "Conflict"})
 TERMINAL = frozenset({"Succeeded", "Failed", "TimedOut", "Canceled"})
 STORAGE_RESOURCE = "https%3A%2F%2Fstorage.azure.com%2F"
+LOCKS = "locks"
+LOCK_SECONDS = 60
+LOCK_WAIT_SECONDS = RUN_TIMEOUT_SECONDS
+# A new VM's role on its bundles can take minutes to reach Blob Storage after Terraform
+# assigns it, so the download is tried this many times, this many seconds apart.
+DOWNLOAD_ATTEMPTS = 30
+DOWNLOAD_RETRY_SECONDS = 10
 WAIT_FOR_USER_DATA = (
     "if command -v cloud-init >/dev/null 2>&1; then "
     "cloud-init status --wait >/dev/null 2>&1 && cloud_init=0 || cloud_init=$?; "
@@ -109,10 +119,13 @@ def ship_script(bundle_url: str, client_id: str, commit: str) -> str:
             WAIT_FOR_USER_DATA,
             "set -eu",
             f"mkdir -p {INCOMING} {release}",
-            f"token=$(curl -fsS -H Metadata:true {shlex.quote(token_url)} | {read_token}) "
-            f"|| {_failed('token')}",
-            f'curl -fsS -H "Authorization: Bearer $token" -H "x-ms-version: 2023-11-03" '
-            f"-o {archive} {shlex.quote(bundle_url)} || {_failed('download')}",
+            "attempt=1",
+            f"until token=$(curl -fsS -H Metadata:true {shlex.quote(token_url)} | {read_token}) "
+            f'&& curl -fsS -H "Authorization: Bearer $token" -H "x-ms-version: 2023-11-03" '
+            f"-o {archive} {shlex.quote(bundle_url)}; do",
+            f'  [ "$attempt" -lt {DOWNLOAD_ATTEMPTS} ] || {_failed("download")}',
+            f"  attempt=$((attempt + 1)); sleep {DOWNLOAD_RETRY_SECONDS}",
+            "done",
             f"tar -xzf {archive} -C {release} --no-same-owner || {_failed('extract')}",
             f"rm -f {archive}",
             f"python3 {release}/.vecten/ship/apply.py ship --release {release}",
@@ -168,7 +181,8 @@ def run_command(
     """Run `script` on `vm` as a managed Run Command, wait for it, read its error output and
     delete the command, so commands never pile up on the VM."""
     _wait_for_earlier(arm, vm)
-    name = f"vecten-{label}-{int(time.time())}"
+    # Two requests of one label in the same second must not share output blobs.
+    name = f"vecten-{label}-{int(time.time())}-{secrets.token_hex(3)}"
     path = f"{vm}/runCommands/{name}"
     base = store.blob_url("")
     out_key, err_key = f"{prefix}/runs/{name}.out", f"{prefix}/runs/{name}.err"
@@ -244,6 +258,47 @@ def _invocation_failure(host: str, run: Execution) -> Failure:
     )
 
 
+def _caller() -> str:
+    run = os.environ.get("GITHUB_RUN_ID")
+    return f"workflow run {run}" if run else "a laptop"
+
+
+@contextmanager
+def host_lock(store: AzureBlobStore, host: str, purpose: str) -> Iterator[None]:
+    """Hold `locks/<host>` in the environment's container for one whole ship or dump, its
+    health poll and any rollback included. Azure runs several commands on one VM at once
+    (S4), and listing a VM's commands before creating one leaves a gap two callers share. No
+    host identity reaches a `locks/` path, so only a CLI holds one."""
+    since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lock = store.exclusive(
+        f"{LOCKS}/{host}", LOCK_SECONDS, {"holder": f"{purpose} by {_caller()}", "since": since}
+    )
+    waited = 0
+    while not lock.acquire():
+        if waited >= LOCK_WAIT_SECONDS:
+            held = lock.holder()
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                f"host {host} is still held by {held.get('holder', 'another run')} since "
+                f"{held.get('since', 'an unknown time')}; wait for it to finish and run again",
+                details={"host": host, "holder": held},
+            )
+        sleep(POLL_SECONDS * 3)
+        waited += POLL_SECONDS * 3
+    try:
+        yield
+    except BaseException:
+        lock.release()
+        raise
+    if not lock.release():
+        raise Failure(
+            ExitCode.TOOL_FAILED,
+            f"the lock on host {host} lapsed while the {purpose} ran, so another run may have "
+            "started there; check the host's components and run again",
+            details={"host": host},
+        )
+
+
 def first_ship(store: AzureBlobStore, host: str, commit: str) -> bool:
     """True when the container holds no bundle of this host from another commit."""
     own = bundle_key(host, commit)
@@ -254,9 +309,21 @@ def ship_host(
     outputs: EnvironmentOutputs, host: str, bundle: Path, commit: str, client_id: str
 ) -> list[str]:
     """Upload `bundle`, run the agent on `host`, poll its components, roll back a failed poll;
-    the orphaned service volumes the agent named."""
-    arm = Arm()
+    the orphaned service volumes the agent named. The host stays locked throughout."""
     store = open_blob_store(outputs.bucket)
+    with host_lock(store, host, f"ship of {commit[:12]}"):
+        return _ship_locked(outputs, store, host, bundle, commit, client_id)
+
+
+def _ship_locked(
+    outputs: EnvironmentOutputs,
+    store: AzureBlobStore,
+    host: str,
+    bundle: Path,
+    commit: str,
+    client_id: str,
+) -> list[str]:
+    arm = Arm()
     target = outputs.hosts[host]
     first = first_ship(store, host, commit)
     store.put_file(bundle_key(host, commit), bundle)
@@ -383,21 +450,23 @@ def final_dumps(
         return []
     setup = outputs.setup_host
     target = outputs.hosts[setup]
+    store = open_blob_store(outputs.bucket)
     try:
-        client_id = host_client_id(arm, target.instance_id)
-        urls = blob_sas_urls(backups_account, BACKUPS_CONTAINER, sorted(names.values()), now)
-        run = run_command(
-            arm,
-            open_blob_store(outputs.bucket),
-            target.instance_id,
-            outputs.region,
-            client_id,
-            target.components[0],
-            f"dump-{setup}",
-            dump_script(),
-            protected={"VECTEN_DUMP_URLS": json.dumps({n: urls[p] for n, p in names.items()})},
-            timeout=DUMP_TIMEOUT_SECONDS,
-        )
+        with host_lock(store, setup, "final dump"):
+            client_id = host_client_id(arm, target.instance_id)
+            urls = blob_sas_urls(backups_account, BACKUPS_CONTAINER, sorted(names.values()), now)
+            run = run_command(
+                arm,
+                store,
+                target.instance_id,
+                outputs.region,
+                client_id,
+                target.components[0],
+                f"dump-{setup}",
+                dump_script(),
+                protected={"VECTEN_DUMP_URLS": json.dumps({n: urls[p] for n, p in names.items()})},
+                timeout=DUMP_TIMEOUT_SECONDS,
+            )
     except Failure as exc:
         raise Failure(
             ExitCode.REFUSED,

@@ -97,6 +97,10 @@ def az_account() -> dict[str, Any]:
 class AzureControlPlane(AzureRuntimeProvider):
     """The Azure control plane (`vecten.deploy.control.ControlPlane`)."""
 
+    # The operator's login holds a role on every vault, so a vault that refuses its listing is
+    # an error to report, not a scope to skip.
+    skips_refused_vaults = False
+
     cloud = CLOUD_ROOT
     # The plan identity cannot read Key Vault secret values, which a refresh of a secret
     # reads, and the role that could reads every secret.
@@ -107,6 +111,14 @@ class AzureControlPlane(AzureRuntimeProvider):
     guarded_resources = ("azurerm_postgresql_flexible_server",)
 
     def __init__(self, project_root: Path, env: str):
+        # `<prefix>-state` names an environment's state group, so an environment whose name
+        # ends in `-state` would name its environment group after another one's state group.
+        if env.endswith("-state"):
+            raise Failure(
+                ExitCode.USAGE,
+                f"environment {env!r} ends in -state, which Azure reserves for state resource "
+                "groups; choose another name",
+            )
         super().__init__(project_root, env)
         self.orphaned_volumes: dict[str, list[str]] = {}
         self._subscription: str | None = None
@@ -214,6 +226,10 @@ class AzureControlPlane(AzureRuntimeProvider):
                 extra_vars=(
                     *((var, self.cloud_id(fact)) for var, fact in ROOT_VARS),
                     ("blob_writer_role_id", self.writer_role_id()),
+                    (
+                        "postgres_current_storage_gb",
+                        json.dumps(self._current_storage_gb(), separators=(",", ":")),
+                    ),
                 ),
                 env=arm,
             )
@@ -225,6 +241,22 @@ class AzureControlPlane(AzureRuntimeProvider):
             # Its state sits in the same account, which its backend signs in to as well.
             roots.append(replace(snowflake, env={**arm, **(snowflake.env or {})}))
         return roots
+
+    def _current_storage_gb(self) -> dict[str, int]:
+        """What each server of the stored outputs holds now. The root asks for at least that:
+        auto-grow raises a server past its tier, and the provider replaces a server asked for
+        less than it holds."""
+        outputs = self.stored_outputs()
+        if outputs is None:
+            return {}
+        arm = Arm()
+        sizes: dict[str, int] = {}
+        for key, instance in outputs.postgres.items():
+            server = arm.get(self._server_path(instance), SERVER_API) or {}
+            size = ((server.get("properties") or {}).get("storage") or {}).get("storageSizeGB")
+            if isinstance(size, int) and not isinstance(size, bool):
+                sizes[key] = size
+        return sizes
 
     def backend_config(self, env: str, root: TerraformRoot) -> dict[str, str]:
         # `use_azuread_auth` is fixed in the rendered backend block.
@@ -415,18 +447,25 @@ class AzureControlPlane(AzureRuntimeProvider):
         arm = Arm()
         instances = sorted(outputs.postgres.items())
         if not values.get(PUBLIC_CIDRS):
-            open_servers = [
-                self._server_path(instance).rsplit("/", 1)[-1]
+            # Only Azure's explicit Disabled proves the server private; a missing or unknown
+            # state is no proof either way.
+            states = {
+                self._server_path(instance).rsplit("/", 1)[-1]: _public_access(
+                    arm.get(self._server_path(instance), SERVER_API)
+                )
                 for _, instance in instances
-                if _public_access(arm.get(self._server_path(instance), SERVER_API)) == "Enabled"
-            ]
-            if open_servers:
+            }
+            unproven = {name: state for name, state in states.items() if state != "Disabled"}
+            if unproven:
+                found = ", ".join(
+                    f"{name} ({state or 'not reported'})" for name, state in unproven.items()
+                )
                 raise Failure(
                     ExitCode.REFUSED,
-                    f"{', '.join(open_servers)} still admits connections from the internet "
-                    f"although deploy/envs/{self.env}.tfvars sets no {PUBLIC_CIDRS}; the apply "
-                    "should have closed it, so check the server in the Azure portal",
-                    details={"servers": open_servers},
+                    f"public access on {found} is not Disabled although "
+                    f"deploy/envs/{self.env}.tfvars sets no {PUBLIC_CIDRS}; the apply should have "
+                    "closed it, so check the server in the Azure portal",
+                    details={"servers": unproven},
                 )
         credentials = [(instance, self._admin_credential(instance)) for _, instance in instances]
         for instance, (_, password) in credentials:
