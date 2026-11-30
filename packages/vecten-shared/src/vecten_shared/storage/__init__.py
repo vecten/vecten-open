@@ -8,6 +8,7 @@ loads none of them.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Protocol
 
 SCHEMES = ("s3://", "az://")
@@ -17,6 +18,8 @@ class ObjectStore(Protocol):
     def get(self, key: str) -> bytes | None: ...
 
     def put(self, key: str, data: bytes) -> None: ...
+
+    def put_file(self, key: str, path: Path) -> None: ...
 
 
 def split_prefix(path: str) -> str:

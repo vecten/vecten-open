@@ -4,6 +4,7 @@ VM agent puts in the environment."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 _MISSING = ("NoSuchKey", "404")
 
@@ -32,3 +33,6 @@ class S3Store:
 
     def put(self, key: str, data: bytes) -> None:
         self._client().put_object(Bucket=self.bucket, Key=self.prefix + key, Body=data)
+
+    def put_file(self, key: str, path: Path) -> None:
+        self._client().upload_file(str(path), self.bucket, self.prefix + key)

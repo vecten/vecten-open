@@ -63,7 +63,7 @@ class StoreSink:
         self.store.put(key, text.encode("utf-8"))
 
     def put_file(self, key: str, path: Path) -> None:
-        self.store.put(key, path.read_bytes())
+        self.store.put_file(key, path)
 
     def get_text(self, key: str) -> str | None:
         data = self.store.get(key)

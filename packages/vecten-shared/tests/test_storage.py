@@ -147,3 +147,17 @@ def test_azure_reason_names_type_and_code_only():
     assert azure_reason(exc) == "HttpResponseError BadParameter"
     exc.error_code = "not a code: s3cr3t"
     assert azure_reason(exc) == "HttpResponseError"
+
+
+def test_s3_put_file_uploads_the_file(bucket, tmp_path):
+    src = tmp_path / "r.json"
+    src.write_bytes(b'{"ok": true}')
+    open_store(f"s3://{BUCKET}/platform/").put_file("dbt/r.json", src)
+    assert _object(bucket, "platform/dbt/r.json") == b'{"ok": true}'
+
+
+def test_blob_put_file_uploads_the_file(azure, tmp_path):
+    src = tmp_path / "r.json"
+    src.write_bytes(b'{"ok": true}')
+    open_store("az://acct/env/platform/").put_file("dbt/r.json", src)
+    assert azure.container("acct", "env") == {"platform/dbt/r.json": b'{"ok": true}'}

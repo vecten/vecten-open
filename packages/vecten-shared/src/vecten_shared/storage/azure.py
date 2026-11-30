@@ -7,6 +7,7 @@ token, and the host's role assignments decide which blob paths it may touch.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from vecten_shared import azure_clients
 from vecten_shared.storage import split_prefix
@@ -43,6 +44,10 @@ class AzureBlobStore:
 
     def put(self, key: str, data: bytes) -> None:
         self._blob(key).upload_blob(data, overwrite=True)
+
+    def put_file(self, key: str, path: Path) -> None:
+        with path.open("rb") as stream:
+            self._blob(key).upload_blob(stream, overwrite=True)
 
 
 def open_blob_store(url: str) -> AzureBlobStore:
