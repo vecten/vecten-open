@@ -56,6 +56,10 @@ def azure_vault_url(prefix: str, scope: str) -> str:
     return f"https://{prefix}-{scope}.vault.azure.net"
 
 
+# The content type of the stand-in Terraform creates for each secret a VM writes later.
+PLACEHOLDER = "vecten/unset"
+
+
 def _store_failure(operation: str, exc: Exception) -> Failure:
     reason = azure_clients.azure_reason(exc)
     return Failure(ExitCode.TOOL_FAILED, f"Key Vault {operation} failed: {reason}")
@@ -86,13 +90,16 @@ class AzureRuntimeProvider(OutputsRuntimeProvider):
         from azure.core.exceptions import AzureError, ResourceNotFoundError
 
         try:
-            value = self._client(scope_for(name)).get_secret(stored).value
+            found = self._client(scope_for(name)).get_secret(stored)
         except ResourceNotFoundError:
-            raise Failure(
-                ExitCode.PREREQUISITE, f"secret {name} is not set in {self.env}; {set_hint}"
-            ) from None
+            found = None
         except AzureError as exc:
             raise _store_failure("GetSecret", exc) from None
+        if found is None or found.properties.content_type == PLACEHOLDER:
+            raise Failure(
+                ExitCode.PREREQUISITE, f"secret {name} is not set in {self.env}; {set_hint}"
+            )
+        value = found.value
         if not value:
             raise Failure(
                 ExitCode.PREREQUISITE, f"secret {name} in {self.env} holds no value; {set_hint}"
@@ -120,7 +127,11 @@ class AzureRuntimeProvider(OutputsRuntimeProvider):
         names: set[str] = set()
         for scope in SCOPES:
             try:
-                stored = [entry.name for entry in self._client(scope).list_properties_of_secrets()]
+                stored = [
+                    entry.name
+                    for entry in self._client(scope).list_properties_of_secrets()
+                    if entry.content_type != PLACEHOLDER
+                ]
             except HttpResponseError as exc:
                 if exc.status_code == 403 and self.skips_refused_vaults:
                     continue
