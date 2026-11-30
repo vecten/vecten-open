@@ -2467,212 +2467,6 @@
         "lineCount": 1
       }
     ],
-    "packages/vecten-mcp/src/vecten_mcp/queries.py": [
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 15,
-        "lineCount": 1
-      },
-      {
-        "rule": "redundant-condition",
-        "startColumn": 11,
-        "endColumn": 15,
-        "lineCount": 1
-      }
-    ],
-    "packages/vecten-mcp/src/vecten_mcp/runtime.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 28,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 38,
-        "endColumn": 53,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 36,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 29,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 16,
-        "endColumn": 50,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 16,
-        "endColumn": 35,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 16,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 37,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 14,
-        "endColumn": 30,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 26,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 16,
-        "endColumn": 41,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 23,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 54,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-callable",
-        "startColumn": 31,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 73,
-        "endColumn": 94,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 20,
-        "endColumn": 47,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 16,
-        "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 12,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-await",
-        "startColumn": 22,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 36,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 36,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 18,
-        "endColumn": 36,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 8,
-        "endColumn": 24,
-        "lineCount": 1
-      }
-    ],
-    "packages/vecten-mcp/src/vecten_mcp/tools.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 4,
-        "endColumn": 30,
-        "lineCount": 1
-      }
-    ],
-    "packages/vecten-mcp/src/vecten_mcp/transport.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 36,
-        "endColumn": 60,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 40,
-        "endColumn": 44,
-        "lineCount": 1
-      }
-    ],
     "packages/vecten-mcp/tests/served.py": [
       {
         "rule": "invalid-argument-type",
@@ -2933,14 +2727,6 @@
         "lineCount": 1
       }
     ],
-    "packages/vecten-mcp/tests/test_app_admission.py": [
-      {
-        "rule": "missing-attribute",
-        "startColumn": 8,
-        "endColumn": 39,
-        "lineCount": 1
-      }
-    ],
     "packages/vecten-mcp/tests/test_app_listing.py": [
       {
         "rule": "invalid-argument-type",
@@ -3087,12 +2873,6 @@
         "lineCount": 1
       },
       {
-        "rule": "missing-attribute",
-        "startColumn": 8,
-        "endColumn": 34,
-        "lineCount": 1
-      },
-      {
         "rule": "not-iterable",
         "startColumn": 26,
         "endColumn": 47,
@@ -3182,18 +2962,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 0,
         "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-attribute",
-        "startColumn": 8,
-        "endColumn": 39,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-await",
-        "startColumn": 18,
-        "endColumn": 42,
         "lineCount": 1
       }
     ],
@@ -3564,12 +3332,6 @@
         "rule": "missing-union-attribute",
         "startColumn": 0,
         "endColumn": 23,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-iterable",
-        "startColumn": 30,
-        "endColumn": 51,
         "lineCount": 1
       },
       {
