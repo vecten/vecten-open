@@ -114,6 +114,32 @@ class Prepared:
     report: dict[str, Any]
 
 
+# What each job sets as AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID: the apply
+# and ship jobs declare the environment and read its variables; the plan job declares none, so
+# it reads repository variables, one set per environment so a second bootstrap leaves the
+# first's alone.
+DEPLOY_VARIABLES = (
+    "VECTEN_AZURE_CLIENT_ID",
+    "VECTEN_AZURE_TENANT_ID",
+    "VECTEN_AZURE_SUBSCRIPTION_ID",
+)
+
+
+def plan_variable_names(env: str) -> tuple[str, str, str]:
+    suffix = env.upper().replace("-", "_")
+    return (
+        f"VECTEN_AZURE_PLAN_CLIENT_ID_{suffix}",
+        f"VECTEN_AZURE_TENANT_ID_{suffix}",
+        f"VECTEN_AZURE_SUBSCRIPTION_ID_{suffix}",
+    )
+
+
+def _github_variables(
+    names: tuple[str, str, str], client: str, tenant: str, subscription: str
+) -> dict[str, str]:
+    return dict(zip(names, (client, tenant, subscription), strict=True))
+
+
 LOGIN_HINT = "not signed in to Azure; run `az login`, then `az account set --subscription <id>`"
 
 
@@ -548,7 +574,6 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     for guid, label in ((BLOB_CONTRIBUTOR, "backups"), (BLOB_DELEGATOR, "backups delegation")):
         b.assign(backups_account_path, guid, t.operator_id, t.operator_type, f"operator: {label}")
 
-    suffix = t.env.upper().replace("-", "_")
     cloud_ids = {
         "subscription": t.subscription,
         "tenant": t.tenant,
@@ -566,18 +591,12 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     return Prepared(
         state_bucket=state_account,
         cloud_ids=cloud_ids,
-        environment_variables={
-            "VECTEN_AZURE_CLIENT_ID": deploy["client"],
-            "VECTEN_AZURE_TENANT_ID": t.tenant,
-            "VECTEN_AZURE_SUBSCRIPTION_ID": t.subscription,
-        },
-        # The plan job declares no environment, so it reads repository variables, one name
-        # per environment so a second bootstrap leaves the first's alone.
-        repository_variables={
-            f"VECTEN_AZURE_PLAN_CLIENT_ID_{suffix}": plan["client"],
-            f"VECTEN_AZURE_TENANT_ID_{suffix}": t.tenant,
-            f"VECTEN_AZURE_SUBSCRIPTION_ID_{suffix}": t.subscription,
-        },
+        environment_variables=_github_variables(
+            DEPLOY_VARIABLES, deploy["client"], t.tenant, t.subscription
+        ),
+        repository_variables=_github_variables(
+            plan_variable_names(t.env), plan["client"], t.tenant, t.subscription
+        ),
         report={
             "created": b.ledger.created,
             "updated": b.ledger.updated,
