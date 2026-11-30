@@ -348,7 +348,9 @@ def test_rendered_snowflake_root_configures_the_provider_from_the_environment_on
     # Credentials come from the environment only; the block holds the one setting no
     # environment variable can carry.
     assert _block_arguments(main, 'provider "snowflake" {') == {"preview_features_enabled"}
-    assert re.search(r"preview_features_enabled = \[([^]]*)\]", main).group(1).split(", ") == [
+    features = re.search(r"preview_features_enabled = \[([^]]*)\]", main)
+    assert features is not None
+    assert features.group(1).split(", ") == [
         '"snowflake_current_role_datasource"',
         '"snowflake_authentication_policy_resource"',
         '"snowflake_user_authentication_policy_attachment_resource"',

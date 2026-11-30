@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from vecten_mcp.auth.service import OAuthService
 from vecten_shared.config import load_config, save_config
 from vecten_shared.versions import VERSIONS
 
@@ -53,6 +54,13 @@ def start_front(authority, tmp_path):
     thread.start()
     assert wait_until(lambda: server.started, 30)
     return front, server, thread, f"https://{HOST}:{port}"
+
+
+def deployed_oauth(service: DeployedMcp) -> OAuthService:
+    runtime = service.runtime
+    assert runtime is not None
+    assert isinstance(runtime.oauth, OAuthService), runtime.oauth
+    return runtime.oauth
 
 
 def client(monkeypatch, authority, base):
@@ -132,15 +140,15 @@ def test_the_deployed_mcp_answers_a_signed_in_person_over_tls(tmp_path, monkeypa
         service.start()
         assert service.ready.wait(600), said
         assert service.served == commit
-        state = service.runtime.oauth.backend.state
+        state = deployed_oauth(service).backend.state
         assert state.by_email("ada@acme.test") is None
 
         admins = answer_admins(root, repo)
         plane.ship_hosts(root, load_config(root), "prod", outputs, admins)
         assert wait_until(lambda: service.served == admins, 300), said
-        state = service.runtime.oauth.backend.state
+        state = deployed_oauth(service).backend.state
         assert wait_until(lambda: state.get("passwords", "ada@acme.test") is not None, 30), said
-        resource = service.runtime.oauth.resource
+        resource = deployed_oauth(service).resource
         ada = served.human_token(http, resource, "ada@acme.test", PASSWORD)["access_token"]
         mcp = served.Served(runtime=service.runtime, http=http, pg=None)
         created = mcp.admin(ada, "users/create", {"email": "grace@acme.test", "name": "Grace"})
@@ -197,11 +205,11 @@ def test_without_harness_passwords_the_admin_signs_in_through_admin_link(tmp_pat
     try:
         service.start()
         assert service.ready.wait(600), said
-        backend = service.runtime.oauth.backend
+        backend = deployed_oauth(service).backend
         assert backend.state.get("passwords", "ada@acme.test") is None
         link = issue_admin_link(root, "prod", None)
         backend.set_password(link["setup_token"], "ada-chose-this-password")
-        resource = service.runtime.oauth.resource
+        resource = deployed_oauth(service).resource
         token = served.human_token(http, resource, "ada@acme.test", "ada-chose-this-password")
         assert token["access_token"]
         with pytest.raises(ValueError):
@@ -304,7 +312,7 @@ def test_the_existing_warehouse_is_introspected_provisioned_and_served(tmp_path,
     env = {
         **os.environ,
         "HOME": str(tmp_path / "home"),
-        **gh_standin.mock_cloud_environ(cloud, os.environ),
+        **gh_standin.mock_cloud_environ(cloud, dict(os.environ)),
     }
     warehouse.start(cert, key, f"postgres:{VERSIONS.postgres_major}")
     try:
@@ -376,9 +384,9 @@ def test_the_existing_warehouse_is_introspected_provisioned_and_served(tmp_path,
         try:
             service.start()
             assert service.ready.wait(600)
-            state = service.runtime.oauth.backend.state
+            state = deployed_oauth(service).backend.state
             assert wait_until(lambda: state.get("passwords", "ada@acme.test") is not None, 30)
-            resource = service.runtime.oauth.resource
+            resource = deployed_oauth(service).resource
             ada = served.human_token(http, resource, "ada@acme.test", PASSWORD)["access_token"]
             mcp = served.Served(runtime=service.runtime, http=http, pg=None)
             created = mcp.admin(ada, "users/create", {"email": "grace@acme.test", "name": "Grace"})

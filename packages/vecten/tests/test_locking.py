@@ -114,6 +114,7 @@ def _write_locked_project(root, c, record, lock_pins):
     (root / locking.RECORD_FILE).write_text(locking.record_text(record))
     for component in locking.components(c):
         roots = locking.roots(c, pins("acme==1.0"), record, component)
+        assert roots is not None, component
         stamp = locking.stamp_line(component, locking.inputs_hash(component, roots))
         (root / locking.LOCK_FILES[component]).write_text(f"{stamp}\n{lock_pins}")
 
@@ -169,6 +170,7 @@ def test_a_project_without_extensions_has_fresh_locks_with_an_empty_record(tmp_p
     (tmp_path / locking.RECORD_FILE).write_text(locking.record_text({}))
     for component in locking.components(c):
         roots = locking.roots(c, {}, {}, component)
+        assert roots is not None, component
         stamp = locking.stamp_line(component, locking.inputs_hash(component, roots))
         (tmp_path / locking.LOCK_FILES[component]).write_text(stamp + "\n")
     assert locking.lock_problems(tmp_path, c) == []

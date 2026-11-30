@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from vecten.deploy.snowflake import (
     DEPLOY_PRIVATE_KEY,
@@ -154,6 +155,7 @@ def test_a_missing_loader_key_is_generated_and_stored_as_pkcs8():
     stored = store.values[LOADER_PRIVATE_KEY]
     assert stored.startswith("-----BEGIN PRIVATE KEY-----\n")
     key = serialization.load_pem_private_key(stored.encode(), password=None)
+    assert isinstance(key, rsa.RSAPrivateKey)
     assert key.key_size == 2048
     assert public.startswith("-----BEGIN PUBLIC KEY-----\n")
     assert "PRIVATE" not in public
@@ -226,6 +228,7 @@ def test_root_carries_state_key_names_size_and_public_key(tmp_path):
         "loader_public_key",
     }
     assert all("PRIVATE" not in value for value in extra.values())
+    assert found.env is not None
     assert found.env["SNOWFLAKE_PRIVATE_KEY"] == DEPLOY_KEY
     assert DEPLOY_KEY not in repr(found)
     # Only what came from the secrets store is masked in Terraform's error output.
@@ -244,6 +247,8 @@ def test_terraform_sessions_name_the_environments_warehouse(tmp_path, monkeypatc
     if shared:
         _shared_names(monkeypatch, snowflake)
     found = snowflake_root(root, load_config(root), "prod", deploy_store())
+    assert found is not None
+    assert found.env is not None
     assert found.env["SNOWFLAKE_WAREHOUSE"] == dict(found.extra_vars)["warehouse_name"]
     assert found.env["SNOWFLAKE_WAREHOUSE"] not in found.secrets
     assert found.env["SNOWFLAKE_VALIDATE_DEFAULT_PARAMETERS"] == "false"
@@ -353,8 +358,9 @@ def test_the_destroy_message_names_the_environments_provisioner_role():
     }
     message = _destroy_message(data, provisioner_role="PROVISIONER_ACME_DEV")
     assert "the users and roles PROVISIONER_ACME_DEV created stay in Snowflake" in message
+    without_role: dict[str, str] = {}
     with pytest.raises(TypeError):
-        _destroy_message(data)
+        _destroy_message(data, **without_role)
 
 
 def test_the_root_takes_every_name_from_the_snowflake_names(tmp_path, monkeypatch):
@@ -363,6 +369,7 @@ def test_the_root_takes_every_name_from_the_snowflake_names(tmp_path, monkeypatc
     root = render_snowflake(tmp_path / "snow")
     _shared_names(monkeypatch, snowflake)
     found = snowflake_root(root, load_config(root), "prod", deploy_store())
+    assert found is not None
     extra = dict(found.extra_vars)
     assert (extra["database_name"], extra["warehouse_name"]) == ("ACME_PROD", "ACME_PROD_WH")
     assert extra["analyst_role_name"] == "ANALYST_ACME_PROD"
@@ -400,6 +407,7 @@ def test_a_thin_root_without_the_name_variables_keeps_the_fixed_names(tmp_path):
     root = render_snowflake(tmp_path / "snow")
     _drop_name_variables(root)
     found = snowflake_root(root, load_config(root), "prod", deploy_store())
+    assert found is not None
     assert set(dict(found.extra_vars)) == {
         "database_name",
         "warehouse_name",
