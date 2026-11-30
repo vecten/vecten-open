@@ -4,7 +4,7 @@ import typer
 
 from vecten.cli.context import CliContext
 from vecten.cli.runner import JsonFlag, run_command
-from vecten.knowhow import GUIDES, load_costs, load_guide
+from vecten.knowhow import GUIDES, guide_name, load_costs, load_guide
 from vecten_shared.output import ExitCode, Failure, Result
 
 VALID_SIZES = ("small", "medium", "large")
@@ -17,11 +17,12 @@ def register(app: typer.Typer) -> None:
     @app.command("guide", help="Print the entry skill, or the cloud, domain or github setup guide.")
     def guide(topic: str = typer.Argument("guide"), json_output: bool = JsonFlag) -> None:
         def run(ctx: CliContext) -> Result:
-            if topic not in GUIDES:
+            name = guide_name(topic)
+            if name is None:
                 raise Failure(
                     ExitCode.USAGE, f"unknown guide {topic!r}; one of: {', '.join(GUIDES)}"
                 )
-            text = load_guide(topic)
+            text = load_guide(name)
             return Result(data={"topic": topic, "text": text}, message=text)
 
         run_command(json_output, run)
