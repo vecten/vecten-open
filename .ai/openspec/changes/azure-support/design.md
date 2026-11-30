@@ -539,3 +539,9 @@ The maintainer's review of the stack led to these changes, each in the PR that o
   real dump name; both restore paths still await the live-check rehearsal.
 - **Estimate (#227).** Each cloud's figures carry their date, and `minimal` with one component is
   priced at the minimal VM on every cloud.
+- **Second round.** Group names carry a hash of subscription, project and environment, and
+  bootstrap re-reads a group's owner at the write; the storage lookup lists servers in the
+  environment group instead of reading the outputs blob, which the plan identity cannot; a ship
+  that lost its claim rolls nothing back, and the rollback script refuses unless the VM still
+  runs the failed release; the runbook replays each server's roles as the login it names; the
+  live checks rehearse the restore before cleanup and purge only verified vaults.
