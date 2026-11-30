@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from vecten.deploy.azure import bootstrap
-from vecten.deploy.azure.arm import Arm
+from vecten.deploy.azure.arm import Arm, ArmError
 from vecten.deploy.control import CloudBootstrap
 from vecten.deploy.guards import require_bootstrapped
 from vecten.deploy.outputs import (
@@ -59,6 +59,8 @@ ROOT_VARS = (
     ("storage_account_name", "env_account"),
     ("dns_zone_resource_group", "dns_zone_group"),
 )
+# The keys of the instances the root makes, which name its servers.
+POSTGRES_KEYS = ("state", "warehouse")
 SUBSCRIPTION_VAR = "AZURE_SUBSCRIPTION_ID"
 LOGIN_HINT = "not signed in to Azure; run `az login`, then `az account set --subscription <id>`"
 
@@ -236,19 +238,33 @@ class AzureControlPlane(AzureRuntimeProvider):
         return roots
 
     def _current_storage_gb(self) -> dict[str, int]:
-        """What each server of the stored outputs holds now. The root asks for at least that:
-        auto-grow raises a server past its tier, and the provider replaces a server asked for
-        less than it holds."""
-        outputs = self.stored_outputs()
-        if outputs is None:
-            return {}
-        arm = Arm()
+        """What each existing server holds now, which the root asks for at least: auto-grow
+        raises a server past its tier, and the provider replaces a server asked for less.
+
+        The servers are listed in the environment's group, which the plan identity reads as
+        Reader; it reads no blob but the state's, so the stored outputs are out of its reach.
+        A server's name ends in `-<key>-<last six characters of the env account>`.
+        """
+        try:
+            servers = Arm().list(
+                f"/subscriptions/{self.cloud_id('subscription')}/resourceGroups/"
+                f"{self.cloud_id('resource_group')}/providers/Microsoft.DBforPostgreSQL/"
+                "flexibleServers",
+                SERVER_API,
+            )
+        except ArmError as exc:
+            # A group not there yet holds no server whose storage there is to keep.
+            if exc.status != 404:
+                raise
+            servers = []
+        suffix = self.cloud_id("env_account")[-6:]
         sizes: dict[str, int] = {}
-        for key, instance in outputs.postgres.items():
-            server = arm.get(self._server_path(instance), SERVER_API) or {}
+        for server in servers:
+            name = str(server.get("name") or "")
             size = ((server.get("properties") or {}).get("storage") or {}).get("storageSizeGB")
-            if isinstance(size, int) and not isinstance(size, bool):
-                sizes[key] = size
+            for key in POSTGRES_KEYS:
+                if name.endswith(f"-{key}-{suffix}") and isinstance(size, int):
+                    sizes[key] = size
         return sizes
 
     def backend_config(self, env: str, root: TerraformRoot) -> dict[str, str]:
