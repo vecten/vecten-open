@@ -187,3 +187,11 @@ def test_a_lease_lost_while_held_is_reported_on_release(azure):
     # Another holder broke the lease, so the release finds another lease ID on the blob.
     azure.lease_ids[("acct", "env", "locks/main")] = "someone-else"
     assert lock.release() is False
+
+
+def test_a_lock_checked_while_held_says_so_and_one_lost_says_so_too(azure):
+    lock = _lock("ship a")
+    assert lock.acquire() and lock.check()
+    del azure.lease_ids[("acct", "env", "locks/main")]
+    assert lock.check() is False
+    assert lock.release() is False

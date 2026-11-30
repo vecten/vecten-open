@@ -38,7 +38,7 @@ from vecten.deploy.shipping import (
 )
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider.environment import EnvironmentOutputs
-from vecten_shared.storage.azure import AzureBlobStore, open_blob_store
+from vecten_shared.storage.azure import AzureBlobStore, BlobLock, open_blob_store
 
 VM_API = "2024-07-01"
 RUN_API = "2024-07-01"
@@ -134,9 +134,22 @@ def ship_script(bundle_url: str, client_id: str, commit: str) -> str:
 
 
 def rollback_script(commit: str) -> str:
-    # The agent of the release that failed its poll points `current` back at `previous`.
+    """The agent of the release that failed its poll points `current` back at `previous`, but
+    only while `current` is still that release, so a ship that lost the host to another never
+    undoes the other's."""
     release = shlex.quote(f"{RELEASES}/{commit}")
-    return f"set -eu\npython3 {release}/.vecten/ship/apply.py rollback"
+    current = shlex.quote(f"{RELEASES}/current")
+    other = shlex.quote(
+        f"vecten ship: the host runs another release than {commit}; not rolled back"
+    )
+    return "\n".join(
+        [
+            "set -eu",
+            f'[ "$(readlink -f {current})" = "$(readlink -f {release})" ] '
+            f"|| {{ echo {other} >&2; exit 3; }}",
+            f"python3 {release}/.vecten/ship/apply.py rollback",
+        ]
+    )
 
 
 def _state(command: dict | None) -> str:
@@ -264,7 +277,7 @@ def _caller() -> str:
 
 
 @contextmanager
-def host_lock(store: AzureBlobStore, host: str, purpose: str) -> Iterator[None]:
+def host_lock(store: AzureBlobStore, host: str, purpose: str) -> Iterator[BlobLock]:
     """Hold `locks/<host>` in the environment's container for one whole ship or dump, its
     health poll and any rollback included. Azure runs several commands on one VM at once
     (S4), and listing a VM's commands before creating one leaves a gap two callers share. No
@@ -286,7 +299,16 @@ def host_lock(store: AzureBlobStore, host: str, purpose: str) -> Iterator[None]:
         sleep(POLL_SECONDS * 3)
         waited += POLL_SECONDS * 3
     try:
-        yield
+        yield lock
+    except Failure as exc:
+        if lock.release():
+            raise
+        raise Failure(
+            exc.code,
+            f"{exc.message}; the lock on host {host} also lapsed meanwhile, so another run may "
+            "have started there",
+            details={**(exc.details or {}), "lock_lapsed": True},
+        ) from None
     except BaseException:
         lock.release()
         raise
@@ -311,13 +333,14 @@ def ship_host(
     """Upload `bundle`, run the agent on `host`, poll its components, roll back a failed poll;
     the orphaned service volumes the agent named. The host stays locked throughout."""
     store = open_blob_store(outputs.bucket)
-    with host_lock(store, host, f"ship of {commit[:12]}"):
-        return _ship_locked(outputs, store, host, bundle, commit, client_id)
+    with host_lock(store, host, f"ship of {commit[:12]}") as lock:
+        return _ship_locked(outputs, store, lock, host, bundle, commit, client_id)
 
 
 def _ship_locked(
     outputs: EnvironmentOutputs,
     store: AzureBlobStore,
+    lock: BlobLock,
     host: str,
     bundle: Path,
     commit: str,
@@ -341,6 +364,13 @@ def _ship_locked(
             continue
         message = f"{component} did not answer healthy at {url} within {window} s; "
         log: list[str] = []
+        if not lock.check():
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                message + f"the lock on host {host} lapsed during the poll, so another run may "
+                "have shipped there since; nothing was rolled back",
+                details={"component": component, "host": host, "url": url, "rolled_back": False},
+            )
         try:
             undo = run_command(
                 arm,
