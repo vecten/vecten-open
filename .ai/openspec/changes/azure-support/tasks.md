@@ -42,6 +42,7 @@ changelog lines. AWS and Scaleway behaviour and tests stay as they are.
   soft-deleted ones), `deploy` and `plan` identities with federated credentials, the
   conditioned RBAC Administrator (S3), the conditioned state-lease role for `plan` (S6),
   Storage Blob Data Contributor on the environment group for `deploy` and the operator, the
+  Vecten Blob Data Writer custom role (blob data actions only) in the boundary condition, the
   operator's other data roles, the DNS zone lookup (exit 3), the GitHub variables. Idempotent.
 - [ ] `ship` by managed Run Command: output blobs, polling the instance view, waiting for an
   earlier vecten command on the host, retrying while the host is not ready, rollback (S4).

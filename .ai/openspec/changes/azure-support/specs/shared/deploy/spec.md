@@ -2,7 +2,7 @@
 
 ### Requirement: Azure resources carry the environment's tags
 
-Every resource that accepts tags, of those `bootstrap` and the Terraform module create on Azure, SHALL carry the tags `vecten:project` and `vecten:env` with the project's and the environment's names, so leftovers, soft-deleted vaults among them, are found by tag. Private DNS zones and their network links SHALL carry none, because Azure drops tag names holding a colon on them, which would leave every plan unclean; they sit in the environment's tagged resource group.
+Every resource that accepts tags, of those `bootstrap` and the Terraform module declare on Azure, SHALL carry the tags `vecten:project` and `vecten:env` with the project's and the environment's names, so leftovers, soft-deleted vaults among them, are found by tag. Private DNS zones and their network links SHALL carry none, because Azure drops tag names holding a colon on them, which would leave every plan unclean; they sit in the environment's tagged resource group.
 
 #### Scenario: Leftovers found by tag
 
@@ -16,7 +16,7 @@ Every resource that accepts tags, of those `bootstrap` and the Terraform module 
 
 ### Requirement: Azure bounds what the deploy identity can grant
 
-On Azure the deploy identity's Role Based Access Control Administrator assignment on the environment's group SHALL be conditioned to the four data roles hosts need (Key Vault Secrets User and Officer, Storage Blob Data Reader and Contributor) for service principals, so CI cannot grant control or remove its Contributor or that assignment. Bootstrap writes the condition before the host identities exist, so the runbook SHALL say those roles can go to any service principal of the tenant.
+On Azure the deploy identity's Role Based Access Control Administrator assignment on the environment's group SHALL be conditioned to the four data roles hosts need (Key Vault Secrets User and Officer, Storage Blob Data Reader, bootstrap's blob writer role) for service principals, so CI cannot grant control or remove its Contributor or that assignment. Bootstrap writes the condition before the host identities exist, so the runbook SHALL say those roles can go to any service principal of the tenant.
 
 #### Scenario: Host role assigned
 
@@ -25,7 +25,7 @@ On Azure the deploy identity's Role Based Access Control Administrator assignmen
 
 #### Scenario: Wider role refused
 
-- **WHEN** the deploy identity tries to assign Owner, Contributor, Key Vault Administrator, Storage Blob Data Owner or Role Based Access Control Administrator, to assign one of the four roles to a user or a group, or to assign one outside the environment's group
+- **WHEN** the deploy identity tries to assign Owner, Contributor, Key Vault Administrator, Storage Blob Data Owner, Storage Blob Data Contributor or Role Based Access Control Administrator, to assign one of the four roles to a user or a group, or to assign one outside the environment's group
 - **THEN** Azure refuses the assignment
 
 #### Scenario: Own boundary
@@ -132,7 +132,7 @@ When `mcp` is a component and the warehouse is Postgres, the setup script SHALL 
 
 ### Requirement: Secrets and bucket prefixes are scoped per VM
 
-Each VM SHALL run under its own cloud identity. Every secret SHALL have an environment-variable-style name whose prefix picks its scope: `MCP_*` the `mcp` scope, `DEPLOY_*` the `deploy` scope, `ADMIN_*` the `admin` scope, `SETUP_*` the `setup` scope and any other name the `platform` scope, stored in the cloud secrets store as `vecten/<project>/<env>/<scope>/<NAME>`; on Scaleway that is the secret `<NAME>` at the path `/vecten/<project>/<env>/<scope>`; on Azure, which grants read per vault rather than per name prefix, each scope SHALL have a Key Vault of its own, `<prefix>-<scope>`, holding `<NAME>` with every `_` replaced by `-`, which is reversible because a secret name holds no `-`; Key Vault compares names without regard to case, so on Azure a name holding a lower-case letter or longer than 127 characters SHALL be refused naming the rule. The `setup` scope holds the database instances' admin credentials where the cloud does not manage them (Scaleway and Azure), and only the setup host reads it. The credentials this spec calls `mcp/provisioner` and `mcp/impersonator` are `MCP_PROVISIONER_PASSWORD` and `MCP_IMPERSONATOR_PASSWORD` in the `mcp` scope. The platform VM's identity SHALL read secrets in the `platform` scope only and write only the `platform/` bucket prefix; the MCP VM's identity SHALL read the `mcp` scope only, write only the `mcp/` prefix, and read the dbt DAG's build records `platform/dbt/built_commit`, `platform/dbt/build_finished_at` and `platform/dbt/built_relations.json`, and nothing else under `platform/`. On Azure each prefix rule SHALL be a role assignment on the environment's container with a condition on the blob path and on the prefix a listing request names, so a host lists only inside its own prefix. Under `minimal` the one VM SHALL hold both. No VM SHALL read the `deploy` or `admin` scope; the CI deploy identity reads and writes every scope. The setup host SHALL also create, write and read back exactly the generated credentials named in "Databases are private and set up from the VM". Bundles SHALL be written only by CI. A contract test SHALL assert the boundary on every provider.
+Each VM SHALL run under its own cloud identity. Every secret SHALL have an environment-variable-style name whose prefix picks its scope: `MCP_*` the `mcp` scope, `DEPLOY_*` the `deploy` scope, `ADMIN_*` the `admin` scope, `SETUP_*` the `setup` scope and any other name the `platform` scope, stored in the cloud secrets store as `vecten/<project>/<env>/<scope>/<NAME>`; on Scaleway that is the secret `<NAME>` at the path `/vecten/<project>/<env>/<scope>`; on Azure, which grants read per vault rather than per name prefix, each scope SHALL have a Key Vault of its own, `<prefix>-<scope>`, holding `<NAME>` with every `_` replaced by `-`, which is reversible because a secret name holds no `-`; Key Vault compares names without regard to case, so on Azure a name holding a lower-case letter or longer than 127 characters SHALL be refused naming the rule. The `setup` scope holds the database instances' admin credentials where the cloud does not manage them (Scaleway and Azure), and only the setup host reads it. The credentials this spec calls `mcp/provisioner` and `mcp/impersonator` are `MCP_PROVISIONER_PASSWORD` and `MCP_IMPERSONATOR_PASSWORD` in the `mcp` scope. The platform VM's identity SHALL read secrets in the `platform` scope only and write only the `platform/` bucket prefix; the MCP VM's identity SHALL read the `mcp` scope only, write only the `mcp/` prefix, and read the dbt DAG's build records `platform/dbt/built_commit`, `platform/dbt/build_finished_at` and `platform/dbt/built_relations.json`, and nothing else under `platform/`. On Azure each prefix rule SHALL be a role assignment on the environment's container with a condition on the blob path and on the prefix a listing request names, so a host lists only inside its own prefix; a host writes through a role `bootstrap` defines that holds blob data actions only, because Storage Blob Data Contributor also lets its holder delete the container, which no condition limits. Under `minimal` the one VM SHALL hold both. No VM SHALL read the `deploy` or `admin` scope; the CI deploy identity reads and writes every scope. The setup host SHALL also create, write and read back exactly the generated credentials named in "Databases are private and set up from the VM". Bundles SHALL be written only by CI. A contract test SHALL assert the boundary on every provider.
 
 #### Scenario: Secret name picks the scope
 
@@ -168,6 +168,11 @@ Each VM SHALL run under its own cloud identity. Every secret SHALL have an envir
 
 - **WHEN** code on an Azure MCP VM reads `platform/dbt/built_commit`, `platform/dbt/build_finished_at` and `platform/dbt/built_relations.json`, and then a run's results under `platform/dbt/runs/`
 - **THEN** the three reads succeed and the last is refused by Azure
+
+#### Scenario: Container deletion from a host on Azure
+
+- **WHEN** code on an Azure platform VM tries to delete the environment's container
+- **THEN** Azure refuses the request
 
 #### Scenario: Listing outside the host's prefix on Azure
 

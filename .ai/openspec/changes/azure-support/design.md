@@ -147,7 +147,8 @@ creates:
   - Contributor on the environment group.
   - Role Based Access Control Administrator on the environment group, constrained by an ABAC
     condition to assigning only the data-plane roles hosts need (Key Vault Secrets User and
-    Officer, Storage Blob Data Reader and Contributor) to service principals. This is the
+    Officer, Storage Blob Data Reader, and the Vecten Blob Data Writer role below) to service
+    principals. This is the
     Azure counterpart of the AWS permissions boundary.
   - Key Vault Secrets Officer on the five vaults.
   - Storage Blob Data Contributor on `tfstate`, and on the environment group, so CI can
@@ -162,12 +163,19 @@ creates:
   `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and the plan client ID as repository variables.
   No GitHub secret holds an Azure credential.
 
+**Vecten Blob Data Writer.** Bootstrap defines this custom role once per subscription: the
+blob data actions (read, write, delete, append, move) and reading the container, nothing else.
+Storage Blob Data Contributor also carries deleting and reconfiguring the container, which are
+control-plane actions no ABAC condition limits, so a host holding it could delete every other
+host's prefix with the container (found in review of the Terraform root; decided by the
+maintainer on 2026-11-30).
+
 Terraform creates one **user-assigned managed identity per host** and assigns it:
 
 | Host | Role | Scope |
 |---|---|---|
 | Every host | Key Vault Secrets User | its scope's vault |
-| Every host | Storage Blob Data Contributor | the environment container, limited by ABAC to its component prefix |
+| Every host | Vecten Blob Data Writer | the environment container, limited by ABAC to its component prefix |
 | Every host | Storage Blob Data Reader | `bundles/<host>/` |
 | MCP host | Storage Blob Data Reader | `platform/dbt/built_commit`, `build_finished_at` and `built_relations.json`, as on AWS |
 | Setup host | Key Vault Secrets User | the `setup` vault |
@@ -441,6 +449,18 @@ they change:
 - **S8.** See `spikes/S8.md`.
 - **S9.** New subscriptions have no B-series v2 VM quota. PR 7 picks VM families with quota
   or the runbook asks for B-series quota first.
+
+## Accepted differences from AWS
+
+- **Airflow's own keys.** On AWS the platform host may create the Fernet, JWT and admin
+  secrets but not rewrite them. Key Vault has no create-only right, so on Azure the platform
+  host holds Key Vault Secrets Officer on those placeholders and could rewrite them. It already
+  reads them, so a rewrite gains it nothing but breaking its own Airflow.
+- **Implicit resources.** The OS disk of each VM and the network interface of each private
+  endpoint are made by Azure, not declared, and carry no `vecten:` tags; they are found
+  through the environment's resource group.
+- **DNS records** carry no tags (record sets hold metadata, and they sit in the zone's own
+  group); Terraform's destroy removes them.
 
 ## Order of work
 
