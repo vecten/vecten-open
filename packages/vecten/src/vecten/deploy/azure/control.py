@@ -7,6 +7,8 @@ workflow's federated identity in CI, where `AZURE_SUBSCRIPTION_ID` names the sub
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import subprocess
@@ -18,12 +20,23 @@ from vecten.deploy.azure import bootstrap
 from vecten.deploy.azure.arm import Arm
 from vecten.deploy.control import CloudBootstrap
 from vecten.deploy.guards import require_bootstrapped
+from vecten.deploy.outputs import (
+    outputs_key,
+    outputs_text,
+    parse_stored_outputs,
+    save_outputs,
+    write_outputs,
+)
 from vecten.deploy.snowflake import snowflake_root
 from vecten.deploy.terraform import TerraformRoot, state_key
 from vecten.deploy.tfvars import check_tfvars, root_var_file
+from vecten_shared.azure_clients import azure_reason
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import provider_factory, register_provider, scope_for
 from vecten_shared.provider.azure import AzureRuntimeProvider, azure_secret_name
+from vecten_shared.provider.environment import EnvironmentOutputs, environment_file
+from vecten_shared.storage import open_store
+from vecten_shared.storage.azure import AzureBlobStore
 
 CLOUD_ROOT = "azure"
 STATE_CONTAINER = "tfstate"
@@ -206,24 +219,112 @@ class AzureControlPlane(AzureRuntimeProvider):
             env.update({"ARM_USE_OIDC": "true", "ARM_CLIENT_ID": client})
         return env
 
+    # --- outputs and the state account -------------------------------------------------------
+
+    def _state(self) -> AzureBlobStore:
+        return AzureBlobStore(require_bootstrapped(self.config(), self.env), STATE_CONTAINER, "")
+
+    def _state_url(self, key: str) -> str:
+        return f"az://{require_bootstrapped(self.config(), self.env)}/{STATE_CONTAINER}/{key}"
+
+    def _read(self, store: AzureBlobStore, key: str, where: str) -> bytes | None:
+        from azure.core.exceptions import AzureError
+
+        try:
+            return store.get(key)
+        except AzureError as exc:
+            raise Failure(
+                ExitCode.TOOL_FAILED, f"reading {where} failed: {azure_reason(exc)}"
+            ) from None
+
+    def outputs_location(self) -> str:
+        return self._state_url(outputs_key(self.env))
+
+    def store_outputs(self, raw: dict[str, Any]) -> EnvironmentOutputs:
+        from azure.core.exceptions import AzureError
+
+        outputs = write_outputs(self.project_root, self.env, raw)
+        # `ship` reads the hosts through `outputs()`, which must not answer from an earlier
+        # read of the file this apply replaced.
+        self._outputs = outputs
+        try:
+            self._state().put(outputs_key(self.env), outputs_text(outputs).encode("utf-8"))
+        except AzureError as exc:
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                f"writing {self.outputs_location()} failed: {azure_reason(exc)}",
+            ) from None
+        return outputs
+
+    def stored_outputs(self) -> EnvironmentOutputs | None:
+        body = self._read(self._state(), outputs_key(self.env), self.outputs_location())
+        if body is None:
+            return None
+        outputs = parse_stored_outputs(body, self.outputs_location(), self.env)
+        save_outputs(self.project_root, self.env, outputs)
+        self._outputs = outputs
+        return outputs
+
+    def forget_outputs(self) -> list[str]:
+        """Remove the environment's outputs from the state account and the project, so `ship`
+        finds no hosts to reach; returns what could not be removed and never raises."""
+        from azure.core.exceptions import AzureError
+
+        left: list[str] = []
+        try:
+            self._state().delete(outputs_key(self.env))
+        except Failure as failure:
+            left.append(f"the stored {outputs_key(self.env)} ({failure.message})")
+        except AzureError as exc:
+            left.append(f"{self.outputs_location()} ({azure_reason(exc)})")
+        path = environment_file(self.project_root, self.env)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            left.append(f"{path} ({type(exc).__name__})")
+        self._outputs = None
+        return left
+
+    def read_object(self, key: str) -> bytes | None:
+        bucket = self.outputs().bucket
+        store = open_store(bucket)
+        assert isinstance(store, AzureBlobStore)
+        return self._read(store, key, f"{bucket}/{key}")
+
+    def read_state_object(self, key: str) -> bytes | None:
+        return self._read(self._state(), key, self._state_url(key))
+
+    def state_lock(self, root: TerraformRoot) -> tuple[dict[str, Any], str, str] | None:
+        """Who holds `root`'s state, when another run does: the `azurerm` backend locks by
+        leasing the state blob and records the lock in its `terraformlockid` metadata."""
+        from azure.core.exceptions import AzureError
+
+        lock = self._state_url(root.key)
+        try:
+            found = self._state().lease(root.key)
+        except AzureError as exc:
+            raise Failure(
+                ExitCode.TOOL_FAILED, f"reading {lock} failed: {azure_reason(exc)}"
+            ) from None
+        if found is None or not found[0]:
+            return None
+        try:
+            record = json.loads(base64.b64decode(found[1].get("terraformlockid", "")))
+        except binascii.Error, ValueError:
+            record = None
+        account = require_bootstrapped(self.config(), self.env)
+        remedy = (
+            f"break the lease on {lock} (az storage blob lease break --account-name {account} "
+            f"--container-name {STATE_CONTAINER} --blob-name {root.key} --auth-mode login)"
+        )
+        return (record if isinstance(record, dict) else {}), lock, remedy
+
     # --- built in the next pull requests -------------------------------------------------------
 
     def _not_yet(self, member: str) -> NoReturn:
         raise Failure(
             ExitCode.REFUSED, f"{member} is not yet available on Azure in this vecten release"
         )
-
-    def store_outputs(self, raw: dict[str, Any]) -> Any:
-        self._not_yet("deploy")
-
-    def stored_outputs(self) -> Any:
-        self._not_yet("deploy")
-
-    def outputs_location(self) -> str:
-        self._not_yet("deploy")
-
-    def forget_outputs(self) -> list[str]:
-        self._not_yet("destroy")
 
     def check_refresh_safe(self) -> None:
         self._not_yet("deploy")
@@ -251,12 +352,6 @@ class AzureControlPlane(AzureRuntimeProvider):
 
     def admin_connection(self, outputs: Any, instance: Any) -> Any:
         self._not_yet("user add-admin")
-
-    def read_object(self, key: str) -> bytes | None:
-        self._not_yet("issues")
-
-    def read_state_object(self, key: str) -> bytes | None:
-        self._not_yet("deploy")
 
     def secret_id(self, name: str) -> str:
         return f"{self._vault_prefix()}-{scope_for(name)}/{azure_secret_name(name)}"

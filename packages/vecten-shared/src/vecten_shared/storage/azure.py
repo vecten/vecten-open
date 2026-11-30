@@ -49,6 +49,25 @@ class AzureBlobStore:
         with path.open("rb") as stream:
             self._blob(key).upload_blob(stream, overwrite=True)
 
+    def delete(self, key: str) -> None:
+        """Delete the blob; a blob already gone is not an error."""
+        from azure.core.exceptions import ResourceNotFoundError
+
+        try:
+            self._blob(key).delete_blob()
+        except ResourceNotFoundError:
+            pass
+
+    def lease(self, key: str) -> tuple[bool, dict[str, str]] | None:
+        """Whether the blob is leased, and its metadata; None when it does not exist."""
+        from azure.core.exceptions import ResourceNotFoundError
+
+        try:
+            properties = self._blob(key).get_blob_properties()
+        except ResourceNotFoundError:
+            return None
+        return properties.lease.state == "leased", dict(properties.metadata or {})
+
 
 def open_blob_store(url: str) -> AzureBlobStore:
     account, _, rest = url[len("az://") :].partition("/")

@@ -74,6 +74,9 @@ class FakeAzure(BaseAdapter):
         # status, error code and message every request answers with, when set
         self.fail: tuple[int, str, str] | None = None
         self.page_size = 2
+        # (account, container) -> leased blob names; (account, container, blob) -> metadata
+        self.leases: dict[tuple[str, str], set[str]] = {}
+        self.metadata: dict[tuple[str, str, str], dict[str, str]] = {}
         self.credential = FakeCredential()
 
     def container(self, account: str, container: str) -> dict[str, bytes]:
@@ -115,6 +118,25 @@ class FakeAzure(BaseAdapter):
             body = request.body or b""
             blobs[name] = body if isinstance(body, bytes) else body.encode()
             return _response(request, 201, headers={"ETag": '"1"', "Last-Modified": LAST_MODIFIED})
+        if request.method in ("HEAD", "DELETE") and name not in blobs:
+            # A HEAD answer has no body, so the code travels in the header alone.
+            return _response(request, 404, headers={"x-ms-error-code": "BlobNotFound"})
+        if request.method == "DELETE":
+            del blobs[name]
+            return _response(request, 202)
+        if request.method == "HEAD":
+            leased = name in self.leases.get((account, container), set())
+            headers = {
+                "ETag": '"1"',
+                "Last-Modified": LAST_MODIFIED,
+                "x-ms-blob-type": "BlockBlob",
+                "x-ms-lease-state": "leased" if leased else "available",
+                "x-ms-lease-status": "locked" if leased else "unlocked",
+                "Content-Length": str(len(blobs[name])),
+            }
+            for key, value in self.metadata.get((account, container, name), {}).items():
+                headers[f"x-ms-meta-{key}"] = value
+            return _response(request, 200, b"", headers)
         if request.method == "GET":
             if name not in blobs:
                 return _error(request, 404, "BlobNotFound")

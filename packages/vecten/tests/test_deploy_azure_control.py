@@ -257,3 +257,133 @@ def test_a_missing_root_refuses(tmp_path):
     assert (
         exc.value.code == ExitCode.CONFIG and "deploy/terraform/azure/main.tf" in exc.value.message
     )
+
+
+def _blob_fake(monkeypatch):
+    shared = Path(__file__).parents[2] / "vecten-shared" / "tests" / "azure_fakes.py"
+    name = "vecten_shared_tests_azure_fakes"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, shared)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    fake = sys.modules[name].FakeAzure().install(monkeypatch)
+    fake.container("vtsstate", "tfstate")
+    fake.container("vteenv", "env")
+    return fake
+
+
+OUTPUTS = {
+    "environment": {"value": "prod"},
+    "region": {"value": "germanywestcentral"},
+    "hosts": {
+        "value": {
+            "main": {
+                "instance_id": "/subscriptions/s/resourceGroups/g/providers"
+                "/Microsoft.Compute/virtualMachines/vm",
+                "public_ip": "203.0.113.10",
+                "components": ["platform", "mcp"],
+                "hostnames": ["airflow.data.acme.com", "mcp.data.acme.com"],
+            }
+        }
+    },
+    "setup_host": {"value": "main"},
+    "bucket": {"value": "az://vteenv/env"},
+    "secret_prefix": {"value": "kvexample0001"},
+    "postgres": {
+        "value": {
+            "state": {
+                "host": "vecten-acme-prod-state-abcdef.postgres.database.azure.com",
+                "port": 5432,
+                "databases": ["airflow", "mcp_state", "warehouse"],
+                "master_secret": "SETUP_STATE_ADMIN_PASSWORD",
+            }
+        }
+    },
+}
+
+
+def test_outputs_round_trip_through_the_state_account(tmp_path, monkeypatch):
+    fake = _blob_fake(monkeypatch)
+    plane = _project_with_root(tmp_path)
+    assert plane.stored_outputs() is None
+    stored = plane.store_outputs(OUTPUTS)
+    assert "prod/outputs.json" in fake.container("vtsstate", "tfstate")
+    assert plane.outputs_location() == "az://vtsstate/tfstate/prod/outputs.json"
+    fresh = AzureControlPlane(tmp_path, "prod")
+    assert fresh.stored_outputs() == stored
+    assert plane.forget_outputs() == []
+    assert "prod/outputs.json" not in fake.container("vtsstate", "tfstate")
+    assert AzureControlPlane(tmp_path, "prod").stored_outputs() is None
+
+
+def test_another_environments_stored_outputs_refuse(tmp_path, monkeypatch):
+    import json
+
+    fake = _blob_fake(monkeypatch)
+    other = {k: v["value"] for k, v in OUTPUTS.items()} | {"environment": "staging"}
+    fake.container("vtsstate", "tfstate")["prod/outputs.json"] = json.dumps(other).encode()
+    with pytest.raises(Failure) as exc:
+        _project_with_root(tmp_path).stored_outputs()
+    assert exc.value.code == ExitCode.TOOL_FAILED
+
+
+def test_objects_are_read_from_the_bucket_and_the_state(tmp_path, monkeypatch):
+    fake = _blob_fake(monkeypatch)
+    plane = _project_with_root(tmp_path)
+    plane.store_outputs(OUTPUTS)
+    fake.container("vteenv", "env")["platform/logs/x.log"] = b"log"
+    assert plane.read_object("platform/logs/x.log") == b"log"
+    assert plane.read_object("platform/logs/missing.log") is None
+    assert plane.read_state_object("prod/azure.tfstate") is None
+
+
+def test_a_leased_state_blob_is_a_held_lock(tmp_path, monkeypatch):
+    import base64
+    import json
+
+    fake = _blob_fake(monkeypatch)
+    plane = _project_with_root(tmp_path)
+    (root,) = plane.terraform_roots("prod", cloud_only=True)
+    assert plane.state_lock(root) is None
+    fake.container("vtsstate", "tfstate")["prod/azure.tfstate"] = b"{}"
+    assert plane.state_lock(root) is None
+    fake.leases[("vtsstate", "tfstate")] = {"prod/azure.tfstate"}
+    info = {
+        "Who": "runner@ci",
+        "Operation": "OperationTypeApply",
+        "Created": "2026-11-30T08:00:00Z",
+    }
+    fake.metadata[("vtsstate", "tfstate", "prod/azure.tfstate")] = {
+        "terraformlockid": base64.b64encode(json.dumps(info).encode()).decode()
+    }
+    record, lock, remedy = plane.state_lock(root)
+    assert record == info
+    assert lock == "az://vtsstate/tfstate/prod/azure.tfstate"
+    assert "lease" in remedy and "prod/azure.tfstate" in remedy
+
+
+def test_held_state_lock_names_the_azure_lease(tmp_path, monkeypatch):
+    from vecten.deploy.control import held_state_lock
+
+    fake = _blob_fake(monkeypatch)
+    plane = _project_with_root(tmp_path)
+    roots = plane.terraform_roots("prod", cloud_only=True)
+    fake.container("vtsstate", "tfstate")["prod/azure.tfstate"] = b"{}"
+    fake.leases[("vtsstate", "tfstate")] = {"prod/azure.tfstate"}
+    with pytest.raises(Failure) as exc:
+        held_state_lock(plane, "prod", roots)
+    assert exc.value.code == ExitCode.REFUSED
+    assert "az://vtsstate/tfstate/prod/azure.tfstate" in exc.value.message
+    assert "break" in exc.value.message
+
+
+def test_replacing_an_azure_vm_is_a_host_loss():
+    from vecten.deploy.control import HOST_ADDRESS, HOST_TYPES
+
+    assert "azurerm_linux_virtual_machine" in HOST_TYPES
+    match = HOST_ADDRESS.fullmatch(
+        'module.environment.module.host["main"].azurerm_linux_virtual_machine.this'
+    )
+    assert match and match[1] == "main"
+    assert HOST_ADDRESS.fullmatch('module.environment.module.host["platform"].aws_instance.this')

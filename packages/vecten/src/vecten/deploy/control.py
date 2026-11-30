@@ -43,6 +43,12 @@ if TYPE_CHECKING:
     from vecten_shared.provider.environment import EnvironmentOutputs, PostgresOutput
 
 SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway")
+# The VM resource each cloud module declares in its host module, and its address there.
+HOST_TYPES = ("aws_instance", "scaleway_instance_server", "azurerm_linux_virtual_machine")
+HOST_ADDRESS = re.compile(
+    r'module\.environment\.module\.host\["(main|platform|mcp)"\]\.'
+    rf"(?:{'|'.join(HOST_TYPES)})\.this"
+)
 # The module whose import registers a cloud's control-plane class as that cloud's provider.
 _CLI_PROVIDER_MODULES = {
     "aws": "vecten.deploy.aws",
@@ -460,14 +466,10 @@ def _host_volume_warnings(
     changes = terraform_plan_changes(
         terraform, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
     )
-    addresses = changed_addresses(changes, {"delete"}, ("aws_instance", "scaleway_instance_server"))
+    addresses = changed_addresses(changes, {"delete"}, HOST_TYPES)
     warnings = []
     for address in addresses:
-        match = re.fullmatch(
-            r'module\.environment\.module\.host\["(main|platform|mcp)"\]\.'
-            r"(?:aws_instance|scaleway_instance_server)\.this",
-            address,
-        )
+        match = HOST_ADDRESS.fullmatch(address)
         if not match:
             continue
         host = match[1]
@@ -676,26 +678,34 @@ def held_state_lock(plane: ControlPlane, env: str, roots: Sequence[TerraformRoot
     record still means the lock object exists.
     """
     for root in roots:
-        key = f"{root.key}.tflock"
-        body = plane.read_state_object(key)
-        if body is None:
-            continue
-        try:
-            record = json.loads(body)
-        except ValueError:
-            record = None
-        if not isinstance(record, dict):
-            record = {}
+        reader = getattr(plane, "state_lock", None)
+        if reader is not None:
+            found = reader(root)
+            if found is None:
+                continue
+            record, lock, remedy = found
+        else:
+            key = f"{root.key}.tflock"
+            body = plane.read_state_object(key)
+            if body is None:
+                continue
+            try:
+                record = json.loads(body)
+            except ValueError:
+                record = None
+            if not isinstance(record, dict):
+                record = {}
+            lock = f"s3://{plane.backend_config(env, root)['bucket']}/{key}"
+            remedy = f"delete {lock}"
         who, operation, created = (
             str(record.get(field) or "unknown") for field in ("Who", "Operation", "Created")
         )
-        lock = f"s3://{plane.backend_config(env, root)['bucket']}/{key}"
         raise Failure(
             ExitCode.REFUSED,
             f"another run holds the state lock of the {root.name} root since {created} "
             f"({who}, {operation}); nothing was snapshotted or destroyed. Wait for that run "
             f"to finish and run destroy again; if no run is active, the lock is stale: "
-            f"delete {lock}",
+            f"{remedy}",
             details={"lock": lock, "who": who, "operation": operation, "created": created},
         )
 
