@@ -16,12 +16,13 @@ PREFLIGHT_LOGS := $(SCRATCH_DIR)/preflight
 BASE =
 MARKER = docker or network
 TESTS =
+WORKFLOWS = .github/workflows
 BROWSERS =
 # The recipe names this, not MAKE itself: a recipe line naming MAKE runs even under make -n,
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync lint format comments wheels versions test e2e terraform browser images plugin preflight hooks
+.PHONY: help setup sync lint format comments wheels versions test e2e terraform browser images plugin workflows preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -78,6 +79,11 @@ images: ## Build the base images locally
 
 plugin: ## Render the plugin and docs/agent-guide.md from the skills
 	uv run vecten dev render-plugin --repo .
+
+# Not a preflight step yet: CI audits only the workflows whose findings are fixed, and the
+# default here covers them all.
+workflows: ## Security audit of GitHub workflows with zizmor (make workflows WORKFLOWS=<paths>)
+	uv run zizmor $(WORKFLOWS)
 
 hooks: ## Enable the repository's pre-commit hook in this clone
 	git config --local core.hooksPath .githooks
