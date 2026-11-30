@@ -44,6 +44,9 @@ VM_API = "2024-07-01"
 RUN_API = "2024-07-01"
 RELEASES = "/opt/vecten/releases"
 INCOMING = "/opt/vecten/incoming"
+# The ship that made the host's current release, which a retry of the same commit also sets,
+# so a rollback can tell its own release from a later ship's.
+INVOCATION_FILE = "/opt/vecten/ship-invocation"
 SERVER_API = "2024-08-01"
 RUN_TIMEOUT_SECONDS = 1800
 # Run Command honours timeouts past 90 minutes (S4); about 40 MB/s of database on the smallest
@@ -105,8 +108,9 @@ def _failed(step: str) -> str:
     return f"{{ echo {shlex.quote(f'vecten ship: {step} failed')} >&2; exit 1; }}"
 
 
-def ship_script(bundle_url: str, client_id: str, commit: str) -> str:
-    """POSIX sh, since Run Command runs its script with `sh`."""
+def ship_script(bundle_url: str, client_id: str, commit: str, invocation: str) -> str:
+    """POSIX sh, since Run Command runs its script with `sh`. Once the agent has made the
+    release current, the host records `invocation` as the ship that did."""
     release = shlex.quote(f"{RELEASES}/{commit}")
     archive = shlex.quote(f"{INCOMING}/{commit}.tar.gz")
     token_url = (
@@ -129,23 +133,27 @@ def ship_script(bundle_url: str, client_id: str, commit: str) -> str:
             f"tar -xzf {archive} -C {release} --no-same-owner || {_failed('extract')}",
             f"rm -f {archive}",
             f"python3 {release}/.vecten/ship/apply.py ship --release {release}",
+            f"printf '%s\\n' {shlex.quote(invocation)} > {shlex.quote(INVOCATION_FILE + '.new')}",
+            f"mv {shlex.quote(INVOCATION_FILE + '.new')} {shlex.quote(INVOCATION_FILE)}",
         ]
     )
 
 
-def rollback_script(commit: str) -> str:
+def rollback_script(commit: str, invocation: str) -> str:
     """The agent of the release that failed its poll points `current` back at `previous`, but
-    only while `current` is still that release, so a ship that lost the host to another never
-    undoes the other's."""
+    only while the host still runs the release this ship made, `invocation` included: a later
+    ship, even of the same commit, records its own, and its release is never undone."""
     release = shlex.quote(f"{RELEASES}/{commit}")
     current = shlex.quote(f"{RELEASES}/current")
+    marker = shlex.quote(INVOCATION_FILE)
     other = shlex.quote(
-        f"vecten ship: the host runs another release than {commit}; not rolled back"
+        f"vecten ship: the host runs another ship than {invocation}; not rolled back"
     )
     return "\n".join(
         [
             "set -eu",
             f'[ "$(readlink -f {current})" = "$(readlink -f {release})" ] '
+            f'&& [ "$(cat {marker} 2>/dev/null)" = {shlex.quote(invocation)} ] '
             f"|| {{ echo {other} >&2; exit 3; }}",
             f"python3 {release}/.vecten/ship/apply.py rollback",
         ]
@@ -351,7 +359,9 @@ def _ship_locked(
     first = first_ship(store, host, commit)
     store.put_file(bundle_key(host, commit), bundle)
     prefix = target.components[0]
-    script = ship_script(store.blob_url(bundle_key(host, commit)), client_id, commit)
+    # Names this ship on the host, so its rollback can tell it from a later ship of the commit.
+    invocation = secrets.token_hex(8)
+    script = ship_script(store.blob_url(bundle_key(host, commit)), client_id, commit, invocation)
     run = run_command(
         arm, store, target.instance_id, outputs.region, client_id, prefix, f"ship-{host}", script
     )
@@ -380,7 +390,7 @@ def _ship_locked(
                 client_id,
                 prefix,
                 f"rollback-{host}",
-                rollback_script(commit),
+                rollback_script(commit, invocation),
             )
         except Failure as exc:
             # The poll failure is what the operator acts on; the rollback's own failure is

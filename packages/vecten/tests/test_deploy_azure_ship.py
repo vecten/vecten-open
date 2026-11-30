@@ -154,7 +154,7 @@ def test_an_earlier_vecten_command_still_running_is_waited_for(fakes, monkeypatc
 
 def test_the_ship_script_fetches_the_bundle_with_the_hosts_identity():
     script = ship.ship_script(
-        "https://vteenv.blob.core.windows.net/env/bundles/main/c.tar.gz", CLIENT, COMMIT
+        "https://vteenv.blob.core.windows.net/env/bundles/main/c.tar.gz", CLIENT, COMMIT, "inv1"
     )
     assert "cloud-init status --wait" in script
     assert (
@@ -660,7 +660,10 @@ def test_the_bundle_download_is_retried_while_the_vms_role_reaches_blob(tmp_path
         f'cp {archive} "$out"\n'
     )
     (bin_dir / "curl").chmod(0o755)
-    script = ship.ship_script("https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT)
+    monkeypatch.setattr(ship, "INVOCATION_FILE", str(tmp_path / "ship-invocation"))
+    script = ship.ship_script(
+        "https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT, "inv1"
+    )
     done = subprocess.run(
         ["sh", "-c", script],
         capture_output=True,
@@ -669,6 +672,7 @@ def test_the_bundle_download_is_retried_while_the_vms_role_reaches_blob(tmp_path
     )
     assert done.returncode == 0, done.stderr
     assert "agent ran" in done.stdout and state.read_text().strip() == "3"
+    assert (tmp_path / "ship-invocation").read_text() == "inv1\n"
 
 
 def test_a_download_that_never_succeeds_fails_naming_the_step(tmp_path, monkeypatch):
@@ -683,7 +687,10 @@ def test_a_download_that_never_succeeds_fails_naming_the_step(tmp_path, monkeypa
     bin_dir.mkdir()
     (bin_dir / "curl").write_text("#!/bin/sh\nexit 22\n")
     (bin_dir / "curl").chmod(0o755)
-    script = ship.ship_script("https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT)
+    monkeypatch.setattr(ship, "INVOCATION_FILE", str(tmp_path / "ship-invocation"))
+    script = ship.ship_script(
+        "https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT, "inv1"
+    )
     done = subprocess.run(
         ["sh", "-c", script],
         capture_output=True,
@@ -726,24 +733,56 @@ def test_a_ship_that_lost_the_host_during_its_poll_never_rolls_back_the_next_one
     assert LOCK not in data.lease_ids
 
 
-@pytest.mark.parametrize("current_is_ours", [True, False])
-def test_the_rollback_runs_only_while_the_host_runs_the_failed_release(
-    tmp_path, monkeypatch, current_is_ours
+@pytest.mark.parametrize(
+    ("current", "recorded", "rolls_back"),
+    [
+        (COMMIT, "inv-a", True),
+        ("b" * 40, "inv-b", False),
+        # A retry of the same commit after A's last lease check records its own invocation.
+        (COMMIT, "inv-b", False),
+        (COMMIT, None, False),
+    ],
+)
+def test_the_rollback_runs_only_while_the_host_runs_this_ships_release(
+    tmp_path, monkeypatch, current, recorded, rolls_back
 ):
     import os
     import subprocess
 
     releases = tmp_path / "releases"
+    marker = tmp_path / "ship-invocation"
     monkeypatch.setattr(ship, "RELEASES", str(releases))
+    monkeypatch.setattr(ship, "INVOCATION_FILE", str(marker))
     for commit in (COMMIT, "b" * 40):
         agent = releases / commit / ".vecten" / "ship" / "apply.py"
         agent.parent.mkdir(parents=True)
         agent.write_text(f"print('rolled back from {commit[:4]}')\n")
-    (releases / "current").symlink_to(releases / (COMMIT if current_is_ours else "b" * 40))
+    (releases / "current").symlink_to(releases / current)
+    if recorded:
+        marker.write_text(recorded + "\n")
     done = subprocess.run(
-        ["sh", "-c", ship.rollback_script(COMMIT)], capture_output=True, text=True, env=os.environ
+        ["sh", "-c", ship.rollback_script(COMMIT, "inv-a")],
+        capture_output=True,
+        text=True,
+        env=os.environ,
     )
-    if current_is_ours:
+    if rolls_back:
         assert done.returncode == 0 and f"rolled back from {COMMIT[:4]}" in done.stdout
     else:
-        assert done.returncode == 3 and "another release" in done.stderr and done.stdout == ""
+        assert done.returncode == 3 and "another ship" in done.stderr and done.stdout == ""
+
+
+def test_a_successful_ship_records_its_invocation_and_its_rollback_names_the_same(
+    fakes, monkeypatch, tmp_path
+):
+    arm, data = fakes
+    seen = vm_runs(arm, data)
+    monkeypatch.setattr(ship, "poll", lambda url, window, healthy: False)
+    bundle = tmp_path / "main.tar.gz"
+    bundle.write_bytes(b"bundle")
+    with pytest.raises(Failure):
+        ship.ship_host(_outputs(), "main", bundle, COMMIT, CLIENT)
+    ship_run, rollback = (body["properties"]["source"]["script"] for body in seen)
+    recorded = [ln for ln in ship_run.splitlines() if ln.startswith("printf")]
+    (invocation,) = [ln.split()[2] for ln in recorded]
+    assert f"= {invocation} ]" in rollback and "apply.py rollback" in rollback
