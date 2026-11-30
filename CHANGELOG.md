@@ -9,6 +9,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - Each release gets a GitHub Release page with its changelog section, the install command and
   the image references. Release candidates get none.
+- The runtime packages run on Azure: secrets come from Key Vault, one vault per secret scope,
+  and the dbt artifacts and the built commit go through an object store that speaks Azure
+  Blob Storage as well as S3. Deploying to Azure is still to come in this release.
 
 ## [0.1.2] - 2026-11-26
 
