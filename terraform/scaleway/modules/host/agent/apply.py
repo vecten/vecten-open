@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING
 
 # Annotations stay strings under the future import, so 3.10 syntax in them runs on 3.9.
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
 
     Run = Callable[..., subprocess.CompletedProcess[str]]
     Http = Callable[..., tuple[int, bytes]]
@@ -221,7 +221,7 @@ class AgentError(Exception):
     reported apart.
     """
 
-    def __init__(self, message: str, log: tuple[str, ...] = ()):
+    def __init__(self, message: str, log: Sequence[str] = ()):
         super().__init__(message)
         self.log = tuple(log)
 
@@ -269,12 +269,15 @@ def _privileged_request(
     method: str, url: str, headers: dict[str, str], body: bytes | None
 ) -> tuple[int, bytes]:
     parts = urllib.parse.urlsplit(url)
+    hostname = parts.hostname
+    if hostname is None:
+        raise ValueError("a privileged request needs a URL with a host")
     target = parts.path + (f"?{parts.query}" if parts.query else "")
     ports = list(PRIVILEGED_PORTS)
     for attempt in range(1, PRIVILEGED_PORT_ATTEMPTS + 1):
         port = ports[secrets.randbelow(len(ports))]
         connection = http_client.HTTPConnection(
-            parts.hostname,
+            hostname,
             parts.port or 80,
             timeout=HTTP_TIMEOUT_SECONDS,
             source_address=("", port),
@@ -1131,7 +1134,8 @@ def resolve(hostname: str) -> list[str]:
         infos = socket.getaddrinfo(hostname, 80, proto=socket.IPPROTO_TCP)
     except (socket.gaierror, UnicodeError):
         return []
-    return sorted({info[4][0] for info in infos})
+    # A TCP lookup yields IPv4 and IPv6 socket addresses only, whose first item is the address.
+    return sorted({address for *_, (address, *_) in infos if isinstance(address, str)})
 
 
 def _await_dns(hostname: str, address: str, sleep: Callable, resolve: Callable) -> None:
