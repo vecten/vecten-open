@@ -161,3 +161,29 @@ def test_blob_put_file_uploads_the_file(azure, tmp_path):
     src.write_bytes(b'{"ok": true}')
     open_store("az://acct/env/platform/").put_file("dbt/r.json", src)
     assert azure.container("acct", "env") == {"platform/dbt/r.json": b'{"ok": true}'}
+
+
+def _lock(holder: str):
+    from vecten_shared.storage.azure import AzureBlobStore
+
+    return AzureBlobStore("acct", "env", "").exclusive("locks/main", 60, {"holder": holder})
+
+
+def test_a_blob_lock_is_held_by_one_holder_at_a_time(azure):
+    first, second = _lock("ship a"), _lock("ship b")
+    assert first.acquire()
+    assert not second.acquire()
+    assert second.holder() == {"holder": "ship a"}
+    assert first.release()
+    assert second.acquire()
+    assert second.holder() == {"holder": "ship b"}
+    assert second.release()
+    assert azure.lease_ids == {}
+
+
+def test_a_lease_lost_while_held_is_reported_on_release(azure):
+    lock = _lock("ship a")
+    assert lock.acquire()
+    # Another holder broke the lease, so the release finds another lease ID on the blob.
+    azure.lease_ids[("acct", "env", "locks/main")] = "someone-else"
+    assert lock.release() is False

@@ -556,3 +556,143 @@ def test_dump_links_take_https_only(dumping):
     dumps(_standard(), now, paths)
     urls = json.loads(seen[0]["properties"]["protectedParameters"][0]["value"])
     assert all("spr=https" in url for url in urls.values())
+
+
+# One ship or dump per host at a time: a lease on locks/<host>, held through the poll and rollback
+
+LOCK = ("vteenv", "env", "locks/main")
+
+
+def test_a_host_another_run_holds_is_waited_for_then_refused_untouched(fakes, tmp_path):
+    arm, data = fakes
+    seen = vm_runs(arm, data)
+    other = AzureBlobStore("vteenv", "env", "").exclusive(
+        "locks/main",
+        60,
+        {"holder": "ship of abc by workflow run 7", "since": "2026-11-30T09:00:00Z"},
+    )
+    assert other.acquire()
+    bundle = tmp_path / "main.tar.gz"
+    bundle.write_bytes(b"bundle")
+    with pytest.raises(Failure) as exc:
+        ship.ship_host(_outputs(), "main", bundle, COMMIT, CLIENT)
+    assert exc.value.code == ExitCode.TOOL_FAILED
+    assert "ship of abc by workflow run 7" in exc.value.message
+    assert seen == []
+    assert f"bundles/main/{COMMIT}.tar.gz" not in data.container("vteenv", "env")
+    assert other.release()
+
+
+def test_the_host_stays_locked_through_the_poll_and_the_rollback(fakes, monkeypatch, tmp_path):
+    arm, data = fakes
+    held_at = []
+    finish = None
+
+    def runs(path, body):
+        held_at.append(("command", LOCK in data.lease_ids))
+        finish(path, body)
+
+    vm_runs(arm, data)
+    finish, arm.on_run_command = arm.on_run_command, runs
+
+    def poll(url, window, healthy):
+        held_at.append(("poll", LOCK in data.lease_ids))
+        return False
+
+    monkeypatch.setattr(ship, "poll", poll)
+    bundle = tmp_path / "main.tar.gz"
+    bundle.write_bytes(b"bundle")
+    with pytest.raises(Failure) as exc:
+        ship.ship_host(_outputs(), "main", bundle, COMMIT, CLIENT)
+    assert exc.value.details["rolled_back"] is True
+    assert held_at == [("command", True), ("poll", True), ("command", True)]
+    assert LOCK not in data.lease_ids
+
+
+def test_the_final_dump_holds_the_setup_host(dumping):
+    arm, data, seen, now, paths = dumping
+    original = arm.on_run_command
+    held = []
+
+    def dumps_on_vm(path, body):
+        held.append(LOCK in data.lease_ids)
+        original(path, body)
+
+    arm.on_run_command = dumps_on_vm
+    dumps(_standard(), now, paths)
+    assert held == [True] and LOCK not in data.lease_ids
+
+
+def test_two_commands_of_one_label_in_one_second_get_their_own_names(fakes, monkeypatch):
+    arm, data = fakes
+    vm_runs(arm, data)
+    monkeypatch.setattr(ship.time, "time", lambda: 1796026925.0)
+    run()
+    run()
+    created = [
+        path
+        for method, path, body in arm.calls
+        if method == "PUT" and "/runcommands/" in path.lower()
+    ]
+    assert len(created) == 2 and created[0] != created[1]
+
+
+def test_the_bundle_download_is_retried_while_the_vms_role_reaches_blob(tmp_path, monkeypatch):
+    import io
+    import os
+    import subprocess
+    import tarfile
+
+    monkeypatch.setattr(ship, "RELEASES", str(tmp_path / "releases"))
+    monkeypatch.setattr(ship, "INCOMING", str(tmp_path / "incoming"))
+    monkeypatch.setattr(ship, "DOWNLOAD_RETRY_SECONDS", 0)
+    archive = tmp_path / "bundle.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        agent = b"import sys; print('agent ran', sys.argv[1:])\n"
+        info = tarfile.TarInfo(".vecten/ship/apply.py")
+        info.size = len(agent)
+        tar.addfile(info, io.BytesIO(agent))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    state = tmp_path / "downloads"
+    # Instance metadata answers at once; Blob refuses the first two downloads with 403.
+    (bin_dir / "curl").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *Metadata:true*) echo \'{"access_token": "t"}\'; exit 0;; esac\n'
+        f'n=$(cat {state} 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > {state}\n'
+        '[ "$n" -ge 3 ] || exit 22\n'
+        'while [ "$#" -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+        f'cp {archive} "$out"\n'
+    )
+    (bin_dir / "curl").chmod(0o755)
+    script = ship.ship_script("https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT)
+    done = subprocess.run(
+        ["sh", "-c", script],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+    assert done.returncode == 0, done.stderr
+    assert "agent ran" in done.stdout and state.read_text().strip() == "3"
+
+
+def test_a_download_that_never_succeeds_fails_naming_the_step(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    monkeypatch.setattr(ship, "RELEASES", str(tmp_path / "releases"))
+    monkeypatch.setattr(ship, "INCOMING", str(tmp_path / "incoming"))
+    monkeypatch.setattr(ship, "DOWNLOAD_RETRY_SECONDS", 0)
+    monkeypatch.setattr(ship, "DOWNLOAD_ATTEMPTS", 3)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text("#!/bin/sh\nexit 22\n")
+    (bin_dir / "curl").chmod(0o755)
+    script = ship.ship_script("https://vteenv.blob.core.windows.net/env/b.tar.gz", CLIENT, COMMIT)
+    done = subprocess.run(
+        ["sh", "-c", script],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+    assert done.returncode == 1 and "vecten ship: download failed" in done.stderr
