@@ -7,13 +7,14 @@ For the person who runs `vecten deploy`: what an environment on Azure is made of
 An Azure environment runs the project in one subscription, in two resource groups. The
 environment group holds a virtual machine per component (one for both under the `minimal`
 profile), each with a managed identity of its own; Azure Database for PostgreSQL flexible
-servers reached through private endpoints; a Key Vault per secret scope; a storage account for
-bundles, artifacts and logs; and `airflow.<domain>` and `mcp.<domain>` in Azure DNS with Let's
+servers reached through private endpoints; a Key Vault per secret scope (the prefix of a secret's
+name picks its scope: `platform`, `mcp`, `setup`, `admin` or `deploy`); a storage account for
+the bundles each ship delivers, dbt's artifacts and Airflow's logs; and `airflow.<domain>` and `mcp.<domain>` in Azure DNS with Let's
 Encrypt certificates. The state group holds the Terraform state account, a backups account for
 the final dumps `vecten destroy` takes, and the two identities GitHub Actions signs in as.
 
-GitHub Actions runs Terraform and ships the project as on AWS, signing in through federated
-credentials: each job asks GitHub for an OIDC token, and `vecten` and Terraform exchange a fresh
+GitHub Actions runs Terraform and ships the project, putting each commit's code and settings on
+the VMs and restarting the stack there, signing in through federated credentials: each job asks GitHub for an OIDC token, and `vecten` and Terraform exchange a fresh
 one for every Azure token they need, so no Azure credential is stored in GitHub and a run
 longer than an hour keeps its access. `vecten ship` reaches each VM through managed Run Command,
 and each VM signs its own calls to Key Vault and Blob Storage as its managed identity.
@@ -22,7 +23,8 @@ and each VM signs its own calls to Key Vault and Blob Storage as its managed ide
 
 Use a subscription that holds this project and nothing else. The identity GitHub Actions deploys
 with is Contributor on the environment's resource group and may grant the hosts' data roles
-there, so keep other workloads out of reach by keeping them out of the subscription.
+there (Key Vault Secrets User and Officer, Storage Blob Data Reader and the blob writer role
+below), so keep other workloads out of reach by keeping them out of the subscription.
 
 You need Owner on the subscription, an Azure DNS zone for the domain in the same subscription,
 the Azure CLI `az` signed in with `az login` and set to that subscription, and the GitHub CLI
@@ -31,9 +33,10 @@ one environment of any size. `vecten next` offers each step when it is due; in o
 
 ## Steps
 
-1. `vecten init --deploy` renders the deploy layer from the deploy answers:
+1. `vecten init --deploy` renders the deploy layer from the deploy answers (cloud, region,
+   domain, size and profile; the region defaults to `germanywestcentral`):
    `deploy/envs/prod.tfvars`, the Terraform root `deploy/terraform/azure`, which references the
-   module in this repository's `terraform/azure` at the release's tag, and the workflows.
+   module in the Vecten Open repository's `terraform/azure` at the installed release's tag, and the workflows.
 2. `vecten github init` creates the GitHub repository and pushes.
 3. `vecten bootstrap --env prod`, with your own Azure login, registers the resource providers
    and creates the two resource groups, the state and backups accounts, a Key Vault per secret
@@ -42,16 +45,17 @@ one environment of any size. `vecten next` offers each step when it is due; in o
    variables. It finds the DNS zone in the subscription itself and refuses when the
    subscription holds none. It also gives you the data roles an operator needs, since Owner
    reads neither Key Vault secrets nor blobs.
-4. `vecten secret set <NAME> --env prod --from-local` copies each secret the connectors read
-   from `.env` to Key Vault.
+4. `vecten secret set <NAME> --env prod --from-local` copies each secret the
+   [connectors](connectors.md) read from the project's `.env` to Key Vault.
 5. `vecten github push` commits and pushes, because CI deploys what GitHub holds.
 6. `vecten deploy --env prod` dispatches the apply workflow from the laptop and follows it; the
    workflow runs Terraform, sets each server's admin password from Key Vault and ships every
    host.
 
-`vecten user add-admin <firstname> --env prod` reaches the warehouse over the servers' public
-endpoint, which is open only while `database_public_cidrs` in the tfvars lists the addresses
-you connect from. `vecten destroy --env prod` first takes a `pg_dump` of every database, and the
+`vecten user add-admin <firstname> --env prod` creates a warehouse login for a person who
+administers it. It reaches the warehouse over the servers' public endpoint, which is closed by
+default and opens at the next deploy once `database_public_cidrs` in the tfvars lists the
+addresses you connect from. `vecten destroy --env prod` first takes a `pg_dump` of every database, and the
 roles of every server, into the backups account, which outlives the environment; flexible
 servers offer no deletion protection, and Azure keeps a deleted server's backups only days. The
 rendered project's `docs/runbook.md` covers what bootstrap creates, secrets, shipping, the
