@@ -548,6 +548,7 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     for guid, label in ((BLOB_CONTRIBUTOR, "backups"), (BLOB_DELEGATOR, "backups delegation")):
         b.assign(backups_account_path, guid, t.operator_id, t.operator_type, f"operator: {label}")
 
+    suffix = t.env.upper().replace("-", "_")
     cloud_ids = {
         "subscription": t.subscription,
         "tenant": t.tenant,
@@ -565,11 +566,17 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     return Prepared(
         state_bucket=state_account,
         cloud_ids=cloud_ids,
-        environment_variables={"AZURE_CLIENT_ID": deploy["client"]},
+        environment_variables={
+            "VECTEN_AZURE_CLIENT_ID": deploy["client"],
+            "VECTEN_AZURE_TENANT_ID": t.tenant,
+            "VECTEN_AZURE_SUBSCRIPTION_ID": t.subscription,
+        },
+        # The plan job declares no environment, so it reads repository variables, one name
+        # per environment so a second bootstrap leaves the first's alone.
         repository_variables={
-            "AZURE_TENANT_ID": t.tenant,
-            "AZURE_SUBSCRIPTION_ID": t.subscription,
-            "AZURE_PLAN_CLIENT_ID": plan["client"],
+            f"VECTEN_AZURE_PLAN_CLIENT_ID_{suffix}": plan["client"],
+            f"VECTEN_AZURE_TENANT_ID_{suffix}": t.tenant,
+            f"VECTEN_AZURE_SUBSCRIPTION_ID_{suffix}": t.subscription,
         },
         report={
             "created": b.ledger.created,
