@@ -92,6 +92,10 @@ def test_render_layout(tmp_path, params):
     aws_deploy = params.render_deploy and params.cloud == "aws"
     assert ("## AWS deployment" in runbook) is aws_deploy
     assert ("aws " in runbook) is aws_deploy
+    azure_deploy = params.render_deploy and params.cloud == "azure"
+    assert ("## Azure deployment" in runbook) is azure_deploy
+    assert ("VECTEN_AZURE_CLIENT_ID" in runbook) is azure_deploy
+    assert ("az postgres flexible-server" in runbook) is azure_deploy
     assert ("### Protect the deploy environment" in runbook) is params.render_deploy
     assert ("### One queue per environment" in runbook) is params.render_deploy
     served = "the MCP reads only the `core` and `marts` schemas" in runbook
@@ -137,7 +141,7 @@ def test_render_layout(tmp_path, params):
         and params.profile == "standard"
     )
     flat = " ".join(runbook.split())
-    assert ("restore `state` as well, from the final snapshot" in flat) is restore_state
+    assert ("restore `state` as well, from the final" in flat) is restore_state
     if aws_deploy and managed_warehouse:
         # The log prefix lives on the instance holding warehouse: `state` under minimal.
         holder = "state" if params.profile == "minimal" else "warehouse"
@@ -380,7 +384,9 @@ def test_snowflake_root_takes_the_provider_from_the_environment_and_names_by_var
     ):
         assert re.search(rf"^\s*{name}\s*=\s*var\.{name}\s*$", main, re.M), name
         assert f'variable "{name}"' in (root / "variables.tf").read_text(), name
-    assert 'backend "s3"' in (root / "backend.tf").read_text()
+    # The Snowflake root keeps its state beside the cloud root's, in the same backend.
+    backend = 'backend "azurerm"' if params.cloud == "azure" else 'backend "s3"'
+    assert backend in (root / "backend.tf").read_text()
 
 
 @pytest.mark.parametrize("params", [p for p in MATRIX if p.render_deploy], ids=label)

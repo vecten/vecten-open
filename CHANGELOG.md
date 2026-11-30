@@ -33,6 +33,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   Flexible Servers behind private endpoints with an opt-in public endpoint, a Blob container
   with per-host prefix rules, and DNS records in Azure DNS. Deploying to Azure is still to come
   in this release.
+- Azure is a cloud choice for `vecten init`, `answer` and `next`: a project renders the thin
+  `deploy/terraform/azure` root with Terraform's `azurerm` state backend, workflows that sign in
+  to Azure with the job's OIDC token and hold no Azure secret, and an Azure section in
+  `docs/runbook.md`, from what bootstrap creates to restoring a server from its final dump.
 
 ## [0.1.2] - 2026-11-26
 
