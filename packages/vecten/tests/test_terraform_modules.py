@@ -992,3 +992,10 @@ def test_azure_vm_login_key_has_no_private_half():
     for path in AZURE.rglob("*"):
         if path.is_file() and ".terraform" not in path.parts:
             assert "PRIVATE KEY" not in path.read_text(errors="ignore"), path
+
+
+def test_azure_placeholder_secrets_keep_what_vms_write():
+    code = (AZURE / "secrets.tf").read_text()
+    (body,) = _blocks(code, 'resource "azurerm_key_vault_secret" "shell"')
+    assert re.search(r"ignore_changes\s*=\s*\[content_type, tags\]", body)
+    assert 'content_type     = "vecten/unset"' in body

@@ -9,6 +9,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - Each release gets a GitHub Release page with its changelog section, the install command and
   the image references. Release candidates get none.
+- A Terraform root for Azure, `terraform/azure`: VMs with their own managed identities, Postgres
+  Flexible Servers behind private endpoints with an opt-in public endpoint, a Blob container
+  with per-host prefix rules, and DNS records in Azure DNS. Deploying to Azure is still to come
+  in this release.
 
 ## [0.1.2] - 2026-11-26
 

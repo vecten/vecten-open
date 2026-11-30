@@ -48,3 +48,45 @@ resource "terraform_data" "admin_instance" {
 
   triggers_replace = module.postgres[each.key].id
 }
+
+locals {
+  # The names the VMs write. Each gets a placeholder secret here, because a role assignment on
+  # one secret needs that secret to exist; the same rule as the other clouds' modules decides
+  # which exist. The VM agent reads the placeholder's content type as "not yet generated".
+  generated_secrets = concat(
+    local.has_platform ? ["platform/AIRFLOW_DB_PASSWORD"] : [],
+    local.managed_warehouse ? ["platform/LOADER_PASSWORD"] : [],
+    local.has_mcp ? ["mcp/MCP_STATE_DB_PASSWORD", "mcp/MCP_GATE_DB_PASSWORD"] : [],
+    local.has_mcp && local.managed_warehouse ? ["mcp/MCP_PROVISIONER_PASSWORD", "mcp/MCP_IMPERSONATOR_PASSWORD"] : [],
+  )
+  airflow_app_secrets = local.has_platform ? [
+    "platform/AIRFLOW_FERNET_KEY",
+    "platform/AIRFLOW_API_SECRET_KEY",
+    "platform/AIRFLOW_JWT_SECRET",
+    "platform/AIRFLOW_ADMIN_PASSWORD",
+    "platform/AIRFLOW_BASIC_AUTH_PASSWORD",
+  ] : []
+  rotated_secrets = local.has_mcp ? ["mcp/MCP_SIGNING_KEY", "mcp/MCP_IMPERSONATOR_PASSWORD"] : []
+  shell_secrets = {
+    for n in distinct(concat(local.generated_secrets, local.airflow_app_secrets, local.rotated_secrets)) : n => {
+      scope = split("/", n)[0]
+      name  = replace(split("/", n)[1], "_", "-")
+    }
+  }
+}
+
+resource "azurerm_key_vault_secret" "shell" {
+  for_each = local.shell_secrets
+
+  name             = each.value.name
+  key_vault_id     = data.azurerm_key_vault.scope[each.value.scope].id
+  content_type     = "vecten/unset"
+  value_wo         = "unset"
+  value_wo_version = 1
+  tags             = local.tags
+
+  # A VM's first write adds a version without this content type; Terraform must not undo it.
+  lifecycle {
+    ignore_changes = [content_type, tags]
+  }
+}
