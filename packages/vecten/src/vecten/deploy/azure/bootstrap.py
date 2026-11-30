@@ -558,7 +558,7 @@ def prepare(arm: Arm, target: Target) -> Prepared:
         "env_account": env_account,
         "vault_prefix": vault_prefix,
         "dns_zone_group": dns_group,
-        "writer_role": b.role_id(writer),
+        "writer_role": writer,
         "deploy_client": deploy["client"],
         "plan_client": plan["client"],
     }

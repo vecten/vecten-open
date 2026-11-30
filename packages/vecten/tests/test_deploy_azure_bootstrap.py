@@ -276,7 +276,7 @@ def test_cloud_ids_record_the_names_terraform_takes(arm):
         "env_account": azure_account_name(SUB, "acme", "prod", "env"),
         "vault_prefix": VAULTS,
         "dns_zone_group": "dns",
-        "writer_role": role(azure_writer_role_id(SUB)),
+        "writer_role": azure_writer_role_id(SUB),
         "deploy_client": "client-vecten-acme-prod-deploy",
         "plan_client": "client-vecten-acme-prod-plan",
     }
@@ -423,3 +423,15 @@ def test_covers_matches_list_elements_by_content():
     assert bootstrap._covers(returned, desired)
     assert not bootstrap._covers([{"actions": ["a"], "dataActions": ["x"]}], desired)
     assert not bootstrap._covers(returned + returned, desired)
+
+
+def test_cloud_ids_are_facts_vecten_toml_accepts(arm):
+    from vecten_shared.config import VectenConfig
+
+    result = run()
+    raw = {
+        "users": 3,
+        "project": {"name": "acme", "scaffold_version": "0.1.0"},
+        "environments": {"prod": {"cloud_ids": result.cloud_ids}},
+    }
+    VectenConfig.model_validate(raw)
