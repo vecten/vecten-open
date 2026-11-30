@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -139,7 +139,7 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
 
 
 @contextmanager
-def _environ(values: dict[str, str]) -> Iterator[None]:
+def _environ(values: dict[str, str]) -> Generator[None]:
     saved = {name: os.environ.get(name) for name in values}
     os.environ.update(values)
     try:

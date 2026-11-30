@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import urllib.error
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -102,7 +103,9 @@ def test_a_mention_is_not_a_declaration(body):
 
 
 def http_error(code):
-    return urllib.error.HTTPError("https://api.github.com/x", code, "error", {}, io.BytesIO(b"{}"))
+    return urllib.error.HTTPError(
+        "https://api.github.com/x", code, "error", Message(), io.BytesIO(b"{}")
+    )
 
 
 def pull(number, body, commit, base=BRANCH, merged=True):
