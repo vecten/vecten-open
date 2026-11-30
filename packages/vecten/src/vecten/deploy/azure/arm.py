@@ -143,8 +143,14 @@ class Arm:
             self._check("DELETE", path, response)
 
     def put(self, path: str, api_version: str, body: Any) -> dict:
-        response = self._send("PUT", MANAGEMENT + path, api_version, body)
-        doc = self._check("PUT", path, response)
+        return self._write("PUT", path, api_version, body)
+
+    def patch(self, path: str, api_version: str, body: Any) -> dict:
+        return self._write("PATCH", path, api_version, body)
+
+    def _write(self, method: str, path: str, api_version: str, body: Any) -> dict:
+        response = self._send(method, MANAGEMENT + path, api_version, body)
+        doc = self._check(method, path, response)
         operation = response.headers.get("Azure-AsyncOperation")
         location = response.headers.get("Location")
         finished = response.status_code != 202 and self._state(doc) in TERMINAL
@@ -153,18 +159,19 @@ class Arm:
             # Managed Identity answers a create with a Location naming the resource itself.
             if self._state(doc) != "succeeded":
                 raise ArmError(
-                    "PUT", resource_type(path), response.status_code, self._state(doc).title()
+                    method, resource_type(path), response.status_code, self._state(doc).title()
                 )
             return doc or {}
         if operation or (response.status_code == 202 and location):
             self._wait(
+                method,
                 path,
                 operation and urljoin(MANAGEMENT, operation),
                 location and urljoin(MANAGEMENT, location),
                 response,
             )
         else:
-            self._wait_resource(path, api_version, response)
+            self._wait_resource(method, path, api_version, response)
         return self.get(path, api_version) or {}
 
     @staticmethod
@@ -175,11 +182,12 @@ class Arm:
                 return state.lower()
         return "succeeded"
 
-    def _pause(self, response: Any, started: float, path: str) -> None:
+    def _pause(self, method: str, response: Any, started: float, path: str) -> None:
         if time.monotonic() - started > self._timeout:
             raise Failure(
                 ExitCode.TOOL_FAILED,
-                f"Azure PUT {resource_type(path)} did not finish within {int(self._timeout)} s",
+                f"Azure {method} {resource_type(path)} did not finish within "
+                f"{int(self._timeout)} s",
             )
         try:
             delay = float(response.headers.get("Retry-After", self._poll_seconds))
@@ -187,34 +195,36 @@ class Arm:
             delay = self._poll_seconds
         self._sleep(delay)
 
-    def _wait(self, path: str, operation: str | None, location: str | None, response: Any) -> None:
+    def _wait(
+        self, method: str, path: str, operation: str | None, location: str | None, response: Any
+    ) -> None:
         started = time.monotonic()
         while True:
-            self._pause(response, started, path)
+            self._pause(method, response, started, path)
             if operation:
                 response = self._send("GET", operation, None)
-                doc = self._check("PUT", path, response) or {}
+                doc = self._check(method, path, response) or {}
                 status = str(doc.get("status", "")).lower()
                 if status == "succeeded":
                     return
                 if status in TERMINAL:
                     code = _error_code(doc)
-                    raise ArmError("PUT", resource_type(path), response.status_code, code)
+                    raise ArmError(method, resource_type(path), response.status_code, code)
             else:
                 assert location is not None
                 response = self._send("GET", location, None)
-                self._check("PUT", path, response)
+                self._check(method, path, response)
                 if response.status_code != 202:
                     return
 
-    def _wait_resource(self, path: str, api_version: str, response: Any) -> None:
+    def _wait_resource(self, method: str, path: str, api_version: str, response: Any) -> None:
         started = time.monotonic()
         while True:
-            self._pause(response, started, path)
+            self._pause(method, response, started, path)
             response = self._send("GET", MANAGEMENT + path, api_version)
-            doc = self._check("PUT", path, response)
+            doc = self._check(method, path, response)
             state = self._state(doc)
             if state == "succeeded":
                 return
             if state in TERMINAL:
-                raise ArmError("PUT", resource_type(path), response.status_code, state.title())
+                raise ArmError(method, resource_type(path), response.status_code, state.title())

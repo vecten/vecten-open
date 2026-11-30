@@ -387,3 +387,123 @@ def test_replacing_an_azure_vm_is_a_host_loss():
     )
     assert match and match[1] == "main"
     assert HOST_ADDRESS.fullmatch('module.environment.module.host["platform"].aws_instance.this')
+
+
+SERVERS = (
+    f"/subscriptions/{SUB}/resourceGroups/vecten-acme-prod"
+    "/providers/Microsoft.DBforPostgreSQL/flexibleServers"
+)
+STANDARD = {
+    **OUTPUTS,
+    "postgres": {
+        "value": {
+            "state": {
+                "host": "vecten-acme-prod-state-abcdef.postgres.database.azure.com",
+                "port": 5432,
+                "databases": ["airflow", "mcp_state"],
+                "master_secret": "SETUP_STATE_ADMIN_PASSWORD",
+            },
+            "warehouse": {
+                "host": "vecten-acme-prod-warehouse-abcdef.postgres.database.azure.com",
+                "port": 5432,
+                "databases": ["warehouse"],
+                "master_secret": "SETUP_WAREHOUSE_ADMIN_PASSWORD",
+            },
+        }
+    },
+}
+
+
+@pytest.fixture
+def applied(tmp_path, monkeypatch):
+    """A deployed standard environment: both fakes on one transport, the outputs stored."""
+    import json
+
+    data = _blob_fake(monkeypatch)
+    arm = fakes.FakeArm().install_with(monkeypatch, data)
+    data.vaults["kvexample0001-setup"] = {
+        "SETUP-STATE-ADMIN-PASSWORD": [
+            json.dumps({"username": "vecten_admin", "password": "state-pw"})
+        ],
+        "SETUP-WAREHOUSE-ADMIN-PASSWORD": [
+            json.dumps({"username": "vecten_admin", "password": "warehouse-pw"})
+        ],
+    }
+    for key in ("state", "warehouse"):
+        arm.add(
+            f"{SERVERS}/vecten-acme-prod-{key}-abcdef",
+            {"properties": {"network": {"publicNetworkAccess": "Disabled"}}},
+        )
+    monkeypatch.setattr(
+        azure_pkg.control, "check_tfvars", lambda root, config, env: {"region": "polandcentral"}
+    )
+    plane = _project_with_root(tmp_path)
+    outputs = plane.store_outputs(STANDARD)
+    return plane, outputs, arm, data
+
+
+def test_admin_passwords_are_set_from_their_secrets(applied):
+    plane, outputs, arm, _ = applied
+    plane.after_cloud_apply(outputs)
+    patches = {p.rsplit("/", 1)[-1]: b for m, p, b in arm.calls if m == "PATCH"}
+    assert patches == {
+        "vecten-acme-prod-state-abcdef": {"properties": {"administratorLoginPassword": "state-pw"}},
+        "vecten-acme-prod-warehouse-abcdef": {
+            "properties": {"administratorLoginPassword": "warehouse-pw"}
+        },
+    }
+
+
+def test_a_missing_admin_secret_changes_no_server(applied):
+    plane, outputs, arm, data = applied
+    del data.vaults["kvexample0001-setup"]["SETUP-WAREHOUSE-ADMIN-PASSWORD"]
+    with pytest.raises(Failure) as exc:
+        plane.after_cloud_apply(outputs)
+    assert exc.value.code == ExitCode.PREREQUISITE
+    assert "SETUP_WAREHOUSE_ADMIN_PASSWORD" in exc.value.message
+    assert [p for m, p, _ in arm.calls if m == "PATCH"] == []
+
+
+def test_a_malformed_admin_secret_changes_no_server_and_leaks_nothing(applied):
+    plane, outputs, arm, data = applied
+    data.vaults["kvexample0001-setup"]["SETUP-STATE-ADMIN-PASSWORD"] = ["not-json-s3cr3t"]
+    with pytest.raises(Failure) as exc:
+        plane.after_cloud_apply(outputs)
+    assert exc.value.code == ExitCode.TOOL_FAILED
+    assert "s3cr3t" not in exc.value.message
+    assert [p for m, p, _ in arm.calls if m == "PATCH"] == []
+
+
+def test_public_access_left_open_without_the_opt_in_refuses(applied):
+    plane, outputs, arm, _ = applied
+    arm.get(f"{SERVERS}/vecten-acme-prod-warehouse-abcdef")["properties"]["network"][
+        "publicNetworkAccess"
+    ] = "Enabled"
+    with pytest.raises(Failure) as exc:
+        plane.after_cloud_apply(outputs)
+    assert exc.value.code == ExitCode.REFUSED
+    assert "vecten-acme-prod-warehouse-abcdef" in exc.value.message
+    assert "database_public_cidrs" in exc.value.message
+
+
+def test_public_access_with_the_opt_in_is_left_open(applied, monkeypatch):
+    plane, outputs, arm, _ = applied
+    monkeypatch.setattr(
+        azure_pkg.control,
+        "check_tfvars",
+        lambda root, config, env: {"database_public_cidrs": ["203.0.113.7/32"]},
+    )
+    arm.get(f"{SERVERS}/vecten-acme-prod-state-abcdef")["properties"]["network"][
+        "publicNetworkAccess"
+    ] = "Enabled"
+    plane.after_cloud_apply(outputs)
+
+
+def test_nothing_to_lift_and_nothing_to_clear(applied):
+    plane, _, arm, _ = applied
+    (root,) = plane.terraform_roots("prod", cloud_only=True)
+    before = len(arm.calls)
+    plane.check_refresh_safe()
+    plane.before_cloud_apply()
+    assert plane.lift_protection(None, root, ["x"], checked=set(), absent=[]) is root
+    assert len(arm.calls) == before

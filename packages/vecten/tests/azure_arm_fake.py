@@ -69,6 +69,20 @@ class FakeArm(BaseAdapter):
         self.taken: set[str] = set()
         self.credential = FakeCredential()
 
+    def install_with(self, monkeypatch: pytest.MonkeyPatch, data_plane: BaseAdapter) -> FakeArm:
+        """Install beside a fake of Azure's data planes, which answers every other host."""
+        from azure.core.pipeline.transport import RequestsTransport
+
+        from vecten_shared import azure_clients
+
+        session = requests.Session()
+        session.mount("https://", data_plane)
+        session.mount(f"https://{HOST}", self)
+        transport = RequestsTransport(session=session, session_owner=False)
+        monkeypatch.setattr(azure_clients, "TRANSPORT", transport)
+        monkeypatch.setattr(azure_clients, "credential", lambda: self.credential)
+        return self
+
     def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeArm:
         from azure.core.pipeline.transport import RequestsTransport
 
@@ -124,6 +138,16 @@ class FakeArm(BaseAdapter):
                 taken = (body or {}).get("name") in self.taken
                 return _response(request, 200, {"nameAvailable": not taken})
             return _response(request, 200, {})
+        if request.method == "PATCH":
+            if key not in self.resources:
+                return _response(request, 404, {"error": {"code": "ResourceNotFound"}})
+            stored = self.resources[key]
+            for field_name, value in (body or {}).items():
+                if isinstance(value, dict):
+                    stored.setdefault(field_name, {}).update(value)
+                else:
+                    stored[field_name] = value
+            return _response(request, 200, stored)
         if request.method == "DELETE":
             self.resources.pop(key, None)
             return _response(request, 200)

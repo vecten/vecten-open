@@ -34,11 +34,17 @@ from vecten_shared.azure_clients import azure_reason
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import provider_factory, register_provider, scope_for
 from vecten_shared.provider.azure import AzureRuntimeProvider, azure_secret_name
-from vecten_shared.provider.environment import EnvironmentOutputs, environment_file
+from vecten_shared.provider.environment import (
+    EnvironmentOutputs,
+    PostgresOutput,
+    environment_file,
+)
 from vecten_shared.storage import open_store
 from vecten_shared.storage.azure import AzureBlobStore
 
 CLOUD_ROOT = "azure"
+SERVER_API = "2024-08-01"
+PUBLIC_CIDRS = "database_public_cidrs"
 STATE_CONTAINER = "tfstate"
 # The cloud root's variables, each from the `cloud_ids` fact bootstrap recorded.
 ROOT_VARS = (
@@ -319,6 +325,102 @@ class AzureControlPlane(AzureRuntimeProvider):
         )
         return (record if isinstance(record, dict) else {}), lock, remedy
 
+    # --- around the apply -----------------------------------------------------------------------
+
+    def check_refresh_safe(self) -> None:
+        """Nothing to refuse: no Azure resource holds a credential a refresh would read into
+        the plan, since the admin passwords and secret values are write-only."""
+
+    def before_cloud_apply(self) -> None:
+        """Nothing to bring in line before the apply."""
+
+    def _server_path(self, instance: PostgresOutput) -> str:
+        server = instance.host.split(".", 1)[0]
+        return (
+            f"/subscriptions/{self.cloud_id('subscription')}/resourceGroups/"
+            f"{self.cloud_id('resource_group')}/providers/Microsoft.DBforPostgreSQL/"
+            f"flexibleServers/{server}"
+        )
+
+    def _admin_credential(self, instance: PostgresOutput) -> tuple[str, str]:
+        """The user name and password in the instance's `SETUP_<KEY>_ADMIN_PASSWORD` secret."""
+        name = instance.master_secret
+        try:
+            raw = self.get_secret(name)
+        except Failure as failure:
+            if failure.code != ExitCode.PREREQUISITE:
+                raise
+            raise Failure(
+                ExitCode.PREREQUISITE,
+                f"the admin secret {name} holds no value; run `vecten deploy --env {self.env}` "
+                "again, whose apply writes it",
+                details={"secret": name},
+            ) from None
+        try:
+            doc = json.loads(raw)
+            user, password = doc["username"], doc["password"]
+        except ValueError, KeyError, TypeError:
+            user = password = None
+        if not isinstance(user, str) or not isinstance(password, str) or not password:
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                f"the admin secret {name} is not username/password JSON",
+                details={"secret": name},
+            )
+        return user, password
+
+    def after_cloud_apply(self, outputs: EnvironmentOutputs) -> None:
+        """Refuse a public endpoint tfvars no longer asks for, then set each server's
+        administrator to the password its secret holds.
+
+        The secret is the truth: the provider sends the server a password only when its
+        version changes, while every apply draws a new ephemeral one for the secret, so an
+        apply that stops between the two leaves them apart until this runs. Every secret is
+        read before the first password is set, so a missing one changes no server.
+        """
+        values = check_tfvars(self.project_root, self.config(), self.env)
+        arm = Arm()
+        instances = sorted(outputs.postgres.items())
+        if not values.get(PUBLIC_CIDRS):
+            open_servers = [
+                self._server_path(instance).rsplit("/", 1)[-1]
+                for _, instance in instances
+                if (
+                    (arm.get(self._server_path(instance), SERVER_API) or {}).get("properties") or {}
+                )
+                .get("network", {})
+                .get("publicNetworkAccess")
+                == "Enabled"
+            ]
+            if open_servers:
+                raise Failure(
+                    ExitCode.REFUSED,
+                    f"{', '.join(open_servers)} still admits connections from the internet "
+                    f"although deploy/envs/{self.env}.tfvars sets no {PUBLIC_CIDRS}; the apply "
+                    "should have closed it, so check the server in the Azure portal",
+                    details={"servers": open_servers},
+                )
+        credentials = [(instance, self._admin_credential(instance)) for _, instance in instances]
+        for instance, (_, password) in credentials:
+            arm.patch(
+                self._server_path(instance),
+                SERVER_API,
+                {"properties": {"administratorLoginPassword": password}},
+            )
+
+    def lift_protection(
+        self,
+        terraform: Any,
+        root: TerraformRoot,
+        state: list[str],
+        *,
+        checked: set[str],
+        absent: list[str],
+    ) -> TerraformRoot:
+        """Unchanged: Azure's servers carry no deletion protection, so the final dumps are
+        their only guard on destroy."""
+        return root
+
     # --- built in the next pull requests -------------------------------------------------------
 
     def _not_yet(self, member: str) -> NoReturn:
@@ -326,22 +428,10 @@ class AzureControlPlane(AzureRuntimeProvider):
             ExitCode.REFUSED, f"{member} is not yet available on Azure in this vecten release"
         )
 
-    def check_refresh_safe(self) -> None:
-        self._not_yet("deploy")
-
-    def before_cloud_apply(self) -> None:
-        self._not_yet("deploy")
-
-    def after_cloud_apply(self, outputs: Any) -> None:
-        self._not_yet("deploy")
-
     def ship_hosts(self, *args: Any, **kwargs: Any) -> list[str]:
         self._not_yet("ship")
 
     def final_snapshots(self, *args: Any, **kwargs: Any) -> list[str]:
-        self._not_yet("destroy")
-
-    def lift_protection(self, *args: Any, **kwargs: Any) -> Any:
         self._not_yet("destroy")
 
     def require_admin_access(self) -> None:
