@@ -131,6 +131,20 @@ class FakeArm(BaseAdapter):
         doc["name"] = path.rsplit("/", 1)[-1]
         doc.setdefault("properties", {})
         doc["properties"]["provisioningState"] = "Succeeded"
+        if (
+            key.split("/providers/")[-1].startswith(
+                "microsoft.managedidentity/userassignedidentities/"
+            )
+            and key.count("/") == 8
+        ):
+            name = doc["name"]
+            doc["properties"].update(
+                {
+                    "principalId": f"principal-{name}",
+                    "clientId": f"client-{name}",
+                    "tenantId": "tenant-1",
+                }
+            )
         self.resources[key] = doc
         polls = self.slow.get(key, 0)
         if polls:
@@ -148,6 +162,17 @@ class FakeArm(BaseAdapter):
         return _response(request, 200, {"status": "Succeeded"})
 
     def _listing(self, key: str) -> list[dict] | None:
+        parts = key.split("/")
+        # /subscriptions/<id>/providers/<namespace>/<type> lists that type in every group.
+        if len(parts) == 6 and parts[3] == "providers":
+            kind = f"/providers/{parts[4]}/{parts[5]}/"
+            return [
+                doc
+                for k, doc in sorted(self.resources.items())
+                if k.startswith(f"/subscriptions/{parts[2]}/")
+                and kind in k
+                and k.count("/") == key.count("/") + 3
+            ]
         depth = key.count("/") + 1
         found = [
             doc
