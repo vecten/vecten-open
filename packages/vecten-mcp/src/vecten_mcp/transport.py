@@ -117,7 +117,8 @@ class AuthorizedMCP(MCPServer):
                 )
             else:
                 result = await super().call_tool(name, arguments, context)
-            if self.runtime.feedback_resolution:
+            # A request for client input is not the call's result, so notices wait for one.
+            if self.runtime.feedback_resolution and isinstance(result, CallToolResult):
                 try:
                     notices = await asyncio.to_thread(
                         self.runtime.feedback_resolution.notices, resolved

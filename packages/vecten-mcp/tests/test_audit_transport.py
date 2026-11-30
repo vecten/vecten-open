@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from mcp.types import CallToolResult, TextContent
+from mcp_types import InputRequiredResult
 
 from vecten_mcp import tools as builtin_tools
 from vecten_mcp.access import AccessService
@@ -95,6 +96,9 @@ def audited(tmp_path):
     async def cancel():
         raise asyncio.CancelledError()
 
+    def ask():
+        return InputRequiredResult(request_state="awaiting-choice")
+
     tools = {
         name: {"handler": handler, "groups": ["default"]}
         for name, handler in [
@@ -103,6 +107,7 @@ def audited(tmp_path):
             ("sql-exec", sql),
             ("cancel", cancel),
             ("overlap", overlap),
+            ("ask", ask),
             ("describe", builtin_tools.describe),
         ]
     }
@@ -529,3 +534,16 @@ def test_a_tool_without_a_model_says_the_model_is_not_ready(audited, caplog):
     assert "semantic model is not ready" in text
     receipt = result["_meta"]["vecten/receipt"]["id"]
     assert receipt in caplog.text
+
+
+def test_a_tool_asking_for_input_keeps_its_request_and_leaves_notices_undelivered(audited):
+    delivered = []
+
+    def notices(caller):
+        delivered.append(caller)
+        return [{"gap": "gap-1", "definitions": ["revenue"]}]
+
+    audited.runtime.feedback_resolution = SimpleNamespace(notices=notices)
+    result = invoke(audited, "ask")
+    assert result["resultType"] == "input_required" and not result.get("isError"), result
+    assert delivered == []
