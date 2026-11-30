@@ -15,11 +15,14 @@ from mcp.types import CallToolResult, TextContent
 
 from vecten_mcp import __version__
 from vecten_mcp.audit_call import AuditCall, current_audit
-from vecten_mcp.auth.service import is_admin
+from vecten_mcp.auth.service import Resolved, is_admin
 from vecten_mcp.extensions import tool_metadata
 from vecten_mcp.failures import describe_error, sign_in_reason, warehouse_reason
+from vecten_mcp.runtime import Runtime
 
-current_request = ContextVar("vecten_request", default=None)
+current_request: ContextVar[tuple[Runtime, Resolved] | None] = ContextVar(
+    "vecten_request", default=None
+)
 logger = logging.getLogger(__name__)
 
 

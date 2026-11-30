@@ -305,7 +305,10 @@ def test_configured_runtime_serves_principal_query_against_postgres(tmp_path, mo
             monkeypatch.setenv(name, value)
 
         def who():
-            runtime, caller = current_request.get()
+            request = current_request.get()
+            assert request is not None
+            runtime, caller = request
+            assert runtime.queries is not None
             from vecten_mcp.audit import receipt
 
             return runtime.queries.execute(caller, "SELECT current_user", [], receipt(None))

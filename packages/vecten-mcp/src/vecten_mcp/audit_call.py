@@ -10,10 +10,10 @@ from sqlglot import exp
 from vecten_mcp.audit import audit_statements, bound_sql, bound_sql_hash, receipt
 from vecten_shared.osi.expressions import selected_expression
 
-current_audit = ContextVar("vecten_audit_call", default=None)
+current_audit: ContextVar[AuditCall | None] = ContextVar("vecten_audit_call", default=None)
 # The request's X-Vecten-On-Behalf-Of value. It is recorded for an app principal only and is
 # never read for an authorization decision.
-current_viewer = ContextVar("vecten_viewer", default=None)
+current_viewer: ContextVar[str | None] = ContextVar("vecten_viewer", default=None)
 VIEWER_HEADER = b"x-vecten-on-behalf-of"
 
 

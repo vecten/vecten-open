@@ -78,7 +78,9 @@ def audited(tmp_path):
     def metrics(question: str = ""):
         from vecten_mcp.audit_call import current_audit
 
-        current_audit.get().refuse("join_required")
+        call = current_audit.get()
+        assert call is not None
+        call.refuse("join_required")
         return {"reason": "join_required"}
 
     def sql(sql: str, question: str = "", parameters: list | None = None):
