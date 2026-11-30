@@ -377,6 +377,8 @@ def final_dumps(
             continue
         for database in outputs.postgres[key].databases:
             names[f"{key}-{database}.dump"] = f"{project}/{env}/{stamp}/{key}-{database}.dump"
+        # A dump's grants name the instance's roles, which no database dump carries.
+        names[f"{key}-roles.sql"] = f"{project}/{env}/{stamp}/{key}-roles.sql"
     if not names:
         return []
     setup = outputs.setup_host
@@ -413,7 +415,7 @@ def final_dumps(
         )
     backups = AzureBlobStore(backups_account, BACKUPS_CONTAINER, "")
     identifiers = []
-    for name, path in names.items():
+    for name, path in sorted(names.items()):
         identifier = f"az://{backups_account}/{BACKUPS_CONTAINER}/{path}"
         if not backups.size(path):
             raise Failure(

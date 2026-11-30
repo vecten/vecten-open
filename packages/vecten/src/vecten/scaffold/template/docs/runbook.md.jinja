@@ -1107,9 +1107,10 @@ environment uses, then creates or updates:
   with GitHub federated credentials, so no Azure credential is stored in GitHub and no app
   registration or tenant-level object is created. Only a job in this repository that declares
   `environment: <env>` may sign in as `deploy`: the apply and ship jobs, including the ship a
-  push to the default branch runs. Only the `terraform-plan` workflow, which declares no
-  environment and runs on pull requests and on pushes to the default branch, signs in as
-  `plan`.
+  push to the default branch runs. `plan` trusts any job of this repository that declares no
+  environment and runs for a pull request or a push to the default branch, which is what the
+  `terraform-plan` workflow does; anyone who can push a branch can add such a workflow, and its
+  job then holds what `plan` holds below.
   - `deploy`, which the apply and ship jobs sign in as: Contributor on the environment group;
     Role Based Access Control Administrator there, limited by a condition to granting the four
     data roles hosts use (Key Vault Secrets User and Secrets Officer, Storage Blob Data Reader
@@ -1121,7 +1122,7 @@ environment uses, then creates or updates:
     environment group to any service principal of the tenant, itself included.
   - `plan`: Reader on the environment group, and the writer role on `tfstate` limited by a
     condition to this environment's state blobs, since Terraform takes its lock by leasing the
-    state blob and a lease is a write. It reads no Key Vault secret, so a pull-request plan
+    state blob and a lease is a write; the same right lets it overwrite or delete those blobs. It reads no Key Vault secret, so a pull-request plan
     runs without a refresh and compares the change with the stored state, not with the live
     resources. Blob versioning keeps every earlier version of the state.
 - Role assignments for you, since Owner grants no data access on Azure: Key Vault Secrets
@@ -1305,40 +1306,42 @@ names the server; outside the network that name resolves to its public endpoint:
 Every server keeps automated backups for seven days, with point-in-time restore to any moment
 in them, and `vecten destroy` adds a final `pg_dump` of every database to the backups account.
 Both paths below copy the data into the current server through its public endpoint, so set
-`database_public_cidrs` and deploy first. They sign in as `vecten_admin` with the password in
+`database_public_cidrs` and deploy first. Neither has been tried against a live server yet. They sign in as `vecten_admin` with the password in
 `SETUP_[% if profile == 'minimal' %]STATE[% else %]WAREHOUSE[% endif %]_ADMIN_PASSWORD`, and
 `<server>` is the current server's name.
 Under `standard`, restoring `warehouse` leaves the `state` server, with Airflow's metadata[% if 'mcp' in components %] and
 the MCP audit[% endif %], untouched. Under `minimal` the one server, `state`, holds all three
 databases; read `state` for `warehouse` below.
 
-To return to a moment within the last seven days:
+To return to a moment within the last seven days, restore into a new server beside the current
+one. `<restored>` is its name: unused anywhere in Azure, at most 63 lowercase letters, digits and
+hyphens, such as `<prefix>-restored` shortened to fit.
 
 1. Restore the server into a new one beside it; it comes back with the network settings and
    admin password the server had at that moment:
 
-       az postgres flexible-server restore --resource-group <prefix> --name <server>-restored \
+       az postgres flexible-server restore --resource-group <prefix> --name <restored> \
          --source-server <server> --restore-time <UTC time, as 2026-01-31T09:00:00Z>
 
 2. Open the restored server to your own address only:
 
-       az postgres flexible-server update --resource-group <prefix> --name <server>-restored \
+       az postgres flexible-server update --resource-group <prefix> --name <restored> \
          --public-access Enabled
        az postgres flexible-server firewall-rule create --resource-group <prefix> \
-         --name <server>-restored --rule-name operator \
+         --name <restored> --rule-name operator \
          --start-ip-address <your address> --end-ip-address <your address>
 
 3. Dump the database from the restored server and restore it over the current one:
 
        pg_dump -Fc -f warehouse.dump \
-         "host=<server>-restored.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system"
+         "host=<restored>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system"
        pg_restore --clean --if-exists --no-owner --role=loader --single-transaction \
          -d "host=<server>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system" \
          warehouse.dump
 
 4. Delete the restored server once the data checks out:
 
-       az postgres flexible-server delete --resource-group <prefix> --name <server>-restored --yes
+       az postgres flexible-server delete --resource-group <prefix> --name <restored> --yes
 
 After a destroy, run `vecten deploy --env <env>` first, so the servers exist again, then restore
 each database from its final dump. The dump of `<instance>`'s database `<database>` is the blob
@@ -1362,15 +1365,28 @@ passwords.[% if 'mcp' in components %] Run it as `provisioner`, whose password i
 
 With the MCP, restore `state` as well, from the final dumps the same destroy took: the deploy
 created an empty `state`, so the MCP's registry of the people it signs in no longer matches their
-roles in the restored warehouse, and the MCP refuses to start until the two agree. Restore
-`mcp_state` with `--role=mcp_state` and `airflow` with `--role=airflow`, each into its database
-on the `state` server after its `state-roles.sql`, signing in with the password in
-`SETUP_STATE_ADMIN_PASSWORD`; the next ship hands the audit tables back to the role that
-maintains them.
+roles in the restored warehouse, and the MCP refuses to start until the two agree. On the
+`state` server, after its `state-roles.sql`, restore `airflow` with `--role=airflow`, signing in
+with the password in `SETUP_STATE_ADMIN_PASSWORD`.
 [%- elif profile == 'minimal' %]
 
-Restore `airflow`[% if 'mcp' in components %] and `mcp_state`[% endif %] the same way, each into
-its database with `--role=` its database's name.
+Restore `airflow` the same way, with `--role=airflow`.
+[%- endif %]
+[%- if 'mcp' in components %]
+
+`mcp_state` has two owners: `mcp_state_maintenance` owns the `vecten_audit` schema and the audit
+tables `audit_log` and `access_events`, and `mcp_state` everything else. Restore it in two
+passes, the maintainer's objects first, each listed from the dump:
+
+    pg_restore -l mcp_state.dump > all.list
+    grep -E ' (vecten_audit|audit_log|access_events) ' all.list > maintenance.list
+    grep -v -E ' (vecten_audit|audit_log|access_events) ' all.list > state.list
+    pg_restore --clean --if-exists --no-owner --role=mcp_state_maintenance --single-transaction \
+      -L maintenance.list -d "host=<server>.postgres.database.azure.com dbname=mcp_state user=vecten_admin sslmode=verify-full sslrootcert=system" \
+      mcp_state.dump
+    pg_restore --clean --if-exists --no-owner --role=mcp_state --single-transaction \
+      -L state.list -d "host=<server>.postgres.database.azure.com dbname=mcp_state user=vecten_admin sslmode=verify-full sslrootcert=system" \
+      mcp_state.dump
 [%- endif %]
 
 The roles are the setup SQL's, and the deploy gave them new passwords, so a restored database
@@ -1426,8 +1442,9 @@ dumps with `az storage blob delete --auth-mode login --account-name <backups_acc
   so write the map as `instance_type_overrides = {"main": "Standard_D4as_v6"}`.
 - `root_volume_size_gb` sets the size of every VM's OS disk, which holds the images and Docker's
   named volumes: 30 GB by default, and at least 30. Azure grows a disk but never shrinks one.
-- A new Pay-As-You-Go subscription allows 10 vCPUs per region; the hosts take 2 each up to the
-  `medium` tier and 4 at `large`. `az vm list-usage --location <region> --output table` shows
+- A new Pay-As-You-Go subscription allows 10 vCPUs per region. The platform VM takes 2 unless
+  `platform_size` raises it, the MCP VM 2 up to the `medium` tier and 4 at `large`, and the
+  `minimal` profile's one VM 2. `az vm list-usage --location <region> --output table` shows
   the limit and what is used; request more on the portal's Quotas page before a deploy that
   would exceed it, which Azure otherwise refuses with `OperationNotAllowed` naming the VM
   family's quota.

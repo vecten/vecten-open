@@ -338,6 +338,8 @@ def test_each_database_is_dumped_through_a_write_only_sas_of_its_own(dumping):
         == [
             f"az://vtbbackups/backups/{stamp}/state-airflow.dump",
             f"az://vtbbackups/backups/{stamp}/state-mcp_state.dump",
+            f"az://vtbbackups/backups/{stamp}/state-roles.sql",
+            f"az://vtbbackups/backups/{stamp}/warehouse-roles.sql",
             f"az://vtbbackups/backups/{stamp}/warehouse-warehouse.dump",
         ]
     )
@@ -345,9 +347,12 @@ def test_each_database_is_dumped_through_a_write_only_sas_of_its_own(dumping):
     (body,) = seen
     properties = body["properties"]
     urls = json.loads(properties["protectedParameters"][0]["value"])
+    # The grants a dump holds name roles, which only the instance's roles file carries.
     assert sorted(urls) == [
         "state-airflow.dump",
         "state-mcp_state.dump",
+        "state-roles.sql",
+        "warehouse-roles.sql",
         "warehouse-warehouse.dump",
     ]
     for name, url in urls.items():
@@ -403,7 +408,7 @@ def test_a_dropped_server_is_absent_and_not_dumped(dumping):
     assert absent == ["vecten-acme-prod-warehouse-abcdef"]
     assert all("warehouse-warehouse" not in n for n in names)
     urls = json.loads(seen[0]["properties"]["protectedParameters"][0]["value"])
-    assert sorted(urls) == ["state-airflow.dump", "state-mcp_state.dump"]
+    assert sorted(urls) == ["state-airflow.dump", "state-mcp_state.dump", "state-roles.sql"]
 
 
 def test_a_command_whose_create_fails_is_still_removed(fakes):
