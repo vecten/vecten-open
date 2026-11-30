@@ -12,14 +12,19 @@ import binascii
 import json
 import os
 import subprocess
-from collections.abc import Iterator, Sequence
+import tempfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
+from vecten import git_extensions
 from vecten.deploy.azure import bootstrap
+from vecten.deploy.azure import ship as ship_mod
 from vecten.deploy.azure.arm import Arm
+from vecten.deploy.bundle import build_host_bundle, prepare_bundle_metadata
 from vecten.deploy.control import CloudBootstrap
 from vecten.deploy.guards import require_bootstrapped
 from vecten.deploy.outputs import (
@@ -29,6 +34,7 @@ from vecten.deploy.outputs import (
     save_outputs,
     write_outputs,
 )
+from vecten.deploy.shipping import ship_order
 from vecten.deploy.snowflake import snowflake_root
 from vecten.deploy.terraform import TerraformRoot, state_key
 from vecten.deploy.tfvars import check_tfvars, root_var_file
@@ -37,6 +43,7 @@ from vecten_shared.azure_clients import (
     github_federation,
     github_federation_missing,
 )
+from vecten_shared.config import VectenConfig
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import provider_factory, register_provider, scope_for
 from vecten_shared.provider.azure import AzureRuntimeProvider, azure_secret_name
@@ -476,21 +483,83 @@ class AzureControlPlane(AzureRuntimeProvider):
             "sslrootcert": certifi.where(),
         }
 
-    # --- built in the next pull requests -------------------------------------------------------
-
-    def _not_yet(self, member: str) -> NoReturn:
-        raise Failure(
-            ExitCode.REFUSED, f"{member} is not yet available on Azure in this vecten release"
-        )
-
-    def ship_hosts(self, *args: Any, **kwargs: Any) -> list[str]:
-        self._not_yet("ship")
-
-    def final_snapshots(self, *args: Any, **kwargs: Any) -> list[str]:
-        self._not_yet("destroy")
-
     def secret_id(self, name: str) -> str:
         return f"{self._vault_prefix()}-{scope_for(name)}/{azure_secret_name(name)}"
+
+    # --- shipping and destroy -----------------------------------------------------------------
+
+    def ship_hosts(
+        self,
+        project_root: Path,
+        config: VectenConfig,
+        env: str,
+        outputs: EnvironmentOutputs,
+        commit: str,
+        *,
+        sources: Mapping[str, Path] | None = None,
+    ) -> list[str]:
+        """Build and ship one bundle per host, setup host first; stops at the first failure.
+
+        Each bundle records the client ID of its VM's identity, read from the VM, because the
+        outputs every cloud shares carry none and the agent signs everything with it.
+        """
+        self._check_env(env)
+        shipped: list[str] = []
+        self.orphaned_volumes = {}
+        metadata = prepare_bundle_metadata(
+            project_root,
+            config,
+            commit,
+            with_mcp=any("mcp" in host.components for host in outputs.hosts.values()),
+        )
+        arm = Arm()
+        with tempfile.TemporaryDirectory(prefix="vecten-bundles-") as tmp:
+            if sources is None:
+                # Every source is fetched and checked before any host changes.
+                sources = git_extensions.write_sources(project_root, config, Path(tmp) / "sources")
+            for host in ship_order(outputs):
+                client_id = ship_mod.host_client_id(arm, outputs.hosts[host].instance_id)
+                bundle = build_host_bundle(
+                    project_root,
+                    config,
+                    env,
+                    outputs,
+                    host,
+                    commit,
+                    Path(tmp),
+                    metadata=metadata,
+                    sources=sources,
+                    host_extra={"client_id": client_id},
+                )
+                self.orphaned_volumes[host] = ship_mod.ship_host(
+                    outputs, host, bundle, commit, client_id
+                )
+                shipped.append(host)
+        return shipped
+
+    def final_snapshots(
+        self,
+        outputs: EnvironmentOutputs,
+        now: datetime,
+        *,
+        on_created: Callable[[str], None],
+        absent: list[str],
+        expires: dict[str, str],
+    ) -> list[str]:
+        """A `pg_dump` of every database into the backups account, which outlives the
+        environment; Azure keeps a dropped server's backups only days. No expiry to report."""
+        setup = outputs.hosts[outputs.setup_host]
+        return ship_mod.final_dumps(
+            outputs,
+            self.config().project.name,
+            self.env,
+            now,
+            self.cloud_id("backups_account"),
+            ship_mod.host_client_id(Arm(), setup.instance_id),
+            {key: self._server_path(instance) for key, instance in outputs.postgres.items()},
+            on_created=on_created,
+            absent=absent,
+        )
 
 
 def register() -> None:

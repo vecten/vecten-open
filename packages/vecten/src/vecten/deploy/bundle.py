@@ -441,6 +441,7 @@ def build_host_bundle(
     *,
     metadata: tuple | None = None,
     sources: Mapping[str, Path] | None = None,
+    host_extra: Mapping[str, str] | None = None,
 ) -> Path:
     """Write `<out_dir>/<host>-<commit>.tar.gz`; equal inputs give byte-identical tarballs.
 
@@ -457,6 +458,8 @@ def build_host_bundle(
     check_settings(config, record, env)
     check_bindings(config, record)
     host_doc = host_document(config, env, outputs, host, commit, tfvars, record)
+    # What only the cloud's control plane knows about the host, such as Azure's identity.
+    host_doc.update(host_extra or {})
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / bundle_name(host, commit)
     with tempfile.TemporaryDirectory(dir=out_dir, prefix=".bundle-") as tmp:

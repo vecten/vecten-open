@@ -118,19 +118,6 @@ def test_bootstrap_env_hands_bootstrap_the_target(tmp_path, monkeypatch):
     assert result.cloud_ids == {"subscription": SUB}
 
 
-@pytest.mark.parametrize(
-    ("member", "args"),
-    [
-        ("ship_hosts", (None, None, "prod", None, "c1")),
-    ],
-)
-def test_members_still_to_come_refuse(tmp_path, member, args):
-    with pytest.raises(Failure) as exc:
-        getattr(AzureControlPlane(tmp_path, "prod"), member)(*args)
-    assert exc.value.code == ExitCode.REFUSED
-    assert "not yet available on Azure" in exc.value.message
-
-
 def test_the_cli_provider_for_azure_is_the_control_plane(tmp_path):
     from vecten.deploy.control import register_cli_provider
     from vecten_shared.provider import get_provider
@@ -589,3 +576,63 @@ def test_a_missing_state_container_is_an_error_not_an_absent_lock(tmp_path, monk
         plane.state_lock(root)
     assert exc.value.code == ExitCode.TOOL_FAILED
     assert plane.forget_outputs() != []
+
+
+def test_ship_hosts_records_each_hosts_identity_in_its_bundle(applied, monkeypatch, tmp_path):
+    from vecten.deploy.azure import ship as ship_mod
+
+    plane, outputs, arm, _ = applied
+    built, shipped = [], []
+    monkeypatch.setattr(ship_mod, "host_client_id", lambda arm_client, vm: f"client-of-{vm[-2:]}")
+
+    def build(project_root, config, env, outputs_, host, commit, out_dir, **kwargs):
+        built.append((host, kwargs.get("host_extra")))
+        path = out_dir / f"{host}.tar.gz"
+        path.write_bytes(b"b")
+        return path
+
+    monkeypatch.setattr(azure_pkg.control, "build_host_bundle", build)
+    monkeypatch.setattr(azure_pkg.control, "prepare_bundle_metadata", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(
+        ship_mod,
+        "ship_host",
+        lambda outputs_, host, bundle, commit, client: shipped.append((host, client)) or ["v1"],
+    )
+    hosts = plane.ship_hosts(tmp_path, plane.config(), "prod", outputs, "c" * 40, sources={})
+    assert hosts == ["main"]
+    assert built == [("main", {"client_id": "client-of-vm"})]
+    assert shipped == [("main", "client-of-vm")]
+    assert plane.orphaned_volumes == {"main": ["v1"]}
+
+
+def test_final_snapshots_are_the_setup_hosts_dumps(applied, monkeypatch):
+    from datetime import UTC, datetime
+
+    from vecten.deploy.azure import ship as ship_mod
+
+    plane, outputs, arm, _ = applied
+    seen = {}
+    monkeypatch.setattr(ship_mod, "host_client_id", lambda arm_client, vm: "client-of-setup")
+
+    def dumps(outputs_, project, env, now, backups, client, paths, *, on_created, absent):
+        seen.update(project=project, env=env, backups=backups, client=client, paths=paths)
+        on_created("az://vtbbackups/backups/x")
+        return ["az://vtbbackups/backups/x"]
+
+    monkeypatch.setattr(ship_mod, "final_dumps", dumps)
+    created, absent, expires = [], [], {}
+    names = plane.final_snapshots(
+        outputs,
+        datetime(2026, 11, 30, tzinfo=UTC),
+        on_created=created.append,
+        absent=absent,
+        expires=expires,
+    )
+    assert names == created == ["az://vtbbackups/backups/x"]
+    assert expires == {}
+    assert seen["backups"] == "vtbbackups" and seen["client"] == "client-of-setup"
+    assert seen["project"] == "acme" and seen["env"] == "prod"
+    assert seen["paths"] == {
+        "state": f"{SERVERS}/vecten-acme-prod-state-abcdef",
+        "warehouse": f"{SERVERS}/vecten-acme-prod-warehouse-abcdef",
+    }
