@@ -149,6 +149,8 @@ def _identities(data: dict) -> str:
     """The CI identities the cloud's part of bootstrap reported, by the keys it reports."""
     if "role_arn" in data:
         return f"deploy role {data['role_arn']}, plan role {data['plan_role_arn']}"
+    if "deploy_identity" in data:
+        return f"deploy identity {data['deploy_identity']}, plan identity {data['plan_identity']}"
     return (
         f"deploy application {data['deploy_application']}, plan application "
         f"{data['plan_application']}, host applications {', '.join(data['host_applications'])}"
