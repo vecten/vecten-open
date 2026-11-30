@@ -11,6 +11,14 @@ def pytest_addoption(parser):
     )
 
 
+def pytest_configure(config):
+    # CI has no global Git config. A developer's signing, ignore file or hooks would otherwise
+    # change what the tests' repositories hold and fail tests that pass in CI. Set for the
+    # whole session, before any fixture of any scope runs; xdist workers inherit it.
+    os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+
+
 def _shard(spec: str) -> tuple[int, int]:
     try:
         index, total = (int(part) for part in spec.split("/"))
@@ -54,14 +62,6 @@ def pytest_collection_modifyitems(config, items):
     if dropped:
         config.hook.pytest_deselected(items=dropped)
     items[:] = kept
-
-
-@pytest.fixture(autouse=True)
-def _isolated_git_config(monkeypatch):
-    # CI has no global Git config. A developer's signing, ignore file or hooks would otherwise
-    # change what the tests' repositories hold and fail tests that pass in CI.
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
 @pytest.fixture(autouse=True)
