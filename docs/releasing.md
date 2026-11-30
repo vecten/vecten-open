@@ -1708,8 +1708,11 @@ recorded what came back. It runs after every other check on that environment and
 [Destroy](#destroy). `<project>` is that environment's project; `az` lines run through the
 wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's.
 
-1. Set `database_public_cidrs` in `deploy/envs/prod.tfvars` to your address and run
-   `vecten deploy --env prod`. Sign in to each server as `vecten_admin`, as the generated
+1. Set `database_public_cidrs` in `deploy/envs/prod.tfvars` to your address, then push and
+   deploy as One combination step 9 does: the check of its step 4, `vecten github push`,
+   `vecten deploy --env prod`, and `vecten github push` again for the `deployed_commit` it
+   records; `vecten deploy` refuses while `deploy/` or `vecten.toml` holds a change GitHub does
+   not have. Sign in to each server as `vecten_admin`, as the generated
    runbook's "Admin access" shows, and write to `<run>/azure-postgres-before.txt` what the
    restore must bring back:
 
@@ -1730,7 +1733,9 @@ wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's.
 2. Destroy with the final dumps, that is without `--delete-data`:
    `vecten destroy --env prod --confirm prod --json`. Write the dump paths it prints into
    `<results>`.
-3. `vecten deploy --env prod`, with the same tfvars.
+3. Destroy cleared `deployed_commit` in `vecten.toml`, so push and deploy again as in step 1:
+   the check, `vecten github push`, `vecten deploy --env prod` with the same tfvars, and
+   `vecten github push`.
 4. Follow the generated `docs/runbook.md`, "Restore the databases", the path after a destroy,
    line by line, every placeholder filled from the step before. A line that fails, or works
    only after a change, is a finding against the runbook ([Findings](#findings)).
@@ -1885,7 +1890,7 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
 
    ```sh
    # The deploy identity's role on the DNS zone
-   az identity show -g <prefix>-state -n <prefix>-deploy --query principalId -o tsv
+   az identity show -g <state group> -n <prefix>-deploy --query principalId -o tsv
    az role assignment list \
      --scope /subscriptions/<subscription>/resourceGroups/<dns zone group>/providers/Microsoft.Network/dnszones/<azure-zone> \
      --query "[?principalId=='<principal id>'].id" -o tsv
