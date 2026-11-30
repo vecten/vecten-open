@@ -33,9 +33,11 @@ resource "azurerm_postgresql_flexible_server" "this" {
 
   tags = var.tags
 
-  # Azure picks the availability zone at creation and reports it back.
+  # Azure picks the availability zone at creation and reports it back. Auto-grow raises the
+  # storage past storage_mb, and the provider replaces a server whose storage_mb falls below
+  # what it holds, so storage_mb only sets the starting size.
   lifecycle {
-    ignore_changes = [zone]
+    ignore_changes = [zone, storage_mb]
   }
 }
 

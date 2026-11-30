@@ -950,10 +950,17 @@ def test_azure_private_dns_carries_no_tags():
         assert "tags" not in body, header
 
 
-def test_azure_server_zone_is_left_to_azure():
+def test_azure_server_zone_and_grown_storage_are_left_to_azure():
+    # The provider replaces a server whose storage_mb falls below what auto-grow gave it.
     server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
     (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
-    assert re.search(r"ignore_changes\s*=\s*\[zone\]", body)
+    assert re.search(r"ignore_changes\s*=\s*\[zone, storage_mb\]", body)
+
+
+def test_azure_vm_keeps_its_disk_when_user_data_changes():
+    host = (AZURE / "modules" / "host" / "main.tf").read_text()
+    (body,) = _blocks(host, 'resource "azurerm_linux_virtual_machine" "this"')
+    assert re.search(r"ignore_changes\s*=\s*\[custom_data\]", body)
 
 
 def test_azure_outputs_match_the_shared_list():

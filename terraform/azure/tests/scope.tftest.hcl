@@ -22,6 +22,7 @@ variables {
   vault_prefix            = "kvexample0001"
   storage_account_name    = "stexample0001"
   dns_zone_resource_group = "dns"
+  blob_writer_role_id     = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/11111111-1111-1111-1111-111111111111"
 }
 
 
@@ -97,11 +98,22 @@ run "every_assignment_is_one_of_four_roles_to_a_service_principal" {
 
   assert {
     condition = alltrue([
-      for a in values(azurerm_role_assignment.host) :
-      contains(["Key Vault Secrets User", "Key Vault Secrets Officer", "Storage Blob Data Reader", "Storage Blob Data Contributor"], a.role_definition_name)
+      for k, a in azurerm_role_assignment.host :
+      (
+        strcontains(k, "/blob/")
+        ? a.role_definition_id == var.blob_writer_role_id
+        : contains(["Key Vault Secrets User", "Key Vault Secrets Officer", "Storage Blob Data Reader"], a.role_definition_name)
+      )
       && a.principal_type == "ServicePrincipal"
       && (a.condition == null ? true : a.condition_version == "2.0")
     ])
     error_message = "hosts get only the four data roles the deploy identity may grant"
+  }
+  assert {
+    condition = alltrue([
+      for k, a in azurerm_role_assignment.host :
+      a.role_definition_id == var.blob_writer_role_id if strcontains(k, "/blob/")
+    ])
+    error_message = "a host writes its prefix through the writer role, which cannot delete the container"
   }
 }

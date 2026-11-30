@@ -1,6 +1,7 @@
 # One zone per environment, linked to its network, through which the hosts resolve each
-# server's FQDN to its private endpoint. Azure stores no tag on these two resources whose name
-# holds a colon, so they carry none and are found through the environment's resource group.
+# server's FQDN to its private endpoint. On these two resource types Azure drops every tag
+# whose name holds a colon, so they carry none and are found through the environment's
+# resource group.
 resource "azurerm_private_dns_zone" "postgres" {
   name                = "privatelink.postgres.database.azure.com"
   resource_group_name = var.resource_group_name
@@ -17,7 +18,8 @@ module "postgres" {
   source   = "./modules/postgres"
   for_each = local.instances
 
-  name                   = "${local.name_prefix}-${each.key}-${local.server_suffix}"
+  # At most 63 characters, so the prefix gives way to the key and the suffix.
+  name                   = "${trim(substr(local.name_prefix, 0, 63 - length(each.key) - 8), "-")}-${each.key}-${local.server_suffix}"
   resource_group_name    = var.resource_group_name
   location               = var.region
   postgres_version       = local.postgres_major

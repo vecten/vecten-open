@@ -77,4 +77,11 @@ resource "azurerm_linux_virtual_machine" "this" {
     sku       = "server"
     version   = "latest"
   }
+
+  # A change to custom data makes Azure replace the VM, and with it the OS disk holding the
+  # named volumes; cloud-init reads custom data at first boot only, and the agent installs a
+  # plugin version that differs when it ships.
+  lifecycle {
+    ignore_changes = [custom_data]
+  }
 }

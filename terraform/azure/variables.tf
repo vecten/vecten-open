@@ -268,3 +268,13 @@ variable "warehouse_admin_password_version" {
     error_message = "warehouse_admin_password_version is a whole number of at least 1."
   }
 }
+
+variable "blob_writer_role_id" {
+  description = "Resource ID of the Vecten Blob Data Writer role bootstrap defines in the subscription: blob data actions only, so a host cannot delete or reconfigure the container its prefix sits in."
+  type        = string
+
+  validation {
+    condition     = can(regex("^/subscriptions/[0-9a-fA-F-]{36}/providers/Microsoft.Authorization/roleDefinitions/[0-9a-fA-F-]{36}$", var.blob_writer_role_id))
+    error_message = "blob_writer_role_id is a role definition resource ID, /subscriptions/<id>/providers/Microsoft.Authorization/roleDefinitions/<id>, as bootstrap records it."
+  }
+}

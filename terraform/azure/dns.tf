@@ -9,5 +9,4 @@ resource "azurerm_dns_a_record" "hostname" {
   resource_group_name = var.dns_zone_resource_group
   ttl                 = 60
   records             = [module.host[each.value].public_ip]
-  tags                = local.tags
 }

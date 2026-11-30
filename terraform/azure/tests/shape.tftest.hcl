@@ -22,6 +22,7 @@ variables {
   vault_prefix            = "kvexample0001"
   storage_account_name    = "stexample0001"
   dns_zone_resource_group = "dns"
+  blob_writer_role_id     = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/11111111-1111-1111-1111-111111111111"
 }
 
 run "network_and_bucket_carry_the_tags" {

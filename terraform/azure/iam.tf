@@ -3,7 +3,7 @@ locals {
   blob_path = "@Resource[${local.blob}:path]"
   read_blob = "ActionMatches{'${local.blob}/read'} AND NOT SubOperationMatches{'Blob.List'}"
   list_blob = "ActionMatches{'${local.blob}/read'} AND SubOperationMatches{'Blob.List'}"
-  # Every data action of Storage Blob Data Contributor other than reading and listing.
+  # Every data action of the writer role other than reading and listing.
   blob_writes = ["write", "delete", "add/action", "move/action"]
 
   # The records vecten_shared.osi.revision reads: the commit dbt last built, when its last
@@ -59,8 +59,11 @@ locals {
       h == local.setup_host ? { "${h}/vault/setup" = {
         host = h, role = "Key Vault Secrets User", scope = data.azurerm_key_vault.scope["setup"].id, condition = null
       } } : {},
+      # Storage Blob Data Contributor would also grant deleting and reconfiguring the container,
+      # control-plane actions a condition cannot limit; the writer role holds blob data
+      # actions only.
       { for c in cs : "${h}/blob/${c}" => {
-        host = h, role = "Storage Blob Data Contributor", scope = local.container_id, condition = local.prefix_condition[c]
+        host = h, role = var.blob_writer_role_id, scope = local.container_id, condition = local.prefix_condition[c]
       } },
       { "${h}/bundles" = {
         host      = h, role = "Storage Blob Data Reader", scope = local.container_id,
@@ -83,7 +86,8 @@ resource "azurerm_role_assignment" "host" {
   for_each = local.role_assignments
 
   scope                = each.value.scope
-  role_definition_name = each.value.role
+  role_definition_name = startswith(each.value.role, "/") ? null : each.value.role
+  role_definition_id   = startswith(each.value.role, "/") ? each.value.role : null
   principal_id         = module.host[each.value.host].principal_id
   principal_type       = "ServicePrincipal"
   condition            = each.value.condition

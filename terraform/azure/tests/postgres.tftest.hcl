@@ -29,6 +29,7 @@ variables {
   vault_prefix            = "kvexample0001"
   storage_account_name    = "stexample0001"
   dns_zone_resource_group = "dns"
+  blob_writer_role_id     = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/11111111-1111-1111-1111-111111111111"
 }
 
 run "standard_postgres_has_state_and_warehouse" {
@@ -60,6 +61,24 @@ run "standard_postgres_has_state_and_warehouse" {
   assert {
     condition     = alltrue([for m in values(module.postgres) : m.tags == tomap({ "vecten:project" = "acme", "vecten:env" = "prod" })])
     error_message = "every server carries the environment's tags"
+  }
+}
+
+run "a_long_project_name_still_fits_the_server_name_limit" {
+  command = plan
+
+  variables {
+    project_name = "a-very-long-project-name-for-the-data-team"
+    environment  = "staging-eu"
+  }
+
+  assert {
+    condition     = alltrue([for m in values(module.postgres) : length(m.name) <= 63 && !strcontains(m.name, "--")])
+    error_message = "a Flexible Server name is at most 63 characters"
+  }
+  assert {
+    condition     = endswith(module.postgres["warehouse"].name, "-warehouse-le0001")
+    error_message = "the instance key and the suffix survive the truncation"
   }
 }
 

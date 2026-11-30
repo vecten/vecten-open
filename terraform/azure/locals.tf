@@ -19,8 +19,7 @@ locals {
   project_slug = trim(replace(lower(var.project_name), "/[^a-z0-9]+/", "-"), "-")
   project_part = trim(substr(local.project_slug, 0, 44 - length(local.env_slug)), "-")
   name_prefix  = "vecten-${local.project_part}-${local.env_slug}"
-  # Flexible Server names are global, so each takes a piece of the storage account name,
-  # which bootstrap derives from the subscription, project and environment.
+  # Server names are global: each ends in this piece of the bootstrap-derived account name.
   server_suffix = substr(var.storage_account_name, length(var.storage_account_name) - 6, 6)
 
   container     = "env"
