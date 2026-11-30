@@ -169,7 +169,7 @@ Terraform creates one **user-assigned managed identity per host** and assigns it
 | Every host | Key Vault Secrets User | its scope's vault |
 | Every host | Storage Blob Data Contributor | the environment container, limited by ABAC to its component prefix |
 | Every host | Storage Blob Data Reader | `bundles/<host>/` |
-| MCP host | Storage Blob Data Reader | `platform/dbt/built_commit` |
+| MCP host | Storage Blob Data Reader | `platform/dbt/built_commit`, `build_finished_at` and `built_relations.json`, as on AWS |
 | Setup host | Key Vault Secrets User | the `setup` vault |
 | Setup host | Key Vault Secrets Officer | each generated secret it creates, writes and reads back |
 
