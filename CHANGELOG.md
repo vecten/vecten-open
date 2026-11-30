@@ -28,7 +28,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - `vecten ship` and `deploy` reach Azure hosts through managed Run Command, one command per
   host at a time, with the agent's whole output read from Blob Storage. `destroy` on Azure takes
   its final snapshot as a `pg_dump` of every database into the backups account, which outlives
-  the environment, through a write-only link per dump; restore with `pg_restore`.
+  the environment, through a write-only link per dump, with each server's roles beside them;
+  restore the roles with `psql`, then the databases with `pg_restore`.
 - A Terraform root for Azure, `terraform/azure`: VMs with their own managed identities, Postgres
   Flexible Servers behind private endpoints with an opt-in public endpoint, a Blob container
   with per-host prefix rules, and DNS records in Azure DNS. Deploying to Azure is still to come
