@@ -1,7 +1,7 @@
 """Built-in descriptors loaded through the same entry points as project tools."""
 
 import asyncio
-from typing import Annotated, Literal
+from typing import Annotated
 
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field
@@ -10,7 +10,7 @@ from vecten_mcp.apps import scoped_model
 from vecten_mcp.audit_call import current_audit
 from vecten_mcp.auth.limits import RateLimit
 from vecten_mcp.failures import ModelNotReady
-from vecten_mcp.tool_service import CATEGORIES, RAISED_BY
+from vecten_mcp.tool_service import FeedbackCategory, RaisedBy
 from vecten_mcp.transport import current_request
 from vecten_shared.osi.sql_policy import read_statement
 
@@ -212,8 +212,8 @@ async def report_feedback(
     expected: str,
     returned: str,
     tool_calls: list[dict],
-    category: Literal[CATEGORIES],
-    raised_by: Literal[RAISED_BY],
+    category: FeedbackCategory,
+    raised_by: RaisedBy,
 ):
     """Report a wrong value, missing metric/dataset, wrong definition or access denial."""
     return await service_call(

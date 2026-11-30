@@ -3,11 +3,13 @@
 import json
 import time
 from threading import RLock
+from typing import NotRequired, TypedDict
 from uuid import uuid4
 
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
 
 from vecten_shared.output import ExitCode, Failure
 
@@ -20,11 +22,31 @@ PUBLISH_AHEAD = 7 * 86400
 TOKEN_LIFETIME = 3600
 
 
+class PendingKey(TypedDict):
+    kid: str
+    private: str
+    published_at: float
+
+
+class RetiredKey(TypedDict):
+    jwk: dict[str, str]
+    until: float
+
+
+class KeyRing(TypedDict):
+    # A ring with no signing key yet holds only `previous` until the first rotation.
+    kid: NotRequired[str]
+    private: NotRequired[str]
+    created_at: NotRequired[float]
+    previous: list[RetiredKey]
+    next: NotRequired[PendingKey]
+
+
 class SigningKeys:
     def __init__(self, provider, issuer, *, clock=time.time):
         self.provider, self.issuer, self.clock = provider, issuer.rstrip("/"), clock
         self.lock = RLock()
-        self.ring = {"previous": []}
+        self.ring: KeyRing = {"previous": []}
         try:
             self.ring = json.loads(provider.get_secret(SIGNING_SECRET))
         except KeyError:
@@ -43,12 +65,12 @@ class SigningKeys:
             if self.ring.get("private"):
                 previous.append({"jwk": self._public(self.ring), "until": now + TOKEN_LIFETIME})
             upcoming = self.ring.get("next") or _new_key(now)
-            ring = dict(
-                kid=upcoming["kid"],
-                private=upcoming["private"],
-                created_at=now,
-                previous=previous,
-            )
+            ring: KeyRing = {
+                "kid": upcoming["kid"],
+                "private": upcoming["private"],
+                "created_at": now,
+                "previous": previous,
+            }
             self.provider.put_secret("MCP_SIGNING_KEY", json.dumps(ring))
             self.ring = ring
 
@@ -59,7 +81,7 @@ class SigningKeys:
             upcoming = self.ring.get("next")
             if upcoming is None:
                 if now - self.ring["created_at"] >= ROTATE_AFTER - PUBLISH_AHEAD:
-                    ring = {**self.ring, "next": _new_key(now)}
+                    ring: KeyRing = {**self.ring, "next": _new_key(now)}
                     self.provider.put_secret("MCP_SIGNING_KEY", json.dumps(ring))
                     self.ring = ring
             elif now - upcoming["published_at"] >= PUBLISH_AHEAD:
@@ -68,8 +90,10 @@ class SigningKeys:
     @staticmethod
     def _public(entry):
         key = serialization.load_pem_private_key(entry["private"].encode(), password=None)
+        if not isinstance(key, rsa.RSAPrivateKey):
+            raise ValueError(f"signing key {entry['kid']} is not an RSA key")
         return {
-            **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())),
+            **json.loads(RSAAlgorithm.to_jwk(key.public_key())),
             "kid": entry["kid"],
             "use": "sig",
             "alg": "RS256",
@@ -142,7 +166,7 @@ class SigningKeys:
         return self.sign(subject, audience, expires_at, extra={"scope": scope})
 
 
-def _new_key(now):
+def _new_key(now: float) -> PendingKey:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     return {
         "kid": uuid4().hex,

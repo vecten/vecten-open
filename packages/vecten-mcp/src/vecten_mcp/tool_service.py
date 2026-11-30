@@ -2,6 +2,7 @@
 
 import json
 import time
+from typing import Literal, get_args
 
 from vecten_mcp.audit import bound_sql_hash, receipt, receipt_time
 from vecten_mcp.auth.limits import RateLimiter
@@ -9,14 +10,16 @@ from vecten_mcp.auth.service import is_admin
 from vecten_mcp.queries import query_setting
 from vecten_shared.osi.sql_policy import read_statement
 
-CATEGORIES = (
+FeedbackCategory = Literal[
     "wrong value",
     "missing metric",
     "missing dataset",
     "wrong definition",
     "access denied",
-)
-RAISED_BY = ("user", "agent")
+]
+RaisedBy = Literal["user", "agent"]
+CATEGORIES: tuple[FeedbackCategory, ...] = get_args(FeedbackCategory)
+RAISED_BY: tuple[RaisedBy, ...] = get_args(RaisedBy)
 STATUSES = ("open", "triaged", "dismissed", "resolved")
 TEXT_CAP = 4096
 SQL_CAP = 16384
