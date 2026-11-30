@@ -1,0 +1,166 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Pull requests target the open release branch, as CONTRIBUTING.md requires; main takes release merges only.",
+    "versions.toml holds the versions the product promises; `vecten update` and `vecten dev bump-version` change them, so dependency ranges stay as they are and only uv.lock moves within them.",
+    "A publish.yml image-job action update also needs IMAGE_JOB_ACTIONS in test_publish_workflow.py changed by hand: that list is the deliberate review of what holds the registry credential."
+  ],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "baseBranchPatterns": [
+    "/^release\\/.+$/"
+  ],
+  "timezone": "Europe/Warsaw",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "minimumReleaseAge": "14 days",
+  "prConcurrentLimit": 5,
+  "labels": [
+    "dependencies"
+  ],
+  "enabledManagers": [
+    "pep621",
+    "github-actions",
+    "dockerfile",
+    "terraform-version",
+    "custom.regex"
+  ],
+  "pep621": {
+    "rangeStrategy": "in-range-only"
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ]
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "dependencies",
+      "security"
+    ],
+    "minimumReleaseAge": null,
+    "schedule": [
+      "at any time"
+    ]
+  },
+  "osvVulnerabilityAlerts": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The action pins rendered projects and the repository's CI share.",
+      "managerFilePatterns": [
+        "/^packages/vecten-shared/src/vecten_shared/versions\\.toml$/"
+      ],
+      "matchStrings": [
+        "= \"(?<depName>[\\w.-]+/[\\w.-]+)@(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The browser tests' image, whose tag names the Playwright release uv.lock resolves.",
+      "managerFilePatterns": [
+        "/^packages/vecten-shared/src/vecten_shared/versions\\.toml$/"
+      ],
+      "matchStrings": [
+        "playwright_image = \"(?<depName>mcr\\.microsoft\\.com/playwright/python):(?<currentValue>v[\\d.]+-noble)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-noble$"
+    },
+    {
+      "customType": "regex",
+      "description": "The uv the dependency audit job pins, since uv audit is experimental.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "astral-sh/setup-uv@[0-9a-f]{40} # v[\\d.]+\\n\\s+with:\\n\\s+version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "astral-sh/uv",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Workflow pins and the versions.toml copies of them move in one pull request, so CI's table check holds.",
+      "matchDepNames": [
+        "/^[\\w.-]+/[\\w.-]+$/"
+      ],
+      "matchDatasources": [
+        "github-tags"
+      ],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "description": "Lock-only moves within the declared ranges, in one weekly pull request with lock maintenance's cadence.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "Python lock",
+      "groupSlug": "python-lock"
+    },
+    {
+      "description": "The browser group's playwright and its CI image are one Playwright release.",
+      "matchDepNames": [
+        "playwright",
+        "mcr.microsoft.com/playwright/python"
+      ],
+      "groupName": "Playwright",
+      "groupSlug": "playwright",
+      "rangeStrategy": "pin"
+    },
+    {
+      "description": "uv in the image build stage and in the audit job.",
+      "matchDepNames": [
+        "ghcr.io/astral-sh/uv",
+        "astral-sh/uv"
+      ],
+      "groupName": "uv",
+      "groupSlug": "uv"
+    },
+    {
+      "description": "Image ARG defaults are build-images' versions.toml values, not Renovate's to change.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchDepNames": [
+        "apache/airflow",
+        "python"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The engine's minor is a product promise in versions.toml; patches only.",
+      "matchManagers": [
+        "terraform-version"
+      ],
+      "allowedVersions": "/^1\\.16\\./"
+    },
+    {
+      "description": "The runner is versions.toml's github_actions.runner, which rendered projects share.",
+      "matchDepTypes": [
+        "github-runner"
+      ],
+      "enabled": false
+    }
+  ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/tests/**",
+    "**/fixtures/**",
+    "packages/vecten/src/vecten/extension_skeleton/**",
+    "packages/vecten/src/vecten/scaffold/template/**"
+  ]
+}
