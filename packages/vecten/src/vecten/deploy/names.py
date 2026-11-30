@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import uuid
 from datetime import UTC, datetime
 
 from vecten_shared.output import ExitCode, Failure
@@ -144,3 +146,38 @@ def snapshot_name(project: str, env: str, key: str, now: datetime) -> str:
         raise ValueError("snapshot_name needs a timezone-aware datetime")
     stamp = now.astimezone(UTC).strftime("%Y%m%d%H%M%S")
     return f"{rds_identifier(project, env, key)}-final-{stamp}"
+
+
+# Azure storage account names are global, 3 to 24 lowercase letters and digits; each
+# environment has one per role, told apart by the role's first letter.
+AZURE_ACCOUNT_ROLES = ("state", "backups", "env")
+# Key Vault names are global and at most 24 characters, and `<prefix>-platform` is the longest.
+_AZURE_VAULT_HASH = 12
+_AZURE_NAMESPACE = uuid.UUID("6f3c2a4e-8d1b-5e7a-9c0f-1b2d3e4f5a6b")
+
+
+def _azure_hash(*parts: str) -> str:
+    return hashlib.sha256("/".join(parts).encode()).hexdigest()
+
+
+def azure_account_name(subscription: str, project: str, env: str, role: str) -> str:
+    """`vt<role letter><21 hex>`, from the subscription, project, environment and role."""
+    if role not in AZURE_ACCOUNT_ROLES:
+        raise ValueError(f"account role {role!r} is not one of {AZURE_ACCOUNT_ROLES}")
+    return f"vt{role[0]}{_azure_hash(subscription, project, env, role)[:21]}"
+
+
+def azure_vault_prefix(subscription: str, project: str, env: str) -> str:
+    """`kv<12 hex>`; the environment's vaults are `<prefix>-<scope>`."""
+    return f"kv{_azure_hash(subscription, project, env, 'vaults')[:_AZURE_VAULT_HASH]}"
+
+
+def azure_writer_role_id(subscription: str) -> str:
+    """The name of the Vecten Blob Data Writer role definition in `subscription`."""
+    return str(uuid.uuid5(_AZURE_NAMESPACE, f"blob-writer/{subscription.lower()}"))
+
+
+def azure_role_assignment_name(scope: str, role_definition_id: str, principal_id: str) -> str:
+    """A role assignment's name: one per scope, role and principal, so a rerun finds it."""
+    key = f"{scope.lower()}|{role_definition_id.lower()}|{principal_id.lower()}"
+    return str(uuid.uuid5(_AZURE_NAMESPACE, key))

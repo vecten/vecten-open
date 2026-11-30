@@ -1,0 +1,178 @@
+"""Azure Resource Manager in process, behind the real azure-core pipeline.
+
+`FakeArm` is a `requests` adapter mounted on a real `RequestsTransport`, so requests are signed
+and retried by the pipeline the CLI uses before they reach it. It keeps resources by their
+lower-cased ID, answers `PUT` with the stored resource and `provisioningState: Succeeded`, and
+lists a collection by the resources stored directly under it.
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+from dataclasses import dataclass, field
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import requests
+from requests.adapters import BaseAdapter
+from requests.structures import CaseInsensitiveDict
+
+TOKEN = "fake-arm-token"
+HOST = "management.azure.com"
+
+
+@dataclass
+class FakeCredential:
+    scopes: list[str] = field(default_factory=list)
+    claims: dict = field(default_factory=lambda: {"oid": "operator-oid", "idtyp": "user"})
+
+    def get_token(self, *scopes, **kwargs):
+        import base64
+
+        from azure.core.credentials import AccessToken
+
+        self.scopes.extend(scopes)
+        payload = base64.urlsafe_b64encode(json.dumps(self.claims).encode()).decode().rstrip("=")
+        return AccessToken(f"e30.{payload}.sig", 2**31 - 1)
+
+
+def _response(request, status: int, doc: dict | None = None, headers: dict | None = None):
+    body = b"" if doc is None else json.dumps(doc).encode()
+    response = requests.Response()
+    response.status_code = status
+    response.headers = CaseInsensitiveDict(headers or {})
+    response.headers.setdefault("Content-Type", "application/json")
+    response.headers.setdefault("Content-Length", str(len(body)))
+    response._content = body
+    response._content_consumed = True
+    response.raw = io.BytesIO(body)
+    response.request = request
+    response.url = request.url
+    response.reason = "fake"
+    return response
+
+
+class FakeArm(BaseAdapter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.resources: dict[str, dict] = {}
+        self.calls: list[tuple[str, str, dict | None]] = []
+        # (method, lower-cased path) -> (status, error code), answered instead of the resource
+        self.fail: dict[tuple[str, str], tuple[int, str]] = {}
+        # lower-cased path -> how many polls a PUT to it stays InProgress
+        self.slow: dict[str, int] = {}
+        self._operations: dict[str, dict] = {}
+        self.page_size = 2
+        self.credential = FakeCredential()
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeArm:
+        from azure.core.pipeline.transport import RequestsTransport
+
+        from vecten_shared import azure_clients
+
+        session = requests.Session()
+        session.mount("https://", self)
+        transport = RequestsTransport(session=session, session_owner=False)
+        monkeypatch.setattr(azure_clients, "TRANSPORT", transport)
+        monkeypatch.setattr(azure_clients, "credential", lambda: self.credential)
+        return self
+
+    def add(self, resource_id: str, doc: dict | None = None) -> dict:
+        stored = {"id": resource_id, "name": resource_id.rsplit("/", 1)[-1], **(doc or {})}
+        self.resources[resource_id.lower()] = stored
+        return stored
+
+    def get(self, resource_id: str) -> dict | None:
+        return self.resources.get(resource_id.lower())
+
+    def writes(self, method: str = "PUT") -> list[str]:
+        return [path for m, path, _ in self.calls if m == method]
+
+    def close(self) -> None:
+        pass
+
+    def send(self, request, **kwargs):
+        url = urlsplit(request.url)
+        path = url.path.rstrip("/")
+        key = path.lower()
+        body = json.loads(request.body) if request.body else None
+        if url.hostname != HOST:
+            return _response(request, 404, {"error": {"code": "UnknownHost"}})
+        self.calls.append((request.method, path, body))
+        if not request.headers.get("Authorization", "").startswith("Bearer "):
+            return _response(request, 401, {"error": {"code": "AuthenticationFailed"}})
+        if (request.method, key) in self.fail:
+            status, code = self.fail[(request.method, key)]
+            return _response(request, status, {"error": {"code": code, "message": "fake"}})
+        if key.startswith("/operations/"):
+            return self._operation(request, key)
+        if request.method == "GET":
+            if key in self.resources:
+                return _response(request, 200, self.resources[key])
+            listed = self._listing(key)
+            if listed is not None:
+                return self._page(request, path, listed, url)
+            return _response(request, 404, {"error": {"code": "ResourceNotFound"}})
+        if request.method == "PUT":
+            return self._put(request, path, key, body or {})
+        if request.method == "POST":
+            return _response(request, 200, {})
+        if request.method == "DELETE":
+            self.resources.pop(key, None)
+            return _response(request, 200)
+        return _response(request, 405)
+
+    def _put(self, request, path: str, key: str, body: dict):
+        existed = key in self.resources
+        doc = copy.deepcopy(body)
+        doc["id"] = path
+        doc["name"] = path.rsplit("/", 1)[-1]
+        doc.setdefault("properties", {})
+        doc["properties"]["provisioningState"] = "Succeeded"
+        self.resources[key] = doc
+        polls = self.slow.get(key, 0)
+        if polls:
+            operation = f"/operations/{len(self._operations)}"
+            self._operations[operation] = {"remaining": polls}
+            headers = {"Azure-AsyncOperation": f"https://{HOST}{operation}", "Retry-After": "0"}
+            return _response(request, 201, doc, headers)
+        return _response(request, 200 if existed else 201, doc)
+
+    def _operation(self, request, key: str):
+        state = self._operations[key]
+        if state["remaining"] > 0:
+            state["remaining"] -= 1
+            return _response(request, 200, {"status": "InProgress"}, {"Retry-After": "0"})
+        return _response(request, 200, {"status": "Succeeded"})
+
+    def _listing(self, key: str) -> list[dict] | None:
+        depth = key.count("/") + 1
+        found = [
+            doc
+            for k, doc in sorted(self.resources.items())
+            if k.startswith(key + "/") and k.count("/") == depth
+        ]
+        # A collection is a path whose last segment is a resource type, not a name.
+        last = key.rsplit("/", 1)[-1]
+        if found or last in _COLLECTIONS:
+            return found
+        return None
+
+    def _page(self, request, path: str, items: list[dict], url):
+        start = int(parse_qs(url.query).get("skip", ["0"])[0])
+        doc: dict = {"value": items[start : start + self.page_size]}
+        if start + self.page_size < len(items):
+            doc["nextLink"] = f"https://{HOST}{path}?api-version=x&skip={start + self.page_size}"
+        return _response(request, 200, doc)
+
+
+_COLLECTIONS = {
+    "dnszones",
+    "roleassignments",
+    "federatedidentitycredentials",
+    "resourcegroups",
+    "vaults",
+    "storageaccounts",
+}
