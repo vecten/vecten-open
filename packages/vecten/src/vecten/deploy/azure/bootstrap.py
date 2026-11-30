@@ -650,6 +650,8 @@ def prepare(arm: Arm, target: Target) -> Prepared:
             plan_variable_names(t.env), plan["client"], t.tenant, t.subscription
         ),
         report={
+            "deploy_identity": f"{prefix}-deploy",
+            "plan_identity": f"{prefix}-plan",
             "created": b.ledger.created,
             "updated": b.ledger.updated,
             "recovered": b.ledger.recovered,
