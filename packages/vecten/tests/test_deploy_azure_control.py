@@ -675,14 +675,37 @@ def test_the_operators_listing_reports_a_vault_that_refuses_it(tmp_path, monkeyp
     assert exc.value.code == ExitCode.TOOL_FAILED and "GetSecrets" in exc.value.message
 
 
-def test_the_cloud_root_asks_for_at_least_what_each_server_holds(applied):
-    plane, outputs, arm, _ = applied
-    arm.get(f"{SERVERS}/vecten-acme-prod-warehouse-abcdef")["properties"]["storage"] = {
-        "storageSizeGB": 512
-    }
-    assert READ_CURRENT_STORAGE(plane) == {"warehouse": 512}
-    arm.resources.pop(f"{SERVERS}/vecten-acme-prod-warehouse-abcdef".lower())
-    assert READ_CURRENT_STORAGE(plane) == {}
+def test_the_plan_identity_finds_each_servers_storage_without_reading_a_blob(tmp_path, monkeypatch):
+    # The plan identity reads the environment's group as Reader and no blob but the state's.
+    monkeypatch.setattr(AzureControlPlane, "_current_storage_gb", READ_CURRENT_STORAGE)
+    data = _blob_fake(monkeypatch)
+    data.fail = (403, "AuthorizationPermissionMismatch", "plan identity")
+    arm = fakes.FakeArm().install_with(monkeypatch, data)
+    arm.add(
+        f"{SERVERS}/vecten-acme-prod-state-vteenv",
+        {"properties": {"storage": {"storageSizeGB": 32}}},
+    )
+    arm.add(
+        f"{SERVERS}/vecten-acme-prod-warehouse-vteenv",
+        {"properties": {"storage": {"storageSizeGB": 512}}},
+    )
+    # A server of another environment in the group, and one still creating, are left alone.
+    arm.add(
+        f"{SERVERS}/vecten-acme-qa-warehouse-zzzzzz",
+        {"properties": {"storage": {"storageSizeGB": 64}}},
+    )
+    arm.add(f"{SERVERS}/vecten-acme-prod-state-other1", {"properties": {}})
+    (root,) = _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert dict(root.extra_vars)["postgres_current_storage_gb"] == '{"state":32,"warehouse":512}'
+    assert not [call for call in data.calls if "blob.core.windows.net" in call[1]]
+
+
+def test_no_server_yet_asks_for_the_tiers_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(AzureControlPlane, "_current_storage_gb", READ_CURRENT_STORAGE)
+    data = _blob_fake(monkeypatch)
+    fakes.FakeArm().install_with(monkeypatch, data)
+    (root,) = _project_with_root(tmp_path).terraform_roots("prod", cloud_only=True)
+    assert dict(root.extra_vars)["postgres_current_storage_gb"] == "{}"
 
 
 def test_the_cloud_root_takes_the_current_storage_as_a_var(tmp_path, monkeypatch):

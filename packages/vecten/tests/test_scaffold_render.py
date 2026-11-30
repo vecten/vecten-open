@@ -891,3 +891,18 @@ def test_azure_runbook_restores_every_database_the_final_dump_holds(tmp_path, pa
     if params.profile == "minimal":
         assert "warehouse-warehouse.dump" not in section and "warehouse-roles.sql" not in section
     assert ("two passes" in section) is ("mcp" in params.components)
+    # Each server's roles replay as the login its paragraph names: `provisioner` on the server
+    # holding a warehouse the MCP manages roles in, the admin elsewhere.
+    managed = "platform" in params.components and params.warehouse == "postgres"
+    servers = ["state", "warehouse"] if managed and params.profile == "standard" else ["state"]
+    warehouse_server = "state" if params.profile == "minimal" else "warehouse"
+    replays = [line.strip() for line in section.splitlines() if line.strip().startswith("psql -f")]
+    expected = []
+    for server in servers:
+        mcp_manages = "mcp" in params.components and managed and server == warehouse_server
+        login = "provisioner" if mcp_manages else "vecten_admin"
+        expected.append(
+            f'psql -f {server}-roles.sql "host=<{server} server>.postgres.database.azure.com '
+            f'dbname=postgres user={login} sslmode=verify-full sslrootcert=system"'
+        )
+    assert replays == expected

@@ -6,7 +6,12 @@ import pytest
 
 from vecten.deploy.azure import bootstrap
 from vecten.deploy.azure.arm import Arm
-from vecten.deploy.names import azure_account_name, azure_vault_prefix, azure_writer_role_id
+from vecten.deploy.names import (
+    azure_account_name,
+    azure_group_names,
+    azure_vault_prefix,
+    azure_writer_role_id,
+)
 from vecten_shared.output import ExitCode, Failure
 
 
@@ -40,8 +45,9 @@ TARGET = bootstrap.Target(
     operator_id="operator-oid",
     operator_type="User",
 )
-ENV_GROUP = f"{S}/resourceGroups/vecten-acme-prod"
-STATE_GROUP = f"{S}/resourceGroups/vecten-acme-prod-state"
+ENV_GROUP_NAME, STATE_GROUP_NAME = azure_group_names(SUB, "acme", "prod")
+ENV_GROUP = f"{S}/resourceGroups/{ENV_GROUP_NAME}"
+STATE_GROUP = f"{S}/resourceGroups/{STATE_GROUP_NAME}"
 STATE_ACCOUNT = azure_account_name(SUB, "acme", "prod", "state")
 BACKUPS_ACCOUNT = azure_account_name(SUB, "acme", "prod", "backups")
 VAULTS = azure_vault_prefix(SUB, "acme", "prod")
@@ -239,7 +245,7 @@ def test_operator_gets_the_data_roles(arm):
             for s in ("platform", "mcp", "deploy", "admin", "setup")
         ),
         ("tfstate", bootstrap.BLOB_CONTRIBUTOR),
-        ("vecten-acme-prod", bootstrap.BLOB_CONTRIBUTOR),
+        (ENV_GROUP_NAME, bootstrap.BLOB_CONTRIBUTOR),
         (BACKUPS_ACCOUNT, bootstrap.BLOB_CONTRIBUTOR),
         (BACKUPS_ACCOUNT, bootstrap.BLOB_DELEGATOR),
     }
@@ -276,8 +282,8 @@ def test_cloud_ids_record_the_names_terraform_takes(arm):
     assert result.cloud_ids == {
         "subscription": SUB,
         "tenant": TARGET.tenant,
-        "resource_group": "vecten-acme-prod",
-        "state_group": "vecten-acme-prod-state",
+        "resource_group": ENV_GROUP_NAME,
+        "state_group": STATE_GROUP_NAME,
         "state_account": STATE_ACCOUNT,
         "backups_account": BACKUPS_ACCOUNT,
         "env_account": azure_account_name(SUB, "acme", "prod", "env"),
@@ -454,7 +460,7 @@ def test_a_group_another_environment_holds_is_refused_before_any_write(arm):
     with pytest.raises(Failure) as exc:
         run()
     assert exc.value.code == ExitCode.REFUSED
-    assert "vecten-acme-prod-state" in exc.value.message and "acme-prod" in exc.value.message
+    assert STATE_GROUP_NAME in exc.value.message and "acme-prod" in exc.value.message
     assert arm.get(STATE_GROUP)["tags"] == foreign
     assert [c for c in arm.calls if c[0] != "GET"] == []
 
@@ -463,7 +469,7 @@ def test_a_group_vecten_did_not_make_is_refused(arm):
     arm.add(ENV_GROUP, {"location": "germanywestcentral", "tags": {"owner": "finance"}})
     with pytest.raises(Failure) as exc:
         run()
-    assert exc.value.code == ExitCode.REFUSED and "vecten-acme-prod" in exc.value.message
+    assert exc.value.code == ExitCode.REFUSED and ENV_GROUP_NAME in exc.value.message
     assert [c for c in arm.calls if c[0] != "GET"] == []
 
 
@@ -481,3 +487,31 @@ def test_a_group_an_earlier_bootstrap_made_gains_its_role(arm):
     arm.add(ENV_GROUP, {"location": "germanywestcentral", "tags": dict(own)})
     run()
     assert arm.get(ENV_GROUP)["tags"] == own | {"vecten:role": "environment"}
+
+
+def test_group_names_cannot_collide_across_projects_or_kinds():
+    # Both read `vecten-acme-prod-state` as a bare prefix.
+    first = azure_group_names(SUB, "acme-prod", "state")
+    second = azure_group_names(SUB, "acme", "prod")
+    assert len({*first, *second}) == 4
+    assert first[0].startswith("vecten-acme-prod-state-") and second[1].endswith("-state")
+
+
+def test_a_group_made_between_the_check_and_the_write_is_refused(arm, monkeypatch):
+    foreign = {"vecten:project": "other", "vecten:env": "prod", "vecten:role": "environment"}
+    register = bootstrap._Bootstrap.register_providers
+
+    def another_run_makes_the_group(self):
+        register(self)
+        arm.add(ENV_GROUP, {"location": "germanywestcentral", "tags": dict(foreign)})
+
+    monkeypatch.setattr(bootstrap._Bootstrap, "register_providers", another_run_makes_the_group)
+    with pytest.raises(Failure) as exc:
+        run()
+    assert exc.value.code == ExitCode.REFUSED and ENV_GROUP_NAME in exc.value.message
+    assert arm.get(ENV_GROUP)["tags"] == foreign
+    assert not [
+        path
+        for method, path, _ in arm.calls
+        if method == "PUT" and path.lower() == ENV_GROUP.lower()
+    ]

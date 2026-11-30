@@ -1037,13 +1037,13 @@ instance's log from the Managed Databases API instead, a whole UTC day per file:
 ## Azure deployment
 
 An environment such as `prod` runs in one Azure subscription, in two resource groups. The
-environment group `<prefix>` (the name prefix, spelled out below) holds a virtual machine (VM)
+environment group `<group>` (named below) holds a virtual machine (VM)
 per host, each with a user-assigned
 managed identity; Azure Database for PostgreSQL flexible servers reached through private
 endpoints; a Key Vault per secret scope; a storage account whose `env` container holds bundles,
 dbt artifacts and Airflow logs; and an A record per component in your Azure DNS zone
 (`airflow.<domain>` for the platform, `mcp.<domain>` for the MCP). The state group
-`<prefix>-state` holds the Terraform state account, the backups account that keeps the final
+`<state group>` holds the Terraform state account, the backups account that keeps the final
 dumps `vecten destroy` takes, and the identities GitHub Actions signs in as. Under the
 `standard` profile (`profile` in `vecten.toml`) the hosts are `platform` and `mcp`, one per component the project has; under
 `minimal` one host, `main`, runs everything. The servers are `state`, which holds the `airflow`
@@ -1075,11 +1075,12 @@ environment's names lowercased with each run of other characters as one `-`, the
 shortened when the two names are long; `az` is the Azure CLI, signed in with `az login` and set
 to the environment's subscription with `az account set --subscription <subscription id>`.
 `vecten.toml` records the Azure names and IDs the environment uses under `[environments.<env>]`, in
-`cloud_ids`: the subscription and tenant, the storage accounts (`state_account`,
+`cloud_ids`: the subscription and tenant, the environment's resource groups `<group>` and
+`<state group>` (`resource_group`, `state_group`), the storage accounts (`state_account`,
 `backups_account`, `env_account`), the vaults' prefix (`vault_prefix`), the DNS zone's resource
 group (`dns_zone_group`) and the blob writer role's name, a GUID (`writer_role`). A server is named
 `<prefix>-<instance>-<last six characters of env_account>`; `az postgres flexible-server list
---resource-group <prefix> --output table` lists them.
+--resource-group <group> --output table` lists them.
 
 ### What `vecten bootstrap` creates
 
@@ -1088,7 +1089,9 @@ login, which needs Owner on the subscription: it creates resource groups, identi
 role and role assignments. Running it again is safe. It registers the resource providers the
 environment uses, then creates or updates:
 
-- The resource groups `<prefix>` and `<prefix>-state`.
+- The resource groups `<group>` and `<state group>`: `<prefix>-<six hex characters>` and that
+  with `-state`. The hex part, of the subscription, the project and the environment, keeps an
+  environment's groups apart from any other's, whose bare prefixes can read the same.
 - The Terraform state account `state_account`, with the container `tfstate`: versioned, with
   deleted containers kept seven days, TLS 1.2 or later, and no shared keys, so every request
   carries an Entra ID token. Terraform locks the state by leasing its blob. `vecten destroy`
@@ -1245,8 +1248,8 @@ Azure VM Agent, the Azure service on the VM that runs commands, is not ready yet
 can be. Then it polls each component's health URL; when a
 poll fails, it runs the agent's rollback the same way and fails naming the component.
 A ship cancelled while its command runs leaves the command on the VM, where the next ship
-waits for it to finish; `az vm run-command list --resource-group <prefix> --vm-name
-<prefix>-<host>` lists it, and `az vm run-command delete --resource-group <prefix> --vm-name
+waits for it to finish; `az vm run-command list --resource-group <group> --vm-name
+<prefix>-<host>` lists it, and `az vm run-command delete --resource-group <group> --vm-name
 <prefix>-<host> --name <name> --yes` removes it.
 
 ### Network
@@ -1338,14 +1341,14 @@ digits and hyphens, such as `<prefix>-restored` shortened to fit.
 1. Restore the server; it comes back with the network settings and admin password it had at
    that moment:
 
-       az postgres flexible-server restore --resource-group <prefix> --name <restored> \
+       az postgres flexible-server restore --resource-group <group> --name <restored> \
          --source-server <server> --restore-time <UTC time, as 2026-01-31T09:00:00Z>
 
 2. Open the restored server to your own address only:
 
-       az postgres flexible-server update --resource-group <prefix> --name <restored> \
+       az postgres flexible-server update --resource-group <group> --name <restored> \
          --public-access Enabled
-       az postgres flexible-server firewall-rule create --resource-group <prefix> \
+       az postgres flexible-server firewall-rule create --resource-group <group> \
          --name <restored> --rule-name operator \
          --start-ip-address <your address> --end-ip-address <your address>
 
@@ -1360,7 +1363,7 @@ digits and hyphens, such as `<prefix>-restored` shortened to fit.
 
 4. Delete the restored server once the data checks out:
 
-       az postgres flexible-server delete --resource-group <prefix> --name <restored> --yes
+       az postgres flexible-server delete --resource-group <group> --name <restored> --yes
 
 After a destroy, run `vecten deploy --env <env>` first, so the servers exist again, then restore
 every database from its final dump; your login reads the backups account. A database dump
@@ -1370,9 +1373,16 @@ on; the others come back without passwords.[% if 'mcp' in components and managed
 `provisioner`, whose password is `MCP_PROVISIONER_PASSWORD`: the MCP manages the people's roles as
 the role that created them.[% endif %]
 
+[%- for server in (['state', 'warehouse'] if managed_warehouse and profile == 'standard' else ['state']) %]
+[%- set login = 'provisioner' if 'mcp' in components and managed_warehouse and server == warehouse_server else 'vecten_admin' %]
+
     az storage blob download --auth-mode login --account-name <backups_account> \
-      --container-name backups --name <final>/<server key>-roles.sql --file roles.sql
-    psql -f roles.sql "host=<server>.postgres.database.azure.com dbname=postgres user=vecten_admin sslmode=verify-full sslrootcert=system"
+      --container-name backups --name <final>/[[ server ]]-roles.sql --file [[ server ]]-roles.sql
+    psql -f [[ server ]]-roles.sql "host=<[[ server ]] server>.postgres.database.azure.com dbname=postgres user=[[ login ]] sslmode=verify-full sslrootcert=system"
+[%- endfor %]
+
+Then restore each database in the table from its final dump, on its server:
+
     az storage blob download --auth-mode login --account-name <backups_account> \
       --container-name backups --name <final>/<server key>-<database>.dump --file <database>.dump
     pg_restore --clean --if-exists --no-owner --role=<role> --single-transaction \
@@ -1485,7 +1495,7 @@ dumps with `az storage blob delete --auth-mode login --account-name <backups_acc
       export ARM_SUBSCRIPTION_ID=<subscription> ARM_TENANT_ID=<tenant>
       terraform init -reconfigure -backend-config=storage_account_name=<state_account> \
         -backend-config=container_name=tfstate -backend-config=key=<env>/azure.tfstate
-      terraform apply -var-file=../../envs/<env>.tfvars -var resource_group_name=<prefix> \
+      terraform apply -var-file=../../envs/<env>.tfvars -var resource_group_name=<group> \
         -var vault_prefix=<vault_prefix> -var storage_account_name=<env_account> \
         -var dns_zone_resource_group=<dns_zone_group> \
         -var blob_writer_role_id=/subscriptions/<subscription>/providers/Microsoft.Authorization/roleDefinitions/<writer_role>
@@ -1540,7 +1550,7 @@ long-running process, such as a bot or a portal, served on a hostname of its own
   stack on that VM, stays down until the cause is fixed.[% if cloud == 'aws' %] Read why with
   `journalctl -u vecten-services-guard.service`, run on the VM through Systems Manager Run
   Command.[% elif cloud == 'azure' %] Read why with `az vm run-command invoke --resource-group
-  <prefix> --name <prefix>-<host> --command-id RunShellScript --scripts "journalctl -u
+  <group> --name <prefix>-<host> --command-id RunShellScript --scripts "journalctl -u
   vecten-services-guard.service"`.[% else %] A Scaleway VM accepts no SSH and Scaleway offers no run-command API, so
   the unit's log cannot be read from outside, and Vecten has no command that repairs the VM in
   place; the way back is a new VM, which loses what the old one kept on its disk (see "Changes

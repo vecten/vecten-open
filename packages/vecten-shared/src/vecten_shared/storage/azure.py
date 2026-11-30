@@ -157,6 +157,17 @@ class BlobLock:
                 self._lost = True
                 return
 
+    def check(self) -> bool:
+        """Renew the lease now; False when it lapsed, so another holder may have taken it."""
+        from azure.core.exceptions import AzureError
+
+        if not self._lost:
+            try:
+                self._lease.renew()
+            except AzureError:
+                self._lost = True
+        return not self._lost
+
     def holder(self) -> dict[str, str]:
         """The metadata the current holder set; empty when the blob has none."""
         found = self.store.lease(self.key)

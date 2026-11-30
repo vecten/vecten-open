@@ -167,6 +167,18 @@ def azure_account_name(subscription: str, project: str, env: str, role: str) -> 
     return f"vt{role[0]}{_azure_hash(subscription, project, env, role)[:21]}"
 
 
+def azure_group_names(subscription: str, project: str, env: str) -> tuple[str, str]:
+    """The environment's group and its state group: `<prefix>-<6 hex>` and that with `-state`.
+
+    `<prefix>` alone collides: project `acme-prod` with environment `state` and project `acme`
+    with `prod-state` both read `vecten-acme-prod-state`. The hex part, of the subscription,
+    project and environment, tells them apart, and holds no `s`, so an environment group never
+    reads as another's state group.
+    """
+    base = f"{name_prefix(project, env)}-{_azure_hash(subscription, project, env, 'groups')[:6]}"
+    return base, f"{base}-state"
+
+
 def azure_vault_prefix(subscription: str, project: str, env: str) -> str:
     """`kv<12 hex>`; the environment's vaults are `<prefix>-<scope>`."""
     return f"kv{_azure_hash(subscription, project, env, 'vaults')[:_AZURE_VAULT_HASH]}"
