@@ -696,3 +696,59 @@ def test_a_download_that_never_succeeds_fails_naming_the_step(tmp_path, monkeypa
         env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
     )
     assert done.returncode == 1 and "vecten ship: download failed" in done.stderr
+
+
+def test_a_ship_that_lost_the_host_during_its_poll_never_rolls_back_the_next_one(
+    fakes, monkeypatch, tmp_path
+):
+    arm, data = fakes
+    seen = vm_runs(arm, data)
+    newer = "b" * 40
+    polls = []
+
+    def poll(url, window, healthy):
+        polls.append(url)
+        if len(polls) == 1:
+            # A's lease lapses mid-poll, and B claims the host and ships a newer release.
+            del data.lease_ids[LOCK]
+            data.leases[("vteenv", "env")].discard("locks/main")
+            later = tmp_path / "b.tar.gz"
+            later.write_bytes(b"newer")
+            ship.ship_host(_outputs(), "main", later, newer, CLIENT)
+            return False
+        return True
+
+    monkeypatch.setattr(ship, "poll", poll)
+    bundle = tmp_path / "main.tar.gz"
+    bundle.write_bytes(b"bundle")
+    with pytest.raises(Failure) as exc:
+        ship.ship_host(_outputs(), "main", bundle, COMMIT, CLIENT)
+    assert exc.value.details["rolled_back"] is False
+    assert "nothing was rolled back" in exc.value.message
+    scripts = [body["properties"]["source"]["script"] for body in seen]
+    assert not any("apply.py rollback" in script for script in scripts)
+    assert [newer in script for script in scripts] == [False, True]
+    assert LOCK not in data.lease_ids
+
+
+@pytest.mark.parametrize("current_is_ours", [True, False])
+def test_the_rollback_runs_only_while_the_host_runs_the_failed_release(
+    tmp_path, monkeypatch, current_is_ours
+):
+    import os
+    import subprocess
+
+    releases = tmp_path / "releases"
+    monkeypatch.setattr(ship, "RELEASES", str(releases))
+    for commit in (COMMIT, "b" * 40):
+        agent = releases / commit / ".vecten" / "ship" / "apply.py"
+        agent.parent.mkdir(parents=True)
+        agent.write_text(f"print('rolled back from {commit[:4]}')\n")
+    (releases / "current").symlink_to(releases / (COMMIT if current_is_ours else "b" * 40))
+    done = subprocess.run(
+        ["sh", "-c", ship.rollback_script(COMMIT)], capture_output=True, text=True, env=os.environ
+    )
+    if current_is_ours:
+        assert done.returncode == 0 and f"rolled back from {COMMIT[:4]}" in done.stdout
+    else:
+        assert done.returncode == 3 and "another release" in done.stderr and done.stdout == ""
