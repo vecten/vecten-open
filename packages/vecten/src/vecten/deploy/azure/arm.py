@@ -13,6 +13,7 @@ import re
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urljoin
 
 from vecten_shared import azure_clients
 from vecten_shared.output import ExitCode, Failure
@@ -146,13 +147,25 @@ class Arm:
         doc = self._check("PUT", path, response)
         operation = response.headers.get("Azure-AsyncOperation")
         location = response.headers.get("Location")
-        if response.status_code in (201, 202) and (operation or location):
-            self._wait(path, operation, location, response)
-            return self.get(path, api_version) or {}
-        if self._state(doc) not in TERMINAL and doc is not None:
+        finished = response.status_code != 202 and self._state(doc) in TERMINAL
+        if finished:
+            # A 200 or 201 whose body is final is done, whatever headers come with it:
+            # Managed Identity answers a create with a Location naming the resource itself.
+            if self._state(doc) != "succeeded":
+                raise ArmError(
+                    "PUT", resource_type(path), response.status_code, self._state(doc).title()
+                )
+            return doc or {}
+        if operation or (response.status_code == 202 and location):
+            self._wait(
+                path,
+                operation and urljoin(MANAGEMENT, operation),
+                location and urljoin(MANAGEMENT, location),
+                response,
+            )
+        else:
             self._wait_resource(path, api_version, response)
-            return self.get(path, api_version) or {}
-        return doc or {}
+        return self.get(path, api_version) or {}
 
     @staticmethod
     def _state(doc: Any) -> str:

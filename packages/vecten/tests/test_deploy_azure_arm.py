@@ -92,3 +92,32 @@ def test_a_long_operation_that_fails_is_an_error(arm, monkeypatch):
         client().put(path, "2023-05-01", {})
     assert exc.value.error == "Conflict"
     assert "Microsoft.Storage/storageAccounts" in exc.value.message
+
+
+def test_a_created_resource_that_is_already_finished_is_not_polled(arm):
+    path = f"{GROUP}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/deploy"
+    done = client().put(path, "2023-01-31", {"location": "polandcentral"})
+    assert done["properties"]["provisioningState"] == "Succeeded"
+    assert [m for m, p, _ in arm.calls] == ["PUT"]
+
+
+def test_an_accepted_request_is_polled_at_its_location(arm, monkeypatch):
+    path = f"{GROUP}/providers/Microsoft.Storage/storageAccounts/vtsexample"
+    original = arm._put
+    polls = []
+
+    def accepted(request, path_, key, body):
+        original(request, path_, key, body)
+        return fake_module._response(
+            request, 202, None, {"Location": "/operations/loc", "Retry-After": "0"}
+        )
+
+    def location(request, key):
+        polls.append(key)
+        return fake_module._response(request, 202 if len(polls) < 2 else 200, {})
+
+    monkeypatch.setattr(arm, "_put", accepted)
+    monkeypatch.setattr(arm, "_operation", location)
+    done = client().put(path, "2023-05-01", {"location": "polandcentral"})
+    assert done["properties"]["provisioningState"] == "Succeeded"
+    assert polls == ["/operations/loc", "/operations/loc"]

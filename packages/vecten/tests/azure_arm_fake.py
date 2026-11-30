@@ -156,8 +156,13 @@ class FakeArm(BaseAdapter):
             operation = f"/operations/{len(self._operations)}"
             self._operations[operation] = {"remaining": polls}
             headers = {"Azure-AsyncOperation": f"https://{HOST}{operation}", "Retry-After": "0"}
-            return _response(request, 201, doc, headers)
-        return _response(request, 200 if existed else 201, doc)
+            creating = copy.deepcopy(doc)
+            creating["properties"]["provisioningState"] = "Creating"
+            return _response(request, 201, creating, headers)
+        # Managed Identity answers a create with 201, the finished resource and a Location
+        # header naming the resource.
+        headers = {} if existed else {"Location": path}
+        return _response(request, 200 if existed else 201, doc, headers)
 
     def _operation(self, request, key: str):
         state = self._operations[key]
