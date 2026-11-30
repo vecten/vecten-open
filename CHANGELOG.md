@@ -45,6 +45,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - [Deploying to Azure](docs/deploy-azure.md): what an Azure environment is made of, the steps
   in order and the cost. The README and the docs name Azure wherever they list the clouds, and
   the release's live checks remove what an Azure bootstrap made.
+- A ship whose job sets `VECTEN_IMAGE_REGISTRY` builds each host's project layer on the base
+  images of that registry, as `vecten up` already does, so a stack can be shipped and tested on a
+  real cloud before its images are published.
 
 ### Fixed
 

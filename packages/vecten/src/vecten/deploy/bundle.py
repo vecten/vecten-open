@@ -266,7 +266,11 @@ def _render_stack(
         airflow_allow=config.airflow.allow,
         services=[service_site(bound, name) for bound, name in served],
     )
-    write_project_layer(stack_dir, config, PUBLISHED_REGISTRY)
+    # A job may name another registry holding base images of this version, as `vecten up`
+    # honours it, so a stack not yet published can be shipped and tested.
+    write_project_layer(
+        stack_dir, config, os.environ.get("VECTEN_IMAGE_REGISTRY") or PUBLISHED_REGISTRY
+    )
 
 
 def _host_tier(host: str, cloud: str, tfvars: dict[str, Any]) -> dict[str, Any]:
