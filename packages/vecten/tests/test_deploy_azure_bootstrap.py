@@ -104,7 +104,8 @@ def test_first_bootstrap_creates_the_groups_accounts_vaults_and_identities(arm):
     ):
         found = arm.get(path)
         assert found is not None, path
-        assert found["tags"] == tags, path
+        role_tag = {ENV_GROUP: "environment", STATE_GROUP: "state"}.get(path)
+        assert found["tags"] == tags | ({"vecten:role": role_tag} if role_tag else {}), path
     assert arm.get(TFSTATE) is not None
     state = arm.get(f"{STATE_GROUP}/providers/Microsoft.Storage/storageAccounts/{STATE_ACCOUNT}")
     assert state["properties"]["allowSharedKeyAccess"] is False
@@ -441,3 +442,42 @@ def test_cloud_ids_are_facts_vecten_toml_accepts(arm):
         "environments": {"prod": {"cloud_ids": result.cloud_ids}},
     }
     VectenConfig.model_validate(raw)
+
+
+# Names alone collide: project `acme-prod` with environment `state` names its environment group
+# exactly as project `acme` names the state group of `prod`.
+
+
+def test_a_group_another_environment_holds_is_refused_before_any_write(arm):
+    foreign = {"vecten:project": "acme-prod", "vecten:env": "state", "vecten:role": "environment"}
+    arm.add(STATE_GROUP, {"location": "germanywestcentral", "tags": foreign})
+    with pytest.raises(Failure) as exc:
+        run()
+    assert exc.value.code == ExitCode.REFUSED
+    assert "vecten-acme-prod-state" in exc.value.message and "acme-prod" in exc.value.message
+    assert arm.get(STATE_GROUP)["tags"] == foreign
+    assert [c for c in arm.calls if c[0] != "GET"] == []
+
+
+def test_a_group_vecten_did_not_make_is_refused(arm):
+    arm.add(ENV_GROUP, {"location": "germanywestcentral", "tags": {"owner": "finance"}})
+    with pytest.raises(Failure) as exc:
+        run()
+    assert exc.value.code == ExitCode.REFUSED and "vecten-acme-prod" in exc.value.message
+    assert [c for c in arm.calls if c[0] != "GET"] == []
+
+
+def test_the_state_group_is_not_taken_for_the_environment_group(arm):
+    run()
+    # The same project and environment, with the roles swapped, is still another group.
+    arm.get(ENV_GROUP)["tags"]["vecten:role"] = "state"
+    with pytest.raises(Failure) as exc:
+        run()
+    assert exc.value.code == ExitCode.REFUSED
+
+
+def test_a_group_an_earlier_bootstrap_made_gains_its_role(arm):
+    own = {"vecten:project": "acme", "vecten:env": "prod"}
+    arm.add(ENV_GROUP, {"location": "germanywestcentral", "tags": dict(own)})
+    run()
+    assert arm.get(ENV_GROUP)["tags"] == own | {"vecten:role": "environment"}

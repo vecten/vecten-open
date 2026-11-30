@@ -589,3 +589,9 @@ def test_a_missing_state_container_is_an_error_not_an_absent_lock(tmp_path, monk
         plane.state_lock(root)
     assert exc.value.code == ExitCode.TOOL_FAILED
     assert plane.forget_outputs() != []
+
+
+def test_an_environment_ending_in_state_is_refused(tmp_path):
+    with pytest.raises(Failure) as exc:
+        AzureControlPlane(tmp_path, "qa-state")
+    assert exc.value.code == ExitCode.USAGE and "-state" in exc.value.message

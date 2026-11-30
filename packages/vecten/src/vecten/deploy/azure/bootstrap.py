@@ -76,6 +76,8 @@ WRITER_DATA_ACTIONS = [f"{BLOB}/{action}" for action in ("read", "write", "delet
 ]
 WRITER_ACTIONS = ["Microsoft.Storage/storageAccounts/blobServices/containers/read"]
 STATE_CONTAINER = "tfstate"
+# Which of an environment's two groups a group is, since their names alone can collide.
+ROLE_TAG = "vecten:role"
 BACKUPS_CONTAINER = "backups"
 GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_AUDIENCE = "api://AzureADTokenExchange"
@@ -306,11 +308,34 @@ class _Bootstrap:
             else:
                 raise Failure(ExitCode.TOOL_FAILED, f"Azure did not finish registering {namespace}")
 
-    def group(self, name: str) -> str:
+    def check_groups(self, roles: dict[str, str]) -> None:
+        """Refuse, before any write, a group of the expected name that another environment or
+        no vecten bootstrap made: names alone collide, as project `acme-prod` with environment
+        `state` names its environment group exactly as `acme` names the state group of `prod`.
+        A group an earlier bootstrap of this environment tagged without its role is its own."""
+        for name, role in roles.items():
+            existing = self.arm.get(f"{self.sub}/resourceGroups/{name}", GROUPS_API)
+            if existing is None:
+                continue
+            tags = existing.get("tags") or {}
+            owner = {key: tags.get(key) for key in (*self.tags, ROLE_TAG)}
+            if any(owner[key] != value for key, value in self.tags.items()) or owner[
+                ROLE_TAG
+            ] not in (None, role):
+                marks = ", ".join(f"{k}={v}" for k, v in owner.items() if v is not None)
+                raise Failure(
+                    ExitCode.REFUSED,
+                    f"resource group {name} exists with {marks or 'no vecten tags'}, not "
+                    f"{', '.join(f'{k}={v}' for k, v in self.tags.items())}, {ROLE_TAG}={role}; "
+                    "it belongs to another environment or was not made by vecten, so bootstrap "
+                    "leaves it alone",
+                    details={"group": name},
+                )
+
+    def group(self, name: str, role: str) -> str:
         path = f"{self.sub}/resourceGroups/{name}"
-        self.ensure(
-            path, GROUPS_API, {"location": self.t.region, "tags": self.tags}, f"group {name}"
-        )
+        tags = {**self.tags, ROLE_TAG: role}
+        self.ensure(path, GROUPS_API, {"location": self.t.region, "tags": tags}, f"group {name}")
         return path
 
     def account(self, group: str, name: str, blob_service: dict, container: str) -> str:
@@ -481,6 +506,7 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     t = target
     dns_group = b.find_dns_zone_group()
     prefix = name_prefix(t.project, t.env)
+    b.check_groups({prefix: "environment", f"{prefix}-state": "state"})
     state_account = azure_account_name(t.subscription, t.project, t.env, "state")
     backups_account = azure_account_name(t.subscription, t.project, t.env, "backups")
     env_account = azure_account_name(t.subscription, t.project, t.env, "env")
@@ -492,8 +518,8 @@ def prepare(arm: Arm, target: Target) -> Prepared:
     )
 
     b.register_providers()
-    env_group = b.group(prefix)
-    state_group = b.group(f"{prefix}-state")
+    env_group = b.group(prefix, "environment")
+    state_group = b.group(f"{prefix}-state", "state")
     tfstate = b.account(
         state_group,
         state_account,
