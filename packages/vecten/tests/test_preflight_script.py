@@ -52,8 +52,8 @@ def test_every_step_passing_reports_each_and_a_passing_summary(preflight, tmp_pa
     assert all(r.outcome is preflight.StepOutcome.PASSED for r in results)
     lines = stream.getvalue().splitlines()
     assert lines[0] == f"Preflight: CI's lint and unit jobs (logs in {tmp_path})"
-    assert lines[2].startswith("[1/6] Sync the lock ") and lines[2].endswith("✓ passed   2.0s")
-    assert lines[-1] == "✓ Preflight passed: 6 steps in 12.0s"
+    assert lines[2].startswith("[1/7] Sync the lock ") and lines[2].endswith("✓ passed   2.0s")
+    assert lines[-1] == "✓ Preflight passed: 7 steps in 14.0s"
 
 
 def test_a_failing_step_lets_the_rest_run_and_shows_its_log_tail(preflight, tmp_path):
@@ -67,7 +67,7 @@ def test_a_failing_step_lets_the_rest_run_and_shows_its_log_tail(preflight, tmp_
     assert f"── Ruff lint and format failed: end of {tmp_path / 'lint.log'}" in out
     assert "    lint output\n" in out
     assert out.splitlines()[-1] == (
-        "✗ Preflight failed: Ruff lint and format (1 of 6 steps). Fix it and rerun make preflight."
+        "✗ Preflight failed: Ruff lint and format (1 of 7 steps). Fix it and rerun make preflight."
     )
 
 
@@ -76,9 +76,9 @@ def test_a_failed_sync_skips_every_later_step(preflight, tmp_path):
     reporter, stream = plain(preflight)
     results = preflight.run_preflight(preflight.STEPS, run, tmp_path, reporter)
     assert calls == ["sync"]
-    assert [r.outcome for r in results[1:]] == [preflight.StepOutcome.SKIPPED] * 5
+    assert [r.outcome for r in results[1:]] == [preflight.StepOutcome.SKIPPED] * 6
     assert "– skipped" in stream.getvalue()
-    assert "5 skipped" in stream.getvalue().splitlines()[-1]
+    assert "6 skipped" in stream.getvalue().splitlines()[-1]
 
 
 def test_a_live_terminal_redraws_the_line_with_the_elapsed_time(preflight, tmp_path):

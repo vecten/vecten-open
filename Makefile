@@ -21,7 +21,7 @@ BROWSERS =
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync lint format comments wheels versions test e2e terraform browser images plugin preflight hooks
+.PHONY: help setup sync lint types format comments wheels versions test e2e terraform browser images plugin preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -37,6 +37,13 @@ sync: ## Install every package and the dev group from the lock
 lint: ## Ruff lint and format check of the working tree
 	uv run ruff check .
 	uv run ruff format --check .
+
+# CI's check: a baseline that ty would rewrite fails, so an error fixed while still listed fails
+# here too, and the rewritten baseline is left in the working tree to commit.
+types: ## ty type check against .ty-baseline.json, which may only shrink
+	uv run ty check --baseline .ty-baseline.json
+	uv run ty check --baseline .ty-baseline.json --update-baseline
+	git diff --exit-code .ty-baseline.json
 
 format: ## Apply ruff's fixes and formatting
 	uv run ruff check --fix .

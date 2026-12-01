@@ -45,8 +45,8 @@ are out of sync.
 `make setup` installs the packages, enables the pre-commit hook and reports which tools each
 test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
 
-`make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, the comment lint
-on what your branch adds, the wheel and versions checks, and the unit suite. `make help` lists
+`make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, the ty check
+against its baseline, the comment lint on what your branch adds, the wheel and versions checks, and the unit suite. `make help` lists
 the other targets, one per command below.
 
 Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with

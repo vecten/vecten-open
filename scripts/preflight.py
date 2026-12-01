@@ -46,6 +46,7 @@ class Step:
 STEPS = (
     Step("sync", "Sync the lock"),
     Step("lint", "Ruff lint and format"),
+    Step("types", "ty type check"),
     Step("comments", "Comment lint on this branch"),
     Step("wheels", "Release wheel contracts"),
     Step("versions", "Versions table"),
