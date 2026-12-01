@@ -4,7 +4,12 @@ import json
 import time
 from typing import Literal, get_args
 
-from vecten_mcp.audit import bound_sql_hash, receipt, receipt_time
+from vecten_mcp.audit import (
+    DEFAULT_AUDIT_RETENTION_DAYS,
+    bound_sql_hash,
+    receipt,
+    receipt_time,
+)
 from vecten_mcp.auth.limits import RateLimiter
 from vecten_mcp.auth.service import is_admin
 from vecten_mcp.queries import query_setting
@@ -186,7 +191,9 @@ class ToolService:
         row = self.runtime.audit.find(identifier)
         if row and row.get("principal_id") != caller.principal["id"] and not is_admin(caller):
             return {"status": "not_found"}
-        days = (self.state.get("settings", "audit_retention_days") or {}).get("value", 90)
+        days = (self.state.get("settings", "audit_retention_days") or {}).get(
+            "value", DEFAULT_AUDIT_RETENTION_DAYS
+        )
         if (row["at"] if row else issued) <= self.clock() - days * 86400:
             return {"status": "expired"}
         if row is None:

@@ -133,7 +133,7 @@ def test_the_bound_role_is_granted_without_set_and_the_provisioner_never_inherit
         )[0][0]
     assert not reads_ledger(stack, "provisioner")
     runtime = stack.runtime
-    runtime.adapter.check_scope(set(dict(runtime.state.scan("provisioner_registry"))))
+    runtime.adapter.check_scope(dict(runtime.state.scan("provisioner_registry")))
 
 
 def test_a_binding_revoked_outside_the_server_is_listed_in_access_health(stack):

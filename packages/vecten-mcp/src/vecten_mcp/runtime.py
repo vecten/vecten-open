@@ -2,56 +2,33 @@
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from vecten_mcp.access import AccessService
 from vecten_mcp.admin_service import AdminService
 from vecten_mcp.administration import Administration
 from vecten_mcp.apps import AppScopes
+from vecten_mcp.audit import DEFAULT_AUDIT_RETENTION_DAYS
 from vecten_mcp.auth.gate import GateService
+from vecten_mcp.auth.service import OAuthService
 from vecten_mcp.extensions import McpExtensions
 from vecten_mcp.failures import describe_error
 from vecten_mcp.feedback import FeedbackService
 from vecten_mcp.queries import QueryService
+from vecten_mcp.state import StateStore
 from vecten_mcp.tool_service import ToolService
 from vecten_mcp.warehouse.base import WarehouseAdapter
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_AUDIT_RETENTION_DAYS = 90
-
 
 # What maintenance asks of each collaborator it drives; the services in runtime_setup satisfy
 # these, and a test drives the runtime with fakes that hold only these members.
-class MaintainedState(Protocol):
-    def get(self, kind: str, key: str) -> Mapping[str, object] | None: ...
-    def scan(self, kind: str) -> Iterable[tuple[str, Mapping[str, object]]]: ...
-    def maintain_audit(self, retention_days: int) -> None: ...
-    def close(self) -> None: ...
-
-
-class MaintainedKeys(Protocol):
-    def maintain(self) -> None: ...
-
-
-class MaintainedAuth(Protocol):
-    @property
-    def keys(self) -> MaintainedKeys: ...
-    @property
-    def clock(self) -> Callable[[], float]: ...
-    def maintain(self) -> None: ...
-    def close(self) -> None: ...
-
-
 class ExpiringPools(Protocol):
     def expire(self) -> None: ...
     def close(self) -> None: ...
-
-
-class ReconciledAccess(Protocol):
-    def admit(self) -> None: ...
-    def reconcile(self) -> None: ...
 
 
 class Reconciled(Protocol):
@@ -73,13 +50,13 @@ class AuditWriter(Protocol):
 
 @dataclass
 class Runtime:
-    state: MaintainedState
-    oauth: MaintainedAuth
+    state: StateStore
+    oauth: OAuthService
     extensions: McpExtensions
     adapter: WarehouseAdapter | None
     pools: ExpiringPools | None
     administration: Administration | None = None
-    access: ReconciledAccess | None = None
+    access: AccessService | None = None
     password_rotation: Ticking | None = None
     model: Reloaded | None = None
     audit: AuditWriter | None = None
@@ -155,7 +132,7 @@ class Runtime:
             def retain():
                 setting = self.state.get("settings", "audit_retention_days")
                 days = setting["value"] if setting else DEFAULT_AUDIT_RETENTION_DAYS
-                if not isinstance(days, int):
+                if type(days) is not int:
                     raise ValueError(f"audit_retention_days must be a whole number, got {days!r}")
                 self.state.maintain_audit(days)
 
