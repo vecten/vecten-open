@@ -6,7 +6,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -44,7 +44,7 @@ def isolated_git_env(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 @contextmanager
-def isolated_copier_git() -> Iterator[None]:
+def isolated_copier_git() -> Generator[None]:
     # Copier runs Git through plumbum, which copied os.environ at import; its own environment
     # is the one to isolate, and `local.env()` restores it on exit.
     with local.env():
