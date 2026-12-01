@@ -594,9 +594,7 @@ def _follow(
     """Watch `run` to its end and return its URL, head commit and conclusion; a run that does
     not succeed raises, naming `what`."""
     run_id = run["databaseId"]
-    watch = gh.run(
-        ["run", "watch", str(run_id), "--exit-status", "--repo", repository], project_root
-    )
+    gh.run(["run", "watch", str(run_id), "--exit-status", "--repo", repository], project_root)
     view = _gh(
         gh,
         project_root,
@@ -604,15 +602,28 @@ def _follow(
         "view",
         str(run_id),
         "--json",
-        "conclusion,url,headSha",
+        "status,conclusion,url,headSha",
         "--repo",
         repository,
     )
     body = _json(view, "run view") or {}
     url = body.get("url", "") or run.get("url", "")
     head_sha = body.get("headSha") or run.get("headSha", "")
-    conclusion = body.get("conclusion") or ("success" if watch.returncode == 0 else "failure")
-    if watch.returncode != 0 or conclusion != "success":
+    status = body.get("status")
+    conclusion = body.get("conclusion")
+    if status != "completed" or not conclusion:
+        state = (
+            f"run is still {status.replace('_', ' ')}"
+            if status and status != "completed"
+            else "no final result is available"
+        )
+        raise Failure(
+            ExitCode.PREREQUISITE,
+            f"Stopped following {what}: {state}. {url}\n"
+            f"Resume with gh run watch {run_id} --repo {repository}",
+            details={"run_id": run_id, "url": url, "status": status},
+        )
+    if conclusion != "success":
         raise Failure(
             ExitCode.TOOL_FAILED,
             f"{what} ended {conclusion}: {url}",

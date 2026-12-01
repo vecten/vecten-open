@@ -144,7 +144,12 @@ class ShipGh(FakeGh):
             head = subprocess.run(
                 ["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True
             ).stdout.strip()
-            body = {"conclusion": self.conclusion, "url": SHIP_URL, "headSha": head}
+            body = {
+                "status": "completed" if self.conclusion else "in_progress",
+                "conclusion": self.conclusion,
+                "url": SHIP_URL,
+                "headSha": head,
+            }
             return subprocess.CompletedProcess(args, 0, json.dumps(body), "")
         return super().run(args, cwd)
 
@@ -192,6 +197,18 @@ def test_a_failed_ship_names_its_run_and_keeps_the_push(invoke, project, monkeyp
     assert r.exit_code == 5
     assert SHIP_URL in json.loads(r.stdout)["error"]
     assert "abc123" in remote_git(project, "show", "HEAD:vecten.toml").stdout
+
+
+def test_interrupted_watch_reports_running_ship(invoke, project, monkeypatch):
+    fake = ShipGh(conclusion="")
+    deploy_and_change(invoke, project, fake, monkeypatch)
+    result = invoke("github", "push", "--json")
+    assert result.exit_code == 3
+    data = json.loads(result.stdout)
+    assert data["status"] == "in_progress"
+    assert SHIP_URL in data["error"]
+    assert "gh run watch 77" in data["error"]
+    assert "status" in fake.run_calls()[-1][-3].split(",")
 
 
 def test_no_wait_pushes_without_following_the_ship(invoke, project, monkeypatch):

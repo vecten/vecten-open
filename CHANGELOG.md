@@ -53,6 +53,7 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
+- An interrupted workflow watch reports the run status and a command to resume following it.
 - `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
   cloud's module deploys for it, rather than at that component's standard VM.
 

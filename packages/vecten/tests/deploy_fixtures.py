@@ -532,6 +532,7 @@ class FakeGh:
         if args[:2] == ["run", "view"]:
             conclusion = "success" if self.watch_code == 0 else "failure"
             body = {
+                "status": "completed",
                 "conclusion": conclusion,
                 "url": "https://github.com/acme/data/actions/runs/42",
                 "headSha": COMMIT,

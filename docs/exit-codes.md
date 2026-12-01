@@ -13,4 +13,9 @@ release. `vecten dbt <args>` forwards dbt's own exit code and is the one excepti
 | 5 | TOOL_FAILED | An external tool vecten ran exited with an error: docker compose, terraform, gh, dbt. |
 | 6 | CONFIG | `vecten.toml` or `vecten-answers.yml` could not be parsed. |
 
+When GitHub still lists a workflow run as queued or in progress after Vecten stops
+following it, the CLI exits with code 3 and prints a `gh run watch` command for that
+run. Use that command to see how the original run ends. A completed workflow that
+failed returns code 5.
+
 Back to the [docs index](README.md).
