@@ -882,6 +882,8 @@ class AzureBackend(Backend):
         )
         try:
             doc = json.loads(raw) if status == 200 else None
+            if not isinstance(doc, dict):
+                raise TypeError("no JSON object")
             token, expires = doc["access_token"], float(doc["expires_on"])
         except (ValueError, TypeError, KeyError, UnicodeDecodeError):
             raise AgentError(

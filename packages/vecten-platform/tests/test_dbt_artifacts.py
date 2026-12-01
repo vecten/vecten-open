@@ -122,6 +122,7 @@ def _azure_fakes():
     if name not in sys.modules:
         path = Path(__file__).parents[2] / "vecten-shared" / "tests" / "azure_fakes.py"
         spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
