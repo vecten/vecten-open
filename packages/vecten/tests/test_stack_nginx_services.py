@@ -28,7 +28,14 @@ def site(host="bot.data.acme.com", routes=None, health="/healthz"):
 
 def conf(*sites, mode="vm", components=("platform", "mcp")):
     hosts = VM_HOSTS if mode == "vm" else LOCAL_HOSTS
-    return generate_nginx_conf(list(components), hosts, mode, services=list(sites))
+    return generate_nginx_conf(
+        list(components),
+        hosts,
+        mode,
+        services=list(sites),
+        standalone_gate="mcp" in components
+        and any(r.access == "login" for s in sites for r in s.routes),
+    )
 
 
 def servers(text: str) -> list[str]:
@@ -48,6 +55,13 @@ def test_a_project_without_services_renders_the_same_bytes():
         before = generate_nginx_conf(["platform", "mcp"], hosts, mode)
         assert generate_nginx_conf(["platform", "mcp"], hosts, mode, services=[]) == before
         assert "vecten" not in before.lower()
+
+
+def test_missing_local_gate_never_generates_a_proxy_to_its_container():
+    private = site(routes=[ServiceRoute("/", "login")])
+    text = generate_nginx_conf(["mcp"], VM_HOSTS, "vm", services=[private], standalone_gate=False)
+    assert "login-gate:8002" not in text
+    assert "return 503;" in locations(tls(text, private.host))["/"]
 
 
 def test_a_service_hostname_gets_a_challenge_server_and_a_tls_server():

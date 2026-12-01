@@ -728,6 +728,20 @@ def _secrets_report(root: Path, config: VectenConfig, record: dict) -> dict:
     }
 
 
+def _load_declaration(point, name: str, what: str):
+    try:
+        return point.load()
+    except Exception as exc:
+        hint = (
+            "; install its declaration dependencies in the checking environment"
+            if isinstance(exc, ImportError)
+            else ""
+        )
+        raise Failure(
+            ExitCode.CONFIG, f"extension {name}: cannot load {what} ({type(exc).__name__}){hint}"
+        ) from exc
+
+
 def load_manifests(
     config: VectenConfig, candidates=None, only: set[str] | None = None
 ) -> dict[str, Manifest]:
@@ -749,18 +763,7 @@ def load_manifests(
                 ExitCode.CONFIG,
                 f"extension {name} declares more than one vecten.manifest entry point",
             )
-        try:
-            value = point.load()
-        except Exception as exc:
-            raise Failure(
-                ExitCode.CONFIG,
-                f"extension {name}: cannot load its manifest ({type(exc).__name__})"
-                + (
-                    "; install its declaration dependencies in the checking environment"
-                    if isinstance(exc, ImportError)
-                    else ""
-                ),
-            ) from exc
+        value = _load_declaration(point, name, "its manifest")
         found[name] = parse_manifest(name, value)
     return found
 
@@ -779,18 +782,7 @@ def load_services(
         if dist is None or normalize_name(dist.name) not in listed:
             continue
         name = normalize_name(dist.name)
-        try:
-            value = point.load()
-        except Exception as exc:
-            raise Failure(
-                ExitCode.CONFIG,
-                f"extension {name}: cannot load service {point.name} ({type(exc).__name__})"
-                + (
-                    "; install its declaration dependencies in the checking environment"
-                    if isinstance(exc, ImportError)
-                    else ""
-                ),
-            ) from exc
+        value = _load_declaration(point, name, f"service {point.name}")
         found.setdefault(name, {})[point.name] = parse_service(name, point.name, value)
     return found
 
@@ -809,18 +801,7 @@ def load_apps(
         if dist is None or normalize_name(dist.name) not in listed:
             continue
         name = normalize_name(dist.name)
-        try:
-            value = point.load()
-        except Exception as exc:
-            raise Failure(
-                ExitCode.CONFIG,
-                f"extension {name}: cannot load app {point.name} ({type(exc).__name__})"
-                + (
-                    "; install its declaration dependencies in the checking environment"
-                    if isinstance(exc, ImportError)
-                    else ""
-                ),
-            ) from exc
+        value = _load_declaration(point, name, f"app {point.name}")
         found.setdefault(name, {})[point.name] = parse_app(name, point.name, value)
     return found
 

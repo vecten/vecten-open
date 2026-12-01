@@ -84,11 +84,7 @@ def refuse_guarded_changes(
 ) -> None:
     """Refuse a cloud-root plan that deletes or replaces a resource of `plane.guarded_resources`,
     before anything is applied."""
-    root = planned.root
-    changes = terraform_plan_changes(
-        runner, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
-    )
-    refused = changed_addresses(changes, {"delete"}, plane.guarded_resources)
+    refused = changed_addresses(planned.changes(runner), {"delete"}, plane.guarded_resources)
     if refused:
         raise Failure(
             ExitCode.REFUSED,
@@ -462,11 +458,7 @@ def _host_volume_warnings(
     ]
     if not services:
         return ()
-    root = planned.root
-    changes = terraform_plan_changes(
-        terraform, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
-    )
-    addresses = changed_addresses(changes, {"delete"}, HOST_TYPES)
+    addresses = changed_addresses(planned.changes(terraform), {"delete"}, HOST_TYPES)
     warnings = []
     for address in addresses:
         match = HOST_ADDRESS.fullmatch(address)
@@ -515,12 +507,10 @@ def plan_environment(
         )
         for root in roots
     ]
-    return [
-        replace(plan, warnings=_host_volume_warnings(plane, env, terraform, plan))
-        if plan.root.name == plane.cloud
-        else plan
-        for plan in plans
-    ]
+    for plan in plans:
+        if plan.root.name == plane.cloud:
+            plan.warnings = _host_volume_warnings(plane, env, terraform, plan)
+    return plans
 
 
 def _layout_recovery(changes: list[dict], config: VectenConfig, env: str) -> str:
@@ -570,14 +560,11 @@ def apply_environment(
         if root.name == plane.cloud and plane.guarded_resources:
             refuse_guarded_changes(plane, terraform, planned)
         if root.name == "snowflake":
-            changes = terraform_plan_changes(
-                terraform, root.root_dir, planned.plan_file, env=root.env, secrets=root.secrets
-            )
             # Projects can add their own resources and modules to this root. Only the
             # generated module's addresses carry Vecten's fixed or environment-specific names.
             layout_changes = [
                 resource
-                for resource in changes
+                for resource in planned.changes(terraform)
                 if resource["address"].partition("[")[0]
                 in {
                     "module.snowflake.snowflake_database.this",

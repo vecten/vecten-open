@@ -901,6 +901,11 @@ def write_extension_dag_loader(stack_dir: Path) -> None:
 
 
 def write_compose(project_root: Path, config: VectenConfig) -> Path:
+    path, _ = write_local_compose(project_root, config)
+    return path
+
+
+def write_local_compose(project_root: Path, config: VectenConfig) -> tuple[Path, bool]:
     stack_dir = project_root / STACK_DIR
     stack_dir.mkdir(parents=True, exist_ok=True)
     if config.has("platform"):
@@ -924,4 +929,4 @@ def write_compose(project_root: Path, config: VectenConfig) -> Path:
     override = project_root / "orchestration" / "docker-compose.override.yml"
     files = [str(path)] + ([str(override)] if override.is_file() else [])
     (stack_dir / "compose.project").write_text("\n".join(files) + "\n")
-    return path
+    return path, "login-gate" in doc["services"]

@@ -225,7 +225,9 @@ def test_nginx_asks_the_gate_for_the_route_and_hostname_the_mcp_knows_the_app_by
     hosts = VM_HOSTS if mode == "vm" else local_hostnames()
     site = service_site(bound, service_host_name(mode, label, hosts))
     [route] = site.routes
-    text = generate_nginx_conf(["platform", "mcp"], hosts, mode, services=[site])
+    text = generate_nginx_conf(
+        ["platform", "mcp"], hosts, mode, services=[site], standalone_gate=True
+    )
     assert f"auth_request /_vecten/gate/verify/{route.key};" in text
     assert f"proxy_set_header X-Vecten-Gate-Host {_bare(site.host)};" in text
 
@@ -246,7 +248,9 @@ def test_nginx_limits_no_request_rate_by_address_for_the_app_or_the_mcp(tmp_path
     [bound] = bound_services(config(BOUND), read_record(tmp_path / "proj"))
     site = service_site(bound, "overview.data.acme.example")
     for components in (["platform"], ["mcp"], ["platform", "mcp"]):
-        text = generate_nginx_conf(components, VM_HOSTS, "vm", services=[site])
+        text = generate_nginx_conf(
+            components, VM_HOSTS, "vm", services=[site], standalone_gate="mcp" in components
+        )
         assert "limit_req" not in text and "limit_conn" not in text
 
 
@@ -276,7 +280,11 @@ def _project_files(tmp_path, apps_record, apps_binding):
             if b.binding.hostname
         ]
         nginx = generate_nginx_conf(
-            ["platform", "mcp"], hosts or {"airflow": "a", "mcp": "m"}, mode, services=sites
+            ["platform", "mcp"],
+            hosts or {"airflow": "a", "mcp": "m"},
+            mode,
+            services=sites,
+            standalone_gate="login-gate" in doc["services"],
         )
         rendered[mode] = (yaml.safe_dump(doc, sort_keys=True), nginx)
     return rendered

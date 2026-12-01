@@ -1572,6 +1572,13 @@ def test_scaleway_shared_host_loss_covers_both_components(invoke, scw, monkeypat
     assert "svc-acme-bot-data" in r.stdout and "svc-acme-portal-data" in r.stdout
 
 
+def test_guard_and_volume_warning_share_one_plan_read(invoke, scw):
+    _bind_volumes(scw.root)
+    result = invoke("deploy", "--env", "prod", "--json")
+    assert result.exit_code == 0, result.stdout
+    assert sum(args[:2] == ["show", "-json"] for args, *_ in FakeTerraform.calls) == 1
+
+
 def test_volume_warning_reaches_operator_before_a_failing_apply(
     invoke, actions, project, monkeypatch
 ):

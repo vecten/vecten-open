@@ -362,12 +362,26 @@ class TerraformRoot:
     secrets: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-@dataclass(frozen=True)
+@dataclass
 class PlannedRoot:
     root: TerraformRoot
     plan_file: Path
     text: str
     warnings: tuple[str, ...] = ()
+    _changes: list[dict[str, Any]] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    def changes(self, runner: TerraformRunner) -> list[dict[str, Any]]:
+        if self._changes is None:
+            self._changes = terraform_plan_changes(
+                runner,
+                self.root.root_dir,
+                self.plan_file,
+                env=self.root.env,
+                secrets=self.root.secrets,
+            )
+        return self._changes
 
 
 def plan_root(

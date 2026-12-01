@@ -238,9 +238,11 @@ class GateUpstream:
 
 
 def gate_upstream(
-    host_components: list[str], hosts: dict[str, str], mode: str
+    host_components: list[str], hosts: dict[str, str], mode: str, standalone_gate: bool
 ) -> GateUpstream | None:
     if "mcp" in host_components:
+        if not standalone_gate:
+            return None
         return GateUpstream("http://login-gate:8002", _bare(hosts["mcp"]), False)
     if mode == "vm" and hosts.get("mcp"):
         name = _bare(hosts["mcp"])
@@ -527,7 +529,7 @@ def generate_nginx_conf(
     served = [hosts[HOST_KEYS[c]] for c in host_components]
     if not served:
         raise Failure(ExitCode.INTERNAL, "NGINX needs at least one served component")
-    gate = gate_upstream(host_components, hosts, mode)
+    gate = gate_upstream(host_components, hosts, mode, standalone_gate)
     gated = gate is not None and any(r.access != "public" for s in services for r in s.routes)
     out = [
         CONNECTION_UPGRADE_MAP
@@ -562,7 +564,7 @@ def generate_nginx_conf(
                     )
                     for path in (*GATE_PATHS, "verify")
                 )
-                if standalone_gate or gated
+                if standalone_gate
                 else ""
             )
             + _admin_location(admin_panel, list(admin_allow))
