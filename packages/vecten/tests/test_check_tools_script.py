@@ -16,6 +16,8 @@ ALL_GOOD = {
 @pytest.fixture(scope="module")
 def check_tools():
     spec = importlib.util.spec_from_file_location("check_tools", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {SCRIPT}")
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolve their module through sys.modules while the class is created.
     sys.modules["check_tools"] = module

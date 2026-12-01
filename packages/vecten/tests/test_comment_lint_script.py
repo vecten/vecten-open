@@ -12,6 +12,8 @@ SCRIPT = Path(__file__).parents[3] / "scripts" / "comment_lint.py"
 @pytest.fixture(scope="module")
 def comment_lint():
     spec = importlib.util.spec_from_file_location("comment_lint", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {SCRIPT}")
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolve their module through sys.modules while the class is created.
     sys.modules["comment_lint"] = module
