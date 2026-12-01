@@ -187,6 +187,7 @@ def _stamped_project(root, c, lock_text):
     (root / locking.RECORD_FILE).write_text(locking.record_text(record))
     for component in locking.components(c):
         roots = locking.roots(c, locking.read_pins(root), record, component)
+        assert roots is not None, component
         stamp = locking.stamp_line(component, locking.inputs_hash(component, roots))
         (root / locking.LOCK_FILES[component]).write_text(f"{stamp}\n{lock_text[component]}")
 
@@ -318,6 +319,7 @@ def _in_repo_project(root, c):
     (root / locking.RECORD_FILE).write_text(locking.record_text(record))
     for component in locking.components(c):
         roots = locking.roots(c, {}, record, component)
+        assert roots is not None, component
         digest = locking.inputs_hash(component, [*roots, *locking.metadata_markers(record)])
         (root / locking.LOCK_FILES[component]).write_text(
             locking.stamp_line(component, digest) + "\nhttpx==0.28.1\n"

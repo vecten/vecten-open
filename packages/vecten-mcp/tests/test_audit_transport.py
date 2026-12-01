@@ -29,6 +29,7 @@ def helper(module):
     spec = importlib.util.spec_from_file_location(
         "audit_fixture_" + module, Path(__file__).with_name(module + ".py")
     )
+    assert spec is not None and spec.loader is not None
     loaded = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(loaded)
     return loaded
@@ -78,11 +79,15 @@ def audited(tmp_path):
     def metrics(question: str = ""):
         from vecten_mcp.audit_call import current_audit
 
-        current_audit.get().refuse("join_required")
+        call = current_audit.get()
+        assert call is not None
+        call.refuse("join_required")
         return {"reason": "join_required"}
 
     def sql(sql: str, question: str = "", parameters: list | None = None):
-        runtime, caller = current_request.get()
+        context = current_request.get()
+        assert context is not None
+        runtime, caller = context
         if runtime.queries:
             from vecten_mcp.audit import receipt
 

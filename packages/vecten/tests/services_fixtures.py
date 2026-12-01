@@ -9,14 +9,15 @@ from vecten_shared.config import load_config
 from vecten_shared.extension_record import Extension, record_text
 from vecten_shared.services import parse_service
 
+BOT_ROUTES = {
+    "webhook": {"path": "/api/messages", "access": "public"},
+    "admin": {"path": "/", "access": "login", "groups": ["default"]},
+}
 BOT = {
     "command": ["python", "-m", "acme.bot"],
     "port": 8000,
     "health": {"path": "/healthz"},
-    "routes": {
-        "webhook": {"path": "/api/messages", "access": "public"},
-        "admin": {"path": "/", "access": "login", "groups": ["default"]},
-    },
+    "routes": BOT_ROUTES,
 }
 
 
@@ -69,8 +70,10 @@ def locked(root):
 
     (root / "requirements.txt").write_text("acme==1.0\n")
     config, record = load_config(root), read_record(root)
+    assert record is not None
     for component in locking.components(config):
         roots = locking.roots(config, locking.read_pins(root), record, component)
+        assert roots is not None
         digest = locking.inputs_hash(component, [*roots, *locking.metadata_markers(record)])
         body = "".join(f"{r}\n" for r in roots)
         (root / locking.LOCK_FILES[component]).write_text(

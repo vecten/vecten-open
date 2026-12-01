@@ -29,6 +29,7 @@ class FakeAdmin:
             raise self.failure
         self.calls.append((operation, data))
         if operation == "users/create":
+            assert data is not None
             return {"id": "p-grace", "email": data["email"]}
         if operation == "users/password-link":
             return {"url": "https://mcp.acme.test/set-password", "setup_token": "tok"}

@@ -2,6 +2,7 @@
 
 import json
 import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,15 +30,27 @@ def project(invoke, workdir, monkeypatch):
     return root
 
 
+@dataclass
+class LockFakes:
+    """The packages the fake index serves, and every compile, install and inspection seen."""
+
+    packages: dict[str, tuple[str, tuple[str, ...]]]
+    compiles: list[dict] = field(default_factory=list)
+    installed: list[tuple] = field(default_factory=list)
+    inspected: list[str] = field(default_factory=list)
+
+
 @pytest.fixture
 def fakes(monkeypatch):
     """uv, Docker and the CLI's environment replaced; every compile is recorded."""
-    seen = {"compiles": [], "installed": [], "inspected": []}
-    packages = {"acme-demo": ("1.2.0", ("cli", "mcp", "platform"))}
+    packages: dict[str, tuple[str, tuple[str, ...]]] = {
+        "acme-demo": ("1.2.0", ("cli", "mcp", "platform"))
+    }
+    seen = LockFakes(packages)
 
     def inspect(package, root):
         name = package.split("[")[0].split("=")[0].split(">")[0]
-        seen["inspected"].append(package)
+        seen.inspected.append(package)
         version, extras = packages[name]
         return extensions.PackageMetadata(
             name=name,
@@ -47,7 +60,7 @@ def fakes(monkeypatch):
         )
 
     def resolve(roots, root, *, constraints="", runtime=False, previous=None, upgrade=(), **kw):
-        seen["compiles"].append(
+        seen.compiles.append(
             {"roots": roots, "runtime": runtime, "previous": previous, "upgrade": upgrade, **kw}
         )
         # uv echoes a path input as given, without its extras.
@@ -60,9 +73,8 @@ def fakes(monkeypatch):
     monkeypatch.setattr(
         extensions,
         "install_lock",
-        lambda lock, root, editable=(): seen["installed"].append((lock, tuple(editable))),
+        lambda lock, root, editable=(): seen.installed.append((lock, tuple(editable))),
     )
-    seen["packages"] = packages
     return seen
 
 
@@ -82,7 +94,9 @@ def test_lock_writes_every_record_with_inputs_lines(invoke, project, fakes):
     assert r.exit_code == 0, r.output
     assert (project / "requirements.txt").read_text() == "acme-demo==1.2.0\n"
     for component, name in locking.LOCK_FILES.items():
-        assert locking.read_stamp((project / name).read_text())[0] == component
+        stamp = locking.read_stamp((project / name).read_text())
+        assert stamp is not None
+        assert stamp[0] == component
     record = json.loads((project / locking.RECORD_FILE).read_text())
     assert record["extensions"]["acme-demo"] == {
         "version": "1.2.0",
@@ -91,7 +105,7 @@ def test_lock_writes_every_record_with_inputs_lines(invoke, project, fakes):
         "settings": None,
     }
     assert locking.lock_problems(project, load_config(project)) == []
-    assert "acme-demo[cli]==1.2.0" in fakes["installed"][0][0]
+    assert "acme-demo[cli]==1.2.0" in fakes.installed[0][0]
 
 
 @pytest.mark.parametrize(
@@ -170,15 +184,15 @@ def test_each_compile_starts_from_the_committed_lock(invoke, project, fakes):
     _add_extension(project)
     assert invoke("lock").exit_code == 0
     committed = {c: (project / n).read_text() for c, n in locking.LOCK_FILES.items()}
-    fakes["compiles"].clear()
+    fakes.compiles.clear()
     assert invoke("lock").exit_code == 0
-    previous = sorted(c["previous"] for c in fakes["compiles"])
+    previous = sorted(c["previous"] for c in fakes.compiles)
     assert previous == sorted(committed.values())
 
 
 def test_upgrade_reaches_every_compile(invoke, project, fakes):
     assert invoke("lock", "--upgrade", "httpx", "--upgrade", "rich").exit_code == 0
-    assert {tuple(c["upgrade"]) for c in fakes["compiles"]} == {("httpx", "rich")}
+    assert {tuple(c["upgrade"]) for c in fakes.compiles} == {("httpx", "rich")}
 
 
 def test_a_failed_compile_changes_no_record_and_names_the_lock(invoke, project, fakes, monkeypatch):
@@ -218,9 +232,9 @@ def test_the_first_lock_of_an_earlier_releases_project_migrates_its_records(invo
 def test_a_pinned_extension_with_a_matching_record_is_not_inspected_again(invoke, project, fakes):
     _add_extension(project)
     assert invoke("lock").exit_code == 0
-    fakes["inspected"].clear()
+    fakes.inspected.clear()
     assert invoke("lock").exit_code == 0
-    assert fakes["inspected"] == []
+    assert fakes.inspected == []
 
 
 def test_json_reports_packages_pinned_differently_across_locks(invoke, project, fakes, monkeypatch):
@@ -258,11 +272,11 @@ def test_resolve_lock_seeds_the_output_with_the_previous_lock_and_passes_upgrade
 def test_a_constraint_the_pin_breaks_is_resolved_again(invoke, project, fakes):
     _add_extension(project)
     assert invoke("lock").exit_code == 0
-    fakes["packages"]["acme-demo"] = ("2.0.0", ("platform",))
+    fakes.packages["acme-demo"] = ("2.0.0", ("platform",))
     _edit_config(project, lambda doc: doc.__setitem__("extensions", ["acme-demo>=2"]))
-    fakes["inspected"].clear()
+    fakes.inspected.clear()
     assert invoke("lock").exit_code == 0
-    assert fakes["inspected"] == ["acme-demo>=2"]
+    assert fakes.inspected == ["acme-demo>=2"]
     assert (project / "requirements.txt").read_text() == "acme-demo==2.0.0\n"
 
 
@@ -281,7 +295,7 @@ def test_a_connector_dependency_that_is_not_a_plain_requirement_is_refused(
     r = invoke("lock", "--json")
     assert r.exit_code != 0
     assert "crm" in r.output
-    assert fakes["compiles"] == []
+    assert fakes.compiles == []
 
 
 SCHEMA = {"properties": {"daily_cap": {"type": "integer", "default": 1000}}}
@@ -554,7 +568,7 @@ def test_extension_add_registers_an_in_repo_extension_by_its_path(invoke, projec
     assert entry["extras"] == ["platform"]
     assert len(entry["metadata_sha256"]) == 64
     assert entry["build_requires"]
-    assert fakes["inspected"] == []
+    assert fakes.inspected == []
 
 
 def test_install_with_required_settings_is_atomic(invoke, project, fakes, monkeypatch):
@@ -588,7 +602,7 @@ def test_install_with_required_settings_is_atomic(invoke, project, fakes, monkey
     config = load_config(project)
     assert config.extensions == ["acme-portal"]
     assert config.settings["acme-portal"] == {"cap": 12, "label": "1.0"}
-    assert fakes["installed"][-1][1] == ("extensions/acme-portal",)
+    assert fakes.installed[-1][1] == ("extensions/acme-portal",)
     assert locking.lock_problems(project, config) == []
     result = invoke(*args, "--set", "label=one=two")
     assert (
@@ -601,9 +615,9 @@ def test_each_lock_is_resolved_with_the_extension_as_input_and_holds_no_path(
 ):
     _register(project)
     assert invoke("lock").exit_code == 0
-    roots = {tuple(c["roots"]) for c in fakes["compiles"] if not c.get("build")}
+    roots = {tuple(c["roots"]) for c in fakes.compiles if not c.get("build")}
     assert any("./extensions/acme-portal[platform]" in r for r in roots)
-    assert all(c.get("cwd") == project for c in fakes["compiles"])
+    assert all(c.get("cwd") == project for c in fakes.compiles)
     for name in locking.LOCK_FILES.values():
         text = (project / name).read_text()
         assert "./extensions" not in text and "acme-portal" not in text
@@ -612,7 +626,7 @@ def test_each_lock_is_resolved_with_the_extension_as_input_and_holds_no_path(
 def test_the_cli_installs_the_lock_then_the_extension_editable(invoke, project, fakes):
     _register(project)
     assert invoke("lock").exit_code == 0
-    lock, editable = fakes["installed"][-1]
+    lock, editable = fakes.installed[-1]
     assert editable == ("extensions/acme-portal",)
 
 
@@ -656,7 +670,7 @@ def test_an_in_repo_extension_stays_in_repo_when_its_requirements_line_is_lost(
     assert invoke("lock").exit_code == 0
     (project / "requirements.txt").write_text("")
     assert invoke("lock").exit_code == 0
-    assert fakes["inspected"] == []
+    assert fakes.inspected == []
     assert (project / "requirements.txt").read_text() == "./extensions/acme-portal\n"
 
 
@@ -665,7 +679,7 @@ def test_adding_by_name_an_extension_kept_in_the_project_is_refused(invoke, proj
     r = invoke("extension", "add", "acme-portal", "--json")
     assert r.exit_code != 0
     assert "./extensions/acme-portal" in r.output
-    assert fakes["inspected"] == []
+    assert fakes.inspected == []
 
 
 def test_switching_requirements_to_an_index_pin_makes_the_locks_stale_and_relocks_by_name(
@@ -678,7 +692,7 @@ def test_switching_requirements_to_an_index_pin_makes_the_locks_stale_and_relock
     shutil.rmtree(project / "extensions")
     (project / "requirements.txt").write_text("acme-portal==0.1.0\n")
     assert "requirements-airflow.lock" in locking.lock_problems(project, load_config(project))
-    fakes["packages"]["acme-portal"] = ("0.1.0", ())
+    fakes.packages["acme-portal"] = ("0.1.0", ())
     assert invoke("lock").exit_code == 0
     entry = json.loads((project / locking.RECORD_FILE).read_text())["extensions"]["acme-portal"]
     assert "source" not in entry
@@ -864,7 +878,9 @@ def test_the_record_holds_each_app_declaration(invoke, project, fakes, monkeypat
     entry = json.loads((project / locking.RECORD_FILE).read_text())["extensions"]["acme-demo"]
     assert entry["apps"]["overview"]["entry"] == "acme_demo/app.py"
     assert entry["apps"]["overview"]["datasets"] == ["orders"]
-    assert locking.read_record(project)["acme-demo"].apps["overview"].kind == "container"
+    extension_record = locking.read_record(project)
+    assert extension_record is not None
+    assert extension_record["acme-demo"].apps["overview"].kind == "container"
 
 
 def test_an_unknown_app_key_is_reported(invoke, project, fakes, monkeypatch):
@@ -1026,7 +1042,7 @@ def test_an_app_name_another_extension_binds_is_left_unbound_with_a_note(
 ):
     from vecten_shared.apps import parse_app
 
-    fakes["packages"]["acme-other"] = ("1.0.0", ())
+    fakes.packages["acme-other"] = ("1.0.0", ())
     declared = {"acme-other": {"overview": OVERVIEW}, "acme-demo": {"overview": OVERVIEW}}
 
     def load(config, candidates=None, only=None):
@@ -1053,7 +1069,7 @@ def test_an_app_whose_principal_name_another_extension_holds_is_left_unbound(
 ):
     from vecten_shared.apps import parse_app
 
-    fakes["packages"]["acme-other"] = ("1.0.0", ())
+    fakes.packages["acme-other"] = ("1.0.0", ())
     declared = {"acme-other": {"overview": OVERVIEW}, "acme-demo": {"overview-": OVERVIEW}}
 
     def load(config, candidates=None, only=None):
@@ -1162,13 +1178,13 @@ def test_check_without_local_extensions_reports_stale_locks(invoke, project, fak
 def test_ci_preparation_uses_local_lock_and_leaves_missing_files_to_check(invoke, project, fakes):
     _register(project)
     assert invoke("lock").exit_code == 0
-    fakes["installed"].clear()
+    fakes.installed.clear()
     extensions.prepare_declaration_check(project)
-    assert fakes["installed"] == [
+    assert fakes.installed == [
         ((project / "requirements.lock").read_text(), ("extensions/acme-portal",))
     ]
     (project / "requirements.lock").unlink()
     extensions.prepare_declaration_check(project)
     result = invoke("lock", "--check")
     assert result.exit_code == ExitCode.CONFIG and "requirements.lock" in result.output
-    assert len(fakes["installed"]) == 1
+    assert len(fakes.installed) == 1

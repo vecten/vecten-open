@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 import zipfile
-from importlib.metadata import Distribution, EntryPoint
+from importlib.metadata import Distribution
 from pathlib import Path
 
 import pytest
@@ -26,11 +26,11 @@ def test_cli_packages_only_declared_files_from_a_listed_extension(invoke, tmp_pa
         "from pathlib import Path\n"
         "report = {'directory': Path(__file__).parent / 'content', 'files': ['guide.md']}\n"
     )
-    point = EntryPoint(name="orders", value="order_example:report", group="vecten.consumer_skills")
-    monkeypatch.setattr(
-        "vecten_shared.extensions.metadata.entry_points",
-        lambda *, group: [point._for(Distribution.at(wheel))],
+    (wheel / "entry_points.txt").write_text(
+        "[vecten.consumer_skills]\norders = order_example:report\n"
     )
+    points = list(Distribution.at(wheel).entry_points)
+    monkeypatch.setattr("vecten_shared.extensions.metadata.entry_points", lambda *, group: points)
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.chdir(tmp_path)
     (tmp_path / "vecten.toml").write_text(

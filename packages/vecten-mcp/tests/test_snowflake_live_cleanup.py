@@ -23,7 +23,8 @@ def test_refused_or_failed_preflight_closes_connection_without_cleanup(
 
     monkeypatch.setattr(live, "_rows", ownership_query)
     with pytest.raises(preflight_error, match="VECTEN_DEPLOY_LIVESF|ownership lookup failed"):
-        next(live.account.__wrapped__())
+        # pytest's FixtureFunctionDefinition sets `__wrapped__` but does not declare it.
+        next(live.account.__wrapped__())  # ty: ignore[missing-attribute]
     cursor.execute.assert_not_called()
     cursor.close.assert_called_once()
     admin.close.assert_called_once()
@@ -78,7 +79,8 @@ def test_partial_setup_removes_the_database_created_by_this_fixture(monkeypatch)
     monkeypatch.setattr(live, "_admin", lambda: admin)
     monkeypatch.setattr(live, "_rows", ownership_query)
     with pytest.raises(RuntimeError, match="fixture setup interrupted"):
-        next(live.account.__wrapped__())
+        # pytest's FixtureFunctionDefinition sets `__wrapped__` but does not declare it.
+        next(live.account.__wrapped__())  # ty: ignore[missing-attribute]
     assert cursor.execute.call_args_list[-1] == call(f"DROP DATABASE IF EXISTS {live.DATABASE}")
     assert not database_exists
     cursor.close.assert_called_once()

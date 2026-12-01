@@ -7,6 +7,7 @@ import pytest
 def checker():
     path = Path(__file__).resolve().parents[3] / "scripts/check_extension_wheels.py"
     spec = importlib.util.spec_from_file_location("wheel_check", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

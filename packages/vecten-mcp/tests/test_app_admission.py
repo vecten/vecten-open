@@ -1,7 +1,10 @@
 """Which bound groups an app admits, recomputed whenever grants, the model or the bundle change."""
 
 import asyncio
+import importlib.util
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +19,16 @@ from vecten_shared.apps import parse_app
 from vecten_shared.config import VectenConfig
 from vecten_shared.extension_record import RECORD_FILE, Extension, record_text
 from vecten_shared.identity_setup import ACCESS_VERSION
+
+# Every package's test directory is a package named `tests`, so a relative import resolves
+# against whichever of them pytest imported first; load the sibling helper by path instead.
+_fakes_spec = importlib.util.spec_from_file_location(
+    "admission_runtime_fakes", Path(__file__).with_name("runtime_fakes.py")
+)
+assert _fakes_spec is not None and _fakes_spec.loader is not None
+fakes = importlib.util.module_from_spec(_fakes_spec)
+sys.modules[_fakes_spec.name] = fakes
+_fakes_spec.loader.exec_module(fakes)
 
 FINANCE = BoundApp(
     extension="acme-sales",
@@ -330,13 +343,15 @@ def test_the_server_computes_admission_when_it_starts():
     state, _, access, _ = setup()
     access.model_changed(SOURCES)
     scopes = AppScopes(state, {"overview": OVERVIEW}, kind="postgres")
-    runtime = Runtime(state, None, None, None, None, access=access)
+    runtime = Runtime(state, fakes.FakeAuth(), fakes.no_extensions(), None, None, access=access)
     # As the runtime's setup wires them: the grants' service recomputes the apps' admission.
     runtime.apps = access.apps = scopes
 
     async def start():
         runtime.start()
-        runtime.maintenance_task.cancel()
+        task = runtime.maintenance_task
+        assert task is not None
+        task.cancel()
 
     asyncio.run(start())
     assert scopes.admitted("overview") == {"default"}

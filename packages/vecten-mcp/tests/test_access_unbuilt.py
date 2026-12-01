@@ -1,6 +1,8 @@
 """Reconciliation lists the relations in core, marts and the declared areas that the last
 full dbt build did not make, and drops none of them."""
 
+from collections.abc import Iterable
+
 import pytest
 
 from vecten_mcp.access import AccessService
@@ -11,8 +13,9 @@ from vecten_shared.identity_setup import ACCESS_VERSION, GRANTS_VERSION, LISTING
 class Adapter:
     """Applies every grant and lists `present` as the warehouse's relations."""
 
-    def __init__(self, present=(), version=ACCESS_VERSION):
-        self.present, self.version = set(present), version
+    def __init__(self, present: Iterable[tuple[str, str, str]] = (), version=ACCESS_VERSION):
+        self.present: set[tuple[str, str, str]] = set(present)
+        self.version = version
         self.ops, self.listed = [], 0
 
     def create_group(self, role):

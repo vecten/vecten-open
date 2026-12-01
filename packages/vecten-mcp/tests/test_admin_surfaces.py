@@ -13,6 +13,7 @@ from vecten_mcp.state import access_events
 spec = importlib.util.spec_from_file_location(
     "surfaces_panel_fixture", Path(__file__).with_name("test_panel_screens.py")
 )
+assert spec is not None and spec.loader is not None
 screens = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(screens)
 builtins, panel = screens.builtins, screens.panel

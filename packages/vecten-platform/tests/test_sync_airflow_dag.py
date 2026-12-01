@@ -148,7 +148,7 @@ def test_guard_runs_before_anything_else():
     assert guard.upstream_task_ids == set()
     assert dag.get_task("discover").upstream_task_ids == {"guard"}
     with pytest.raises(ValueError, match="guard"):
-        build_sync_dag("hubspot", "default", [], guard="halted")
+        build_sync_dag("hubspot", "default", [], guard="halted")  # ty: ignore[invalid-argument-type]
 
 
 def test_timezone_reads_the_cron_string_in_local_time():
@@ -272,8 +272,12 @@ def test_dag_test_one_object_fails_others_keep_checkpoints(tmp_path, monkeypatch
     assert run.state == "failed"
     con = duckdb.connect(str(tmp_path / "wh.duckdb"), read_only=True)
     try:
-        assert con.execute("select count(*) from raw_demo.good_a").fetchone()[0] == 2
-        assert con.execute("select count(*) from raw_demo.good_b").fetchone()[0] == 1
+        row = con.execute("select count(*) from raw_demo.good_a").fetchone()
+        assert row is not None
+        assert row[0] == 2
+        row_2 = con.execute("select count(*) from raw_demo.good_b").fetchone()
+        assert row_2 is not None
+        assert row_2[0] == 1
         names = {
             r[0]
             for r in con.execute(
@@ -322,7 +326,9 @@ def warehouse_count(tmp_path, table: str) -> int | None:
 
     con = duckdb.connect(str(tmp_path / "wh.duckdb"), read_only=True)
     try:
-        return con.execute(f"select count(*) from raw_demo.{table}").fetchone()[0]
+        row_3 = con.execute(f"select count(*) from raw_demo.{table}").fetchone()
+        assert row_3 is not None
+        return row_3[0]
     except duckdb.CatalogException:
         return None
     finally:

@@ -56,7 +56,9 @@ def members(path: Path) -> dict[str, tarfile.TarInfo]:
 
 def read(path: Path, name: str) -> str:
     with tarfile.open(path, "r:gz") as tar:
-        return tar.extractfile(name).read().decode("utf-8")
+        member = tar.extractfile(name)
+        assert member is not None, name
+        return member.read().decode("utf-8")
 
 
 def test_ship_carries_api_account_secret_references_only_on_the_platform(project, tmp_path):
@@ -261,7 +263,10 @@ def test_host_json_carries_the_declared_areas_only_when_there_are_some(project, 
             m.name for m in second.getmembers() if m.isfile() and m.name != "vecten.toml"
         ]
         for name in names:
-            assert first.extractfile(name).read() == second.extractfile(name).read(), name
+            first_member = first.extractfile(name)
+            second_member = second.extractfile(name)
+            assert first_member is not None and second_member is not None, name
+            assert first_member.read() == second_member.read(), name
 
 
 def test_setup_host_is_flagged(project, tmp_path):
@@ -381,6 +386,7 @@ def test_agent_loads_the_staged_host_json(project, tmp_path):
     spec = importlib.util.spec_from_file_location(
         "shipped_agent", release / ".vecten" / "ship" / "apply.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     host = module.load_host(release)
@@ -532,6 +538,7 @@ def test_bundle_ships_the_extension_record(project, tmp_path):
     config = load_config(project)
     for component in locking.components(config):
         roots = locking.roots(config, {}, {}, component)
+        assert roots is not None, component
         stamp = locking.stamp_line(component, locking.inputs_hash(component, roots))
         (project / locking.LOCK_FILES[component]).write_text(stamp + "\n")
     bundle = build(project, tmp_path / "out")

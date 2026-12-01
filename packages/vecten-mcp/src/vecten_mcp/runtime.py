@@ -2,47 +2,105 @@
 
 import asyncio
 import logging
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import Protocol
 
+from vecten_mcp.admin_service import AdminService
+from vecten_mcp.administration import Administration
+from vecten_mcp.apps import AppScopes
+from vecten_mcp.auth.gate import GateService
+from vecten_mcp.extensions import McpExtensions
 from vecten_mcp.failures import describe_error
+from vecten_mcp.feedback import FeedbackService
+from vecten_mcp.queries import QueryService
+from vecten_mcp.tool_service import ToolService
+from vecten_mcp.warehouse.base import WarehouseAdapter
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_AUDIT_RETENTION_DAYS = 90
+
+
+# What maintenance asks of each collaborator it drives; the services in runtime_setup satisfy
+# these, and a test drives the runtime with fakes that hold only these members.
+class MaintainedState(Protocol):
+    def get(self, kind: str, key: str) -> Mapping[str, object] | None: ...
+    def scan(self, kind: str) -> Iterable[tuple[str, Mapping[str, object]]]: ...
+    def maintain_audit(self, retention_days: int) -> None: ...
+    def close(self) -> None: ...
+
+
+class MaintainedKeys(Protocol):
+    def maintain(self) -> None: ...
+
+
+class MaintainedAuth(Protocol):
+    @property
+    def keys(self) -> MaintainedKeys: ...
+    @property
+    def clock(self) -> Callable[[], float]: ...
+    def maintain(self) -> None: ...
+    def close(self) -> None: ...
+
+
+class ExpiringPools(Protocol):
+    def expire(self) -> None: ...
+    def close(self) -> None: ...
+
+
+class ReconciledAccess(Protocol):
+    def admit(self) -> None: ...
+    def reconcile(self) -> None: ...
+
+
+class Reconciled(Protocol):
+    def reconcile(self) -> None: ...
+
+
+class Reloaded(Protocol):
+    def reload(self) -> None: ...
+
+
+class Ticking(Protocol):
+    def tick(self) -> None: ...
+
+
+class AuditWriter(Protocol):
+    def start(self) -> None: ...
+    def close(self) -> None: ...
 
 
 @dataclass
 class Runtime:
-    state: object
-    oauth: object
-    extensions: object
-    adapter: object
-    pools: object
-    administration: object = None
-    access: object = None
-    password_rotation: object = None
-    model: object = None
-    audit: object = None
-    queries: object = None
-    feedback_resolution: object = None
-    gate: object = None
-    apps: object = None
+    state: MaintainedState
+    oauth: MaintainedAuth
+    extensions: McpExtensions
+    adapter: WarehouseAdapter | None
+    pools: ExpiringPools | None
+    administration: Administration | None = None
+    access: ReconciledAccess | None = None
+    password_rotation: Ticking | None = None
+    model: Reloaded | None = None
+    audit: AuditWriter | None = None
+    queries: QueryService | None = None
+    feedback_resolution: Reconciled | None = None
+    gate: GateService | None = None
+    apps: AppScopes | None = None
     # Reads when the dbt DAG last finished a build; None where rebuilds keep their grants.
-    build_finished: object = None
-    maintenance_task: object = field(default=None, init=False)
+    build_finished: Callable[[], str | None] | None = None
+    maintenance_task: asyncio.Task[None] | None = field(default=None, init=False)
     last_reconcile: float = field(default=0, init=False)
-    last_build_finished: object = field(default=None, init=False)
-    build_record_error: object = field(default=None, init=False)
+    last_build_finished: str | None = field(default=None, init=False)
+    build_record_error: str | None = field(default=None, init=False)
     last_model_check: float = field(default=0, init=False)
     last_audit_maintenance: float = field(default=0, init=False)
 
-    tool_service: object = field(default=None, init=False)
-    admin_service: object = field(default=None, init=False)
-    feedback: object = field(default=None, init=False)
+    tool_service: ToolService = field(init=False)
+    admin_service: AdminService = field(init=False)
+    feedback: FeedbackService = field(init=False)
 
     def __post_init__(self):
-        from vecten_mcp.admin_service import AdminService
-        from vecten_mcp.feedback import FeedbackService
-        from vecten_mcp.tool_service import ToolService
-
         self.tool_service = ToolService(self)
         self.admin_service = AdminService(self)
         self.feedback = FeedbackService(self)
@@ -96,7 +154,10 @@ class Runtime:
 
             def retain():
                 setting = self.state.get("settings", "audit_retention_days")
-                self.state.maintain_audit(setting["value"] if setting else 90)
+                days = setting["value"] if setting else DEFAULT_AUDIT_RETENTION_DAYS
+                if not isinstance(days, int):
+                    raise ValueError(f"audit_retention_days must be a whole number, got {days!r}")
+                self.state.maintain_audit(days)
 
             if attempt(retain):
                 self.last_audit_maintenance = now
@@ -137,9 +198,7 @@ class Runtime:
             await asyncio.to_thread(self.pools.close)
         if self.audit:
             await asyncio.to_thread(self.audit.close)
-        backend = self.oauth.backend
-        if hasattr(backend, "client"):
-            backend.client.close()
+        self.oauth.close()
         self.state.close()
 
 

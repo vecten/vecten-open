@@ -41,7 +41,10 @@ def request():
 
 
 def rejected(message, reason="invalid_request"):
-    current_audit.get().refuse(reason)
+    call = current_audit.get()
+    if call is None:
+        raise RuntimeError("authenticated audited request required")
+    call.refuse(reason)
     return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
 
 

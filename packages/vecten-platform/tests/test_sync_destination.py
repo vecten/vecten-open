@@ -62,7 +62,7 @@ def test_non_password_auth_is_refused():
 
 
 def test_unknown_warehouse_kind_is_refused():
-    spec = ConnectionSpec(kind="bigquery", database="dw", role="loader", auth="password")
+    spec = ConnectionSpec(kind="bigquery", database="dw", role="loader", auth="password")  # ty: ignore[invalid-argument-type]
     with pytest.raises(Failure) as exc:
         build_destination(spec, "pw")
     assert exc.value.code == ExitCode.PREREQUISITE

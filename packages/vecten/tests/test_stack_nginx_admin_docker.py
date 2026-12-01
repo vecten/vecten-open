@@ -15,6 +15,7 @@ from vecten_shared.versions import VERSIONS
 spec = importlib.util.spec_from_file_location(
     "nginx_admin_docker_util", Path(__file__).with_name("test_stack_nginx_upstream_docker.py")
 )
+assert spec is not None and spec.loader is not None
 util = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(util)
 pytestmark = pytest.mark.docker

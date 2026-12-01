@@ -7,6 +7,12 @@ from vecten_mcp.auth.limits import RateLimit, RateLimiter
 from vecten_mcp.state import StateStore
 
 
+class NoncedOIDCBackend(OIDCBackend):
+    """An OIDC backend whose test sets the nonce the fake identity provider signs next."""
+
+    last_nonce: str
+
+
 class Secrets:
     def __init__(self):
         self.values = {}
@@ -98,7 +104,7 @@ def oidc_fixture(claims=None, *, verification=None, **backend_options):
         return httpx.Response(404)
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
-    backend = OIDCBackend(
+    backend = NoncedOIDCBackend(
         state,
         "https://idp.example",
         "client",

@@ -15,6 +15,7 @@ from vecten_mcp.apps import APP_PRINCIPALS, AppScopes, BoundApp, app_url
 spec = importlib.util.spec_from_file_location(
     "app_listing_surfaces_fixture", Path(__file__).with_name("test_admin_surfaces.py")
 )
+assert spec is not None and spec.loader is not None
 surfaces_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(surfaces_module)
 panel, surfaces = surfaces_module.panel, surfaces_module.surfaces

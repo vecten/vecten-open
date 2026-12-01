@@ -49,6 +49,7 @@ def _config(promotion=None, version: str = PROMOTION_SINCE) -> VectenConfig:
 
 def test_without_the_key_the_order_is_prod_alone(tmp_path):
     config = load_config(_write(tmp_path))
+    assert config.deploy is not None
     assert config.deploy.promotion is None
     assert config.promotion_order() == ("prod",)
     assert config.promoted_from("prod") is None
@@ -105,7 +106,9 @@ def test_an_order_survives_a_save_and_a_project_without_one_saves_byte_identical
     config = load_config(ordered)
     config.environments["dev"].bootstrapped = True
     save_config(ordered, config)
-    assert load_config(ordered).deploy.promotion == ["dev", "prod"]
+    reloaded = load_config(ordered).deploy
+    assert reloaded is not None
+    assert reloaded.promotion == ["dev", "prod"]
 
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -131,6 +134,7 @@ def test_save_refuses_to_write_an_order_under_an_older_scaffold(tmp_path):
     _write(tmp_path, version="0.1.0")
     before = (tmp_path / "vecten.toml").read_text()
     config = load_config(tmp_path)
+    assert config.deploy is not None
     config.deploy.promotion = ["dev", "prod"]
     with pytest.raises(Failure) as exc:
         save_config(tmp_path, config)

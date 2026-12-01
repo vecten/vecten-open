@@ -17,6 +17,7 @@ import pytest
 # Every package's tests import as `tests`, so a whole-repository run resolves a relative import
 # against another package; the harness is loaded by its path instead.
 _spec = importlib.util.spec_from_file_location("e2e_served", Path(__file__).with_name("served.py"))
+assert _spec is not None and _spec.loader is not None
 served = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = served
 _spec.loader.exec_module(served)
@@ -325,7 +326,9 @@ def test_tool_lists_per_principal_and_every_admin_read_answers(stack):
         else:
             stack.call(stack.ada, tool, {})
     audit = json.dumps(stack.call(stack.ada, "search_audit", {"tool": "sql-exec"}))
-    row_id = re.search(r'"id": "([0-9A-Z]{26})"', audit)[1]
+    row_id_match = re.search(r'"id": "([0-9A-Z]{26})"', audit)
+    assert row_id_match is not None
+    row_id = row_id_match[1]
     assert stack.call(stack.ada, "read_audit_row", {"row_id": row_id})
 
 

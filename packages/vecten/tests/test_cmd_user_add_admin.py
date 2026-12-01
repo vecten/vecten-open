@@ -1,12 +1,14 @@
 import base64
 import hashlib
 import hmac
+import inspect
 import json
 import shutil
 import signal
 import subprocess
 import sys
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import boto3
@@ -96,16 +98,26 @@ class _Cursor:
         return self.row
 
 
+@dataclass
+class FakeDb:
+    """The roles the fake database holds, and every connection opened to it."""
+
+    roles: set[str] = field(default_factory=set)
+    connections: list[FakeConnection] = field(default_factory=list)
+    kwargs: list[dict] = field(default_factory=list)
+    certificates: list[bytes] = field(default_factory=list)
+
+
 @pytest.fixture
 def fake_db(monkeypatch):
-    state = {"roles": set(), "connections": [], "kwargs": [], "certificates": []}
+    state = FakeDb()
 
     def connect(kwargs):
-        state["kwargs"].append(kwargs)
+        state.kwargs.append(kwargs)
         if "sslrootcert" in kwargs:
-            state["certificates"].append(Path(kwargs["sslrootcert"]).read_bytes())
-        conn = FakeConnection(state["roles"])
-        state["connections"].append(conn)
+            state.certificates.append(Path(kwargs["sslrootcert"]).read_bytes())
+        conn = FakeConnection(state.roles)
+        state.connections.append(conn)
         return conn
 
     monkeypatch.setattr(admin, "default_connect", connect)
@@ -188,14 +200,14 @@ def test_creates_admin_through_the_tunnel_and_stores_only_the_secret(
     assert opened["remote_host"] == WAREHOUSE_HOST
     assert opened["remote_port"] == 5432
     assert opened["region"] == REGION
-    [kwargs] = fake_db["kwargs"]
+    [kwargs] = fake_db.kwargs
     assert kwargs["host"] == "127.0.0.1"
     assert kwargs["port"] == opened["local_port"]
     assert kwargs["user"] == MASTER_USER and kwargs["password"] == MASTER_PASSWORD
     assert kwargs["dbname"] == "postgres"
     assert kwargs["sslmode"] == "require"
 
-    [conn] = fake_db["connections"]
+    [conn] = fake_db.connections
     sql = conn.statements
     create = [s for s in sql if s.startswith("CREATE ROLE admin_jane")]
     assert len(create) == 1
@@ -228,7 +240,7 @@ def test_human_output_prints_the_secret_id_only(invoke, project, fake_db, monkey
 def test_an_existing_admin_with_a_stored_password_is_left_alone_and_regranted(
     invoke, project, fake_db, monkeypatch
 ):
-    fake_db["roles"].add("admin_jane")
+    fake_db.roles.add("admin_jane")
     with cloud(project, monkeypatch) as sm:
         sm.create_secret(
             Name=secret_id("acme", "prod", "ADMIN_JANE_PASSWORD"), SecretString="kept-value"
@@ -236,7 +248,7 @@ def test_an_existing_admin_with_a_stored_password_is_left_alone_and_regranted(
         r = invoke("user", "add-admin", "jane", "--env", "prod", "--json")
         assert _stored(sm, "ADMIN_JANE_PASSWORD") == "kept-value"
     assert r.exit_code == 0, r.stdout
-    [conn] = fake_db["connections"]
+    [conn] = fake_db.connections
     assert not any(s.startswith(("CREATE ROLE", "ALTER ROLE")) for s in conn.statements)
     assert "GRANT rds_superuser TO admin_jane" in conn.statements
     assert "GRANT CONNECT ON DATABASE warehouse TO admin_jane" in conn.statements
@@ -247,12 +259,12 @@ def test_an_existing_admin_with_a_stored_password_is_left_alone_and_regranted(
 def test_an_existing_admin_without_a_stored_password_gets_a_new_one(
     invoke, project, fake_db, monkeypatch
 ):
-    fake_db["roles"].add("admin_jane")
+    fake_db.roles.add("admin_jane")
     with cloud(project, monkeypatch) as sm:
         r = invoke("user", "add-admin", "jane", "--env", "prod", "--json")
         password = _stored(sm, "ADMIN_JANE_PASSWORD")
     assert r.exit_code == 0, r.stdout
-    [conn] = fake_db["connections"]
+    [conn] = fake_db.connections
     assert not any(s.startswith("CREATE ROLE") for s in conn.statements)
     [alter] = [s for s in conn.statements if s.startswith("ALTER ROLE admin_jane PASSWORD")]
     assert _scram_matches(alter.split("PASSWORD '", 1)[1].rstrip("'"), password)
@@ -318,7 +330,7 @@ def test_minimal_environment_tunnels_through_main_to_the_state_instance(
 def test_invalid_first_name_is_usage(invoke, project, fake_db, name):
     r = invoke("user", "add-admin", name, "--env", "prod", "--json")
     assert r.exit_code == 2
-    assert FakeTunnel.opened == [] and fake_db["connections"] == []
+    assert FakeTunnel.opened == [] and fake_db.connections == []
 
 
 def test_needs_a_first_name_and_an_environment(invoke, project):
@@ -433,23 +445,33 @@ class FakeProcess:
         return 0
 
 
+@dataclass
+class FakeSession:
+    """What the fake `aws ssm start-session` was started with, and the group signals sent."""
+
+    process: FakeProcess = field(default_factory=FakeProcess)
+    stderr: bytes = b""
+    port_open: bool = True
+    signals: list[tuple[int, int]] = field(default_factory=list)
+    args: list[str] | None = None
+    kwargs: dict | None = None
+
+
 @pytest.fixture
 def session(monkeypatch):
-    seen = {"signals": [], "process": FakeProcess(), "stderr": b"", "port_open": True}
+    seen = FakeSession()
 
     def popen(args, **kwargs):
-        seen["args"] = args
-        seen["kwargs"] = kwargs
-        kwargs["stderr"].write(seen["stderr"])
+        seen.args = args
+        seen.kwargs = kwargs
+        kwargs["stderr"].write(seen.stderr)
         kwargs["stderr"].flush()
-        return seen["process"]
+        return seen.process
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(tunnel_mod.subprocess, "Popen", popen)
-    monkeypatch.setattr(tunnel_mod, "port_open", lambda port: seen["port_open"])
-    monkeypatch.setattr(
-        tunnel_mod.os, "killpg", lambda pgid, sig: seen["signals"].append((pgid, sig))
-    )
+    monkeypatch.setattr(tunnel_mod, "port_open", lambda port: seen.port_open)
+    monkeypatch.setattr(tunnel_mod.os, "killpg", lambda pgid, sig: seen.signals.append((pgid, sig)))
     return seen
 
 
@@ -458,8 +480,8 @@ GROUP_STOP = [(FakeProcess.pid, signal.SIGTERM), (FakeProcess.pid, signal.SIGKIL
 
 def test_session_command_line_and_group_stop(session):
     with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
-        assert session["signals"] == []
-    assert session["args"] == [
+        assert session.signals == []
+    assert session.args == [
         "aws",
         "ssm",
         "start-session",
@@ -473,30 +495,30 @@ def test_session_command_line_and_group_stop(session):
         REGION,
     ]
     # Its own session, so the plugin `aws` starts shares a group the stop can signal.
-    assert session["kwargs"]["start_new_session"] is True
-    assert session["signals"] == GROUP_STOP
-    assert session["process"].waits[0] == tunnel_mod.STOP_TIMEOUT
+    assert session.kwargs["start_new_session"] is True
+    assert session.signals == GROUP_STOP
+    assert session.process.waits[0] == tunnel_mod.STOP_TIMEOUT
 
 
 def test_an_error_in_the_body_still_stops_the_group(session):
     with pytest.raises(RuntimeError):
         with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
             raise RuntimeError("statement failed")
-    assert session["signals"] == GROUP_STOP
+    assert session.signals == GROUP_STOP
 
 
 def test_a_group_that_ignores_sigterm_is_killed(session):
-    session["process"] = FakeProcess(ignores_term=True)
+    session.process = FakeProcess(ignores_term=True)
     with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
         pass
-    assert session["signals"] == GROUP_STOP
-    assert session["process"].waits == [tunnel_mod.STOP_TIMEOUT, None]
+    assert session.signals == GROUP_STOP
+    assert session.process.waits == [tunnel_mod.STOP_TIMEOUT, None]
 
 
 def test_a_session_that_exits_early_is_a_tool_failure_and_stops_the_group(session):
-    session["process"] = FakeProcess(code=255)
-    session["port_open"] = False
-    session["stderr"] = b"An error occurred (TargetNotConnected) when calling StartSession\n"
+    session.process = FakeProcess(code=255)
+    session.port_open = False
+    session.stderr = b"An error occurred (TargetNotConnected) when calling StartSession\n"
     with pytest.raises(Failure) as caught:
         with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
             pass
@@ -504,8 +526,8 @@ def test_a_session_that_exits_early_is_a_tool_failure_and_stops_the_group(sessio
     assert "TargetNotConnected" in caught.value.message
     # The leader exited, yet the plugin it started may live: the group is still signalled,
     # and the leader is reaped without a timed wait.
-    assert session["signals"] == GROUP_STOP
-    assert session["process"].waits == [None]
+    assert session.signals == GROUP_STOP
+    assert session.process.waits == [None]
 
 
 def test_an_unreaped_leader_answering_eperm_counts_as_gone(session, monkeypatch):
@@ -516,11 +538,11 @@ def test_an_unreaped_leader_answering_eperm_counts_as_gone(session, monkeypatch)
         raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(tunnel_mod.os, "killpg", eperm)
-    session["process"] = FakeProcess(code=0)
+    session.process = FakeProcess(code=0)
     with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
         pass
     assert attempts == [signal.SIGTERM, signal.SIGKILL]
-    assert session["process"].waits == [None]
+    assert session.process.waits == [None]
 
 
 def test_sighup_is_watched_while_the_tunnel_is_open_and_restored_after(session):
@@ -535,7 +557,7 @@ def test_a_hangup_inside_the_tunnel_stops_the_group_and_restores_the_handler(ses
     with pytest.raises(tunnel_mod.TunnelHangup):
         with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
             signal.raise_signal(signal.SIGHUP)
-    assert session["signals"] == GROUP_STOP
+    assert session.signals == GROUP_STOP
     assert signal.getsignal(signal.SIGHUP) is before
 
 
@@ -659,7 +681,7 @@ def test_an_ignored_sighup_stays_ignored(session, sighup_restored):
     with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
         assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
     assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
-    assert session["signals"] == GROUP_STOP
+    assert session.signals == GROUP_STOP
 
 
 def test_a_second_hangup_cannot_interrupt_the_group_kill(session, monkeypatch, sighup_restored):
@@ -669,14 +691,14 @@ def test_a_second_hangup_cannot_interrupt_the_group_kill(session, monkeypatch, s
         handlers.append(signal.getsignal(signal.SIGHUP))
         # The terminal hangs up again while the group is being stopped.
         signal.raise_signal(signal.SIGHUP)
-        session["signals"].append((pgid, sig))
+        session.signals.append((pgid, sig))
 
     monkeypatch.setattr(tunnel_mod.os, "killpg", killpg)
     with pytest.raises(tunnel_mod.TunnelHangup):
         with tunnel_mod.SessionManagerTunnel().open("i-0mcp", "db.example", 5432, 15432, REGION):
             signal.raise_signal(signal.SIGHUP)
     assert handlers == [signal.SIG_IGN, signal.SIG_IGN]
-    assert session["signals"] == GROUP_STOP
+    assert session.signals == GROUP_STOP
     assert signal.getsignal(signal.SIGHUP) is sighup_restored
 
 
@@ -706,14 +728,14 @@ def test_scaleway_creates_the_admin_over_the_public_endpoint(invoke, scaleway, f
     _open_to(scaleway.root, ["203.0.113.7/32"])
     r = invoke("user", "add-admin", "jane", "--env", "prod", "--json")
     assert r.exit_code == 0, r.stdout
-    [kwargs] = fake_db["kwargs"]
+    [kwargs] = fake_db.kwargs
     assert (kwargs["host"], kwargs["port"], kwargs["sslmode"]) == ("51.15.0.9", 20123, "verify-ca")
     assert kwargs["require_auth"] == "scram-sha-256"
-    assert fake_db["certificates"] == [SCW_CERTIFICATE_PEM]
+    assert fake_db.certificates == [SCW_CERTIFICATE_PEM]
     assert not Path(kwargs["sslrootcert"]).exists()
     assert kwargs["user"] == SCW_MASTER_USER and kwargs["password"] == SCW_MASTER_PASSWORD
     assert FakeTunnel.opened == []
-    [conn] = fake_db["connections"]
+    [conn] = fake_db.connections
     assert "GRANT warehouse_owner, loader TO admin_jane" in conn.statements
     assert not any("rds_superuser" in s for s in conn.statements)
     password = scaleway.org.secret_value("/vecten/acme/prod/admin", "ADMIN_JANE_PASSWORD")
@@ -742,10 +764,8 @@ def test_scaleway_failed_connection_removes_the_certificate_file(invoke, scalewa
 
 
 def test_ensure_admin_takes_each_clouds_grants_and_assumes_none():
-    with pytest.raises(TypeError):
-        admin.ensure_admin(
-            FakeConnection(set()), "admin_jane", lambda v: None, password_stored=False
-        )
+    grants = inspect.signature(admin.ensure_admin).parameters["grants"]
+    assert grants.default is inspect.Parameter.empty
     conn = FakeConnection(set())
     admin.ensure_admin(
         conn, "admin_jane", lambda v: None, password_stored=False, grants=("a_role", "b_role")
@@ -757,7 +777,7 @@ def test_aws_connections_require_scram_too(invoke, project, fake_db, monkeypatch
     with cloud(project, monkeypatch):
         r = invoke("user", "add-admin", "jane", "--env", "prod", "--json")
     assert r.exit_code == 0, r.stdout
-    [kwargs] = fake_db["kwargs"]
+    [kwargs] = fake_db.kwargs
     assert kwargs["require_auth"] == "scram-sha-256"
     # The SSM tunnel ends at 127.0.0.1, which no RDS certificate names.
     assert kwargs["sslmode"] == "require"
@@ -775,6 +795,7 @@ def test_a_libpq_that_cannot_require_scram_is_a_prerequisite(monkeypatch):
 
 def test_the_bundled_libpq_reads_require_auth():
     import psycopg
+    import psycopg.conninfo
 
     assert psycopg.pq.version() >= admin.REQUIRE_AUTH_LIBPQ
     assert "require_auth" in psycopg.conninfo.conninfo_to_dict(
@@ -788,7 +809,7 @@ def test_scaleway_refuses_without_public_cidrs_before_any_cloud_call(invoke, sca
     error = doc(r)["error"]
     assert "database_public_cidrs" in error and "deploy/envs/prod.tfvars" in error
     assert scaleway.org.calls == []
-    assert fake_db["connections"] == []
+    assert fake_db.connections == []
 
 
 def test_scaleway_endpoint_not_open_yet_names_deploy(invoke, scaleway, fake_db):
@@ -798,7 +819,7 @@ def test_scaleway_endpoint_not_open_yet_names_deploy(invoke, scaleway, fake_db):
     r = invoke("user", "add-admin", "jane", "--env", "prod", "--json")
     assert r.exit_code == 3
     assert "vecten deploy --env prod" in doc(r)["error"]
-    assert fake_db["connections"] == []
+    assert fake_db.connections == []
 
 
 @pytest.mark.docker

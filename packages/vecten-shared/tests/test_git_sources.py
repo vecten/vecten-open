@@ -37,6 +37,7 @@ def _load_git_http():
     name = "vecten_shared_tests_git_http"
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("git_http.py"))
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -223,6 +224,7 @@ def test_the_credential_file_is_private_names_the_repository_in_both_spellings_a
         assert dict(zip(keys[1:], values[1:], strict=True))["credential.useHttpPath"] == "true"
         assert all(token not in value for value in env.values())
         stored = run.credential_file
+        assert stored is not None
         assert stat.S_IMODE(stored.stat().st_mode) == 0o600
         assert stat.S_IMODE(stored.parent.stat().st_mode) == 0o700
         assert stored.read_text() == (
@@ -239,6 +241,7 @@ def test_a_path_entry_also_answers_for_the_repository_with_the_git_suffix():
     credentials = Credentials.parse("https://o:t0k@github.com/acme")
     source = parse_source("acme @ git+https://github.com/acme/extensions@v1")
     with git_sources.credential_environment(source, credentials) as run:
+        assert run.credential_file is not None
         assert run.credential_file.read_text() == (
             "https://o:t0k@github.com/acme/extensions\n"
             "https://o:t0k@github.com/acme/extensions.git\n"
@@ -256,6 +259,7 @@ def test_a_host_entry_is_written_for_the_host_alone():
     with git_sources.credential_environment(source, credentials) as run:
         keys = [run.env[f"GIT_CONFIG_KEY_{i}"] for i in range(int(run.env["GIT_CONFIG_COUNT"]))]
         assert "credential.useHttpPath" not in keys
+        assert run.credential_file is not None
         assert run.credential_file.read_text() == "https://h:t0k@github.com\n"
 
 
@@ -366,12 +370,14 @@ def test_the_credential_file_lives_in_shared_memory_when_the_host_has_it(tmp_pat
     with git_sources.credential_environment(
         source, Credentials.parse("https://h:t0k@github.com")
     ) as run:
+        assert run.credential_file is not None
         assert run.credential_file.is_relative_to(shm)
     assert list(shm.iterdir()) == []
     monkeypatch.setattr(git_sources, "SHARED_MEMORY", tmp_path / "absent")
     with git_sources.credential_environment(
         source, Credentials.parse("https://h:t0k@github.com")
     ) as run:
+        assert run.credential_file is not None
         assert run.credential_file.is_relative_to(Path(tempfile.gettempdir()).resolve()) or (
             run.credential_file.is_relative_to(Path(tempfile.gettempdir()))
         )
@@ -393,6 +399,7 @@ def test_the_credential_file_is_deleted_when_the_process_is_terminated(tmp_path)
         [sys.executable, "-c", SIGTERM_CHILD], stdout=subprocess.PIPE, text=True
     ) as child:
         try:
+            assert child.stdout is not None
             stored = Path(child.stdout.readline().strip())
             assert stored.is_file()
             child.terminate()

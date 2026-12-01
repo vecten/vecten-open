@@ -16,7 +16,7 @@ from pathlib import Path
 
 from vecten_shared.config import load_config
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import ConnectionSpec
+from vecten_shared.provider import ConnectionSpec, DbName, LogTarget
 
 SERVED = Path(__file__).parents[3] / "vecten-mcp/tests/served.py"
 DEPLOYED_AIRFLOW = "https://airflow.data.acme.com"
@@ -38,6 +38,7 @@ def load_served():
     """The MCP test harness, which lives with the MCP package's tests."""
     if "scenario_served" not in sys.modules:
         spec = importlib.util.spec_from_file_location("scenario_served", SERVED)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
@@ -45,12 +46,36 @@ def load_served():
 
 
 class LoaderProvider:
-    """What the platform VM's provider answers for the warehouse, on the laptop's Postgres."""
+    """What the platform VM's provider answers for the warehouse, on the laptop's Postgres.
+
+    A sync only connects and reads the loader's secret; any other provider call fails.
+    """
 
     def __init__(self, pg):
         self.pg = pg
 
-    def connection(self, env, db):
+    def bootstrap(self, env: str, repository: str) -> None:
+        raise NotImplementedError("a sync never bootstraps an environment")
+
+    def provision(self, env: str) -> dict:
+        raise NotImplementedError("a sync never provisions an environment")
+
+    def destroy(self, env: str) -> None:
+        raise NotImplementedError("a sync never destroys an environment")
+
+    def put_secret(self, name: str, value: str) -> None:
+        raise NotImplementedError("a sync never stores a secret")
+
+    def list_secrets(self) -> list[str]:
+        raise NotImplementedError("a sync never lists secrets")
+
+    def log_target(self, env: str) -> LogTarget:
+        raise NotImplementedError("a sync never asks where logs go")
+
+    def ship(self, env: str, component: str, project_dir: Path) -> None:
+        raise NotImplementedError("a sync never ships a component")
+
+    def connection(self, env: str, db: DbName) -> ConnectionSpec:
         return ConnectionSpec(
             kind="postgres",
             database=db,
@@ -60,7 +85,7 @@ class LoaderProvider:
             port=self.pg.port,
         )
 
-    def get_secret(self, name):
+    def get_secret(self, name: str) -> str:
         if name != "LOADER_PASSWORD":
             raise Failure(ExitCode.PREREQUISITE, f"secret {name} is not set")
         return self.pg.passwords["LOADER_PASSWORD"]
@@ -191,18 +216,33 @@ class Hosts:
         outcomes = []
         with self.platform_runtime():
             for index, name in enumerate(objects):
-                attempt = {"run_after": when, "map_index": index, "rendered": name}
                 try:
                     rows = sync_one(connector, name)["rows"]
                 except RuntimeError as exc:
                     outcomes.append({"object": name, "ok": False, "rows": 0, "error": str(exc)})
                     log = failure_log(type(exc).__name__, str(exc))
                     self.airflow.record(
-                        dag_id, "sync", run_id, "failed", try_number=3, log=log, **attempt
+                        dag_id,
+                        "sync",
+                        run_id,
+                        "failed",
+                        run_after=when,
+                        map_index=index,
+                        rendered=name,
+                        try_number=3,
+                        log=log,
                     )
                     continue
                 outcomes.append({"object": name, "ok": True, "rows": rows, "error": None})
-                self.airflow.record(dag_id, "sync", run_id, "success", **attempt)
+                self.airflow.record(
+                    dag_id,
+                    "sync",
+                    run_id,
+                    "success",
+                    run_after=when,
+                    map_index=index,
+                    rendered=name,
+                )
         return outcomes
 
     def built(self) -> dict:

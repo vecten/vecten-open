@@ -146,7 +146,9 @@ def test_connector_lifecycle_on_laptop_postgres(tmp_path):
         assert set_secret.returncode == 0, set_secret.stdout + set_secret.stderr
         # The skill declares the secret the connector reads; `up` then hands it to Airflow.
         config = load_config(proj)
-        config.connector("demo").secrets = ["DEMO_TOKEN"]
+        decl = config.connector("demo")
+        assert decl is not None
+        decl.secrets = ["DEMO_TOKEN"]
         save_config(proj, config)
         dag_file = proj / "orchestration" / "dags" / f"{DAG_ID}.py"
         assert str(dag_file.relative_to(proj)) in json.loads(add.stdout)["dags"]
@@ -187,8 +189,12 @@ def test_connector_lifecycle_on_laptop_postgres(tmp_path):
                 )
             }
             assert {"good_a", "good_b"} <= tables and "bad" not in tables
-            assert conn.execute("select count(*) from raw_demo.good_a").fetchone()[0] == 2
-            assert conn.execute("select count(*) from raw_demo.good_b").fetchone()[0] == 1
+            row = conn.execute("select count(*) from raw_demo.good_a").fetchone()
+            assert row is not None
+            assert row[0] == 2
+            row_2 = conn.execute("select count(*) from raw_demo.good_b").fetchone()
+            assert row_2 is not None
+            assert row_2[0] == 1
 
         after = vecten("raw", "schema", "demo", "--json", cwd=proj)
         assert after.returncode == 0, after.stdout + after.stderr
@@ -260,9 +266,13 @@ def test_connector_lifecycle_on_laptop_postgres(tmp_path):
             dbname="warehouse",
         ) as conn:
             # good_a's incremental cursor comes back from the warehouse, so it loads nothing new.
-            assert conn.execute("select count(*) from raw_demo.good_a").fetchone()[0] == 2
+            row_3 = conn.execute("select count(*) from raw_demo.good_a").fetchone()
+            assert row_3 is not None
+            assert row_3[0] == 2
             # One row from the recorded run, then one from the DAG run.
-            good_b = conn.execute("select count(*) from raw_demo.good_b").fetchone()[0]
+            good_b_row = conn.execute("select count(*) from raw_demo.good_b").fetchone()
+            assert good_b_row is not None
+            good_b = good_b_row[0]
             assert good_b == 2
     finally:
         cleanup = vecten("down", "--volumes", "--json", cwd=proj)
