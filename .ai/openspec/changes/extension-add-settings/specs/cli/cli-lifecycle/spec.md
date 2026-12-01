@@ -14,3 +14,8 @@ Extension registration SHALL accept repeatable `--set key=value` arguments for b
 
 - **WHEN** a user passes `--set 'cap = 12'` and `--set 'version="1.0"'`
 - **THEN** the base settings hold the integer 12 and the string 1.0
+
+#### Scenario: An identifier looks like a number
+
+- **WHEN** an extension declares `account_id` as a string and the user passes `--set account_id=00123`
+- **THEN** the installed extension's settings hold the string `00123`

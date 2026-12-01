@@ -387,6 +387,21 @@ class CatalogConnection(SQLConnection):
         return Cursor([])
 
 
+def test_missing_area_helper_names_the_provisioner_recovery():
+    class MissingHelper(CatalogConnection):
+        def execute(self, query, params=None):
+            if "FROM vecten_access.helpers" in str(query):
+                return Cursor([])
+            return super().execute(query, params)
+
+    connection = MissingHelper(schemas={"staging_finance"})
+    adapter = PostgresAdapter(lambda: connection, lambda: connection)
+    with pytest.raises(
+        ValueError, match=r"staging_finance.*provisioner-script --env <env>.*--confirm-run"
+    ):
+        adapter.schema_grant("analyst", "staging_finance")
+
+
 @pytest.mark.parametrize("grant", [True, False])
 def test_postgres_grant_on_a_schema_that_does_not_exist_names_it_and_calls_no_helper(grant):
     from vecten_mcp.warehouse.base import Absent

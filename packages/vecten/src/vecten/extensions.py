@@ -36,6 +36,7 @@ from vecten_shared.declarations import (
     check_settings,
     component_for,
     environments_named,
+    is_toml_time,
     parse_manifest,
 )
 from vecten_shared.extensions import (
@@ -585,6 +586,7 @@ def lock_project(
     *,
     upgrade: tuple[str, ...] = (),
     added: PackageMetadata | None = None,
+    settings: dict[str, str] | None = None,
 ) -> tuple[dict[Path, str], dict]:
     """Resolve every component's lock and install the CLI's; return the records to write.
 
@@ -598,7 +600,7 @@ def lock_project(
         _git_project(git),
         tempfile.TemporaryDirectory(prefix="vecten-sources-") as fetched,
     ):
-        return _lock_project(root, config, upgrade, added, Path(fetched))
+        return _lock_project(root, config, upgrade, added, Path(fetched), settings)
 
 
 def _lock_project(
@@ -607,6 +609,7 @@ def _lock_project(
     upgrade: tuple[str, ...],
     added: PackageMetadata | None,
     fetched: Path,
+    settings: dict[str, str] | None,
 ) -> tuple[dict[Path, str], dict]:
     pins, record, copies = _extension_pins(root, config, added, fetched)
     sources = {name: (copy, pins[name]) for name, copy in copies.items()}
@@ -671,6 +674,15 @@ def _lock_project(
                 f"extension {name}: service {clash} has the name of app "
                 f"{clash.removeprefix('app-')}'s own service; rename the service",
             )
+    if added and settings:
+        name = normalize_name(added.name)
+        properties = (record[name].settings or {}).get("properties", {})
+        table = config.settings.setdefault(name, {})
+        for key, raw in settings.items():
+            value = _setting_value(raw, properties.get(key, {}).get("type"))
+            if is_toml_time(value):
+                raise Failure(ExitCode.CONFIG, f"settings.{name}.{key}: value has no JSON type")
+            table[key] = value
     effective_resources(config, record)
     for env in environments_named(config):
         check_settings(config, record, env)
@@ -1069,6 +1081,16 @@ def _refuse_bare_name_of_a_git_source(root: Path, req) -> None:
     )
 
 
+def _setting_value(raw: str, declared_type: str | None):
+    text = raw.strip()
+    if declared_type == "string" and not text.startswith(('"', "'")):
+        return raw
+    try:
+        return tomlkit.value(text).unwrap()
+    except ValueError:
+        return raw
+
+
 def add_extension(root: Path, package: str, *, settings: list[str] | None = None) -> dict:
     git = has_git_sources(root) or git_extensions.is_source(package)
     with (
@@ -1124,28 +1146,21 @@ def _add_extension(root: Path, package: str, fetched: Path, settings: list[str])
     doc = tomlkit.parse((root / "vecten.toml").read_text())
     doc["extensions"] = config.extensions
     name = normalize_name(dist.name)
-    if settings:
+    overrides = {}
+    for assignment in settings:
+        key, sep, raw = assignment.partition("=")
+        key = key.strip()
+        if not sep or not key or key == "env":
+            raise Failure(ExitCode.USAGE, "--set expects a base setting as key=value")
+        overrides[key] = raw
+    files, report = lock_project(root, config, added=dist, settings=overrides)
+    if overrides:
         if "settings" not in doc:
             doc["settings"] = tomlkit.table(is_super_table=True)
         if name not in doc["settings"]:
             doc["settings"][name] = tomlkit.table()
-        for assignment in settings:
-            key, sep, raw = assignment.partition("=")
-            if not sep or not key.strip() or key.strip() == "env":
-                raise Failure(ExitCode.USAGE, "--set expects a base setting as key=value")
-            try:
-                value = tomlkit.value(raw.strip())
-            except ValueError:
-                value = raw
-            doc["settings"][name][key.strip()] = value
-        try:
-            config = VectenConfig.model_validate(doc.unwrap())
-        except ValidationError as exc:
-            first = exc.errors()[0]
-            loc = ".".join(str(part) for part in first["loc"])
-            where = f"{loc}: " if loc else ""
-            raise Failure(ExitCode.CONFIG, f"settings for {name}: {where}{first['msg']}") from None
-    files, report = lock_project(root, config, added=dist)
+        for key in overrides:
+            doc["settings"][name][key] = config.settings[name][key]
     record = locking.parse_record(files[root / locking.RECORD_FILE]) or {}
     services = _bind_services(doc, config, name, record.get(name), record)
     apps = _bind_apps(doc, config, name, record.get(name), record)

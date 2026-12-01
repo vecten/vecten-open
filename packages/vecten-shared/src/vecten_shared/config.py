@@ -685,10 +685,12 @@ class VectenConfig(Strict):
             where = f"settings.{namespace}"
             if namespace != PROJECT_SETTINGS and namespace not in listed:
                 raise ValueError(f"{where}: no extension of that name is listed in extensions")
-            if is_toml_time(table):
-                raise ValueError(
-                    f"{where}: a TOML date or time, inf or nan has no JSON type; use a string"
-                )
+            for key, value in table.items():
+                if is_toml_time(value):
+                    raise ValueError(
+                        f"{where}.{key}: a TOML date or time, inf or nan has no JSON type; "
+                        "use a string"
+                    )
             overrides = table.get("env", {})
             if not isinstance(overrides, dict):
                 raise ValueError(f"{where}.env: a table of environments, such as env.prod")

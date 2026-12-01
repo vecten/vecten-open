@@ -310,6 +310,20 @@ def test_setting_constraints_name_the_invalid_value(spec, bad, good):
         d.check_settings(config(settings={"acme": {"option": bad}}), record(schema), "local")
 
 
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_nonfinite_multiple_reports_the_setting(value):
+    schema = {"properties": {"price": {"type": "number", "multipleOf": 0.01}}}
+    with pytest.raises(ValueError, match=r"settings\.acme\.price"):
+        config(settings={"acme": {"price": value}})
+    cfg = config()
+    cfg.settings["acme"] = {"price": value}
+    with pytest.raises(Failure, match=r"settings\.acme\.price.*finite"):
+        d.check_settings(cfg, record(schema), "local")
+    schema["properties"]["price"]["default"] = value
+    with pytest.raises(Failure, match="not plain JSON"):
+        d.check_schema("acme", schema)
+
+
 def test_nested_default_must_be_part_of_top_level_object():
     price = {"type": "number", "multipleOf": 0.01}
     option = {"type": "object", "properties": {"price": price}, "default": {"price": 19.99}}

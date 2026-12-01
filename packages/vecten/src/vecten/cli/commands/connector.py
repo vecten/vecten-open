@@ -97,7 +97,10 @@ def run_cmd(
         False, "--record", help="Save the extracted items as fixtures for the rendered test."
     ),
     limit: int | None = typer.Option(
-        None, "--limit", help="Maximum rows pulled per recorded object (1–200)."
+        None,
+        "--limit",
+        help="Maximum output rows per recorded object (1–200). "
+        "--record-inputs may save up to 200 upstream records.",
     ),
     record_inputs: bool = typer.Option(
         False, "--record-inputs", help="Also save upstream JSON inputs for offline connector tests."

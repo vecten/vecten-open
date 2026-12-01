@@ -304,7 +304,11 @@ class PostgresAdapter:
                 (schema,),
             ).fetchall()
             if not helpers:
-                raise ValueError("schema has no administrator-approved access helper")
+                raise ValueError(
+                    f"{schema} has no administrator-approved access helper. Generate "
+                    "vecten mcp provisioner-script --env <env>, have the administrator run "
+                    "the SQL, then repeat the command with --confirm-run."
+                )
             owners = conn.execute(
                 "SELECT r.oid FROM pg_namespace n CROSS JOIN pg_roles r "
                 "WHERE n.nspname=%s AND (r.oid=n.nspowner OR "

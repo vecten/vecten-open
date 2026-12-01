@@ -51,6 +51,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   pre-release check adds it to the ship job, and the hosts pull from that registry without
   signing in.
 
+### Changed
+
+- Extension installation preserves numeric-looking and date-like identifiers for settings declared as strings.
+- Non-finite numeric settings produce a configuration error. Missing Postgres schema helpers name the provisioner command to rerun.
+- Connector recording help distinguishes the output limit from the 200-record upstream sample.
+
 ### Fixed
 
 - `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every

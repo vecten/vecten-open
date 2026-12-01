@@ -590,6 +590,10 @@ def test_install_with_required_settings_is_atomic(invoke, project, fakes, monkey
     assert config.settings["acme-portal"] == {"cap": 12, "label": "1.0"}
     assert fakes["installed"][-1][1] == ("extensions/acme-portal",)
     assert locking.lock_problems(project, config) == []
+    for raw in ("12345", "2024-01-01", "  true ", "  free text  "):
+        result = invoke(*args, "--set", f"label={raw}")
+        assert result.exit_code == 0, result.output
+        assert load_config(project).settings["acme-portal"]["label"] == raw
     result = invoke(*args, "--set", "label=one=two")
     assert (
         result.exit_code == 0 and load_config(project).settings["acme-portal"]["label"] == "one=two"

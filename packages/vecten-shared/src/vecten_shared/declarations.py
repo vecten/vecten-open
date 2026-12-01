@@ -104,7 +104,9 @@ def _settings_validator_class():
         if validator.is_type(value, "number"):
             # JSON and TOML spell numbers in base ten. Exact ratios preserve that spelling
             # for divisibility even when float division rounds in either direction.
-            if Fraction(str(value)) % Fraction(str(divisor)):
+            if isinstance(value, float) and not math.isfinite(value):
+                yield ValidationError(f"{value} is not a finite number")
+            elif Fraction(str(value)) % Fraction(str(divisor)):
                 yield ValidationError(f"{value} is not a multiple of {divisor}")
 
     return validators.extend(Draft202012Validator, {"multipleOf": multiple_of})
