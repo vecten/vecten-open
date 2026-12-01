@@ -1,6 +1,8 @@
 import importlib.util
 import io
 import os
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -113,6 +115,37 @@ def test_a_timed_out_step_takes_its_whole_process_tree_down(preflight, tmp_path,
     assert run.exit_code == preflight.TIMED_OUT_EXIT
     assert "timed out" in run.tail[-1]
     child = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and alive(child):
+        time.sleep(0.05)
+    assert not alive(child)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_signal_to_preflight_takes_the_running_steps_process_tree_down(tmp_path, signum):
+    # A closed terminal or an IDE's stop button sends SIGHUP or SIGTERM, not Ctrl-C's SIGINT,
+    # and the step runs in its own session, so nothing else would reach it.
+    pidfile = tmp_path / "child.pid"
+    fake_make = tmp_path / "make"
+    fake_make.write_text('#!/bin/sh\nsleep 60 &\necho $! > "$PIDFILE"\nwait\n')
+    fake_make.chmod(0o755)
+    env = os.environ | {"MAKE": str(fake_make), "PIDFILE": str(pidfile)}
+    process = subprocess.Popen(
+        [sys.executable, str(SCRIPT), "--log-dir", str(tmp_path / "logs")],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (pidfile.exists() and pidfile.read_text()):
+            time.sleep(0.05)
+        child = int(pidfile.read_text())
+        process.send_signal(signum)
+        assert process.wait(timeout=10) == 128 + signum
+    finally:
+        process.kill()
+        process.wait()
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and alive(child):
         time.sleep(0.05)

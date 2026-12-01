@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from types import FrameType
 from typing import Protocol, TextIO
 
 TAIL_LINES = 30
@@ -22,6 +23,10 @@ POLL_SECONDS = 0.2
 STOP_GRACE_SECONDS = 5.0
 TIMED_OUT_EXIT = 124
 INTERRUPTED_EXIT = 130
+SIGNAL_EXIT_BASE = 128
+# A closed terminal or an IDE's stop button sends these; the step runs in its own session, so
+# without a handler its processes outlive preflight.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 GREEN, RED, DIM, RESET, CLEAR_LINE = "\x1b[32m", "\x1b[31m", "\x1b[2m", "\x1b[0m", "\x1b[K"
 
 
@@ -248,12 +253,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     reporter = TerminalReporter(sys.stdout, color=color, live=terminal)
     # The make that ran `make preflight`, so `gmake preflight` runs every step under gmake.
     runner = MakeTargetRunner(os.environ.get("MAKE", "make"), STEP_TIMEOUT_SECONDS)
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, _raise_stopped)
     try:
         results = run_preflight(STEPS, runner, log_dir, reporter)
     except KeyboardInterrupt:
         sys.stdout.write("\npreflight: interrupted\n")
         return INTERRUPTED_EXIT
+    except Stopped as stopped:
+        sys.stdout.write(f"\npreflight: stopped by {signal.Signals(stopped.signum).name}\n")
+        return SIGNAL_EXIT_BASE + stopped.signum
     return exit_code(results)
+
+
+class Stopped(BaseException):
+    """A stop signal, raised so the runner's cleanup takes the step's process group down."""
+
+    def __init__(self, signum: int) -> None:
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _raise_stopped(signum: int, _frame: FrameType | None) -> None:
+    raise Stopped(signum)
 
 
 if __name__ == "__main__":
