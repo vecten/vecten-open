@@ -24,8 +24,9 @@ REPO = Path(__file__).resolve().parents[3]
 TERRAFORM = REPO / "terraform"
 AWS = TERRAFORM / "aws"
 SCALEWAY = TERRAFORM / "scaleway"
+AZURE = TERRAFORM / "azure"
 SNOWFLAKE = TERRAFORM / "snowflake"
-MODULE_ROOTS = ["aws", "scaleway", "snowflake"]
+MODULE_ROOTS = ["aws", "scaleway", "azure", "snowflake"]
 AGENT = REPO / "packages" / "vecten" / "src" / "vecten" / "deploy" / "vm" / "apply.py"
 OPTIONAL_VARIABLES = {
     "platform_size",
@@ -276,6 +277,8 @@ def test_module_constraints_follow_versions():
         (AWS, "hashicorp/aws", VERSIONS.terraform_aws_provider),
         (SCALEWAY, "scaleway/scaleway", VERSIONS.terraform_scaleway_provider),
         (SCALEWAY, "hashicorp/random", VERSIONS.terraform_random_provider),
+        (AZURE, "hashicorp/azurerm", VERSIONS.terraform_azurerm_provider),
+        (AZURE, "hashicorp/random", VERSIONS.terraform_random_provider),
         (SNOWFLAKE, "snowflakedb/snowflake", VERSIONS.terraform_snowflake_provider),
     ],
 )
@@ -799,7 +802,7 @@ def _init_and_validate(directory: Path) -> None:
 
 
 DEPLOY_FORMS = [p for p in MATRIX if p.render_deploy]
-LOCAL_MODULES = {"aws": AWS, "scaleway": SCALEWAY, "snowflake": SNOWFLAKE}
+LOCAL_MODULES = {"aws": AWS, "scaleway": SCALEWAY, "azure": AZURE, "snowflake": SNOWFLAKE}
 
 
 @pytest.mark.terraform
@@ -899,3 +902,111 @@ def test_project_ci_reports_each_broken_root_in_one_run(tmp_path):
     assert "-  value=1" in result.stdout and "+  value = 1" in result.stdout
     assert "Checking Terraform root deploy/terraform/snowflake" in result.stdout
     assert "undeclared" in result.stderr
+
+
+def test_azure_module_constraints_follow_versions():
+    engine = f'required_version = "~> {VERSIONS.terraform}.0"'
+    azurerm = f'version = "~> {VERSIONS.terraform_azurerm_provider}.0"'
+    root = (AZURE / "versions.tf").read_text()
+    assert f'version = "~> {VERSIONS.terraform_random_provider}.0"' in root
+    assert 'source  = "hashicorp/random"' in root
+    modules = sorted((AZURE / "modules").glob("*/versions.tf"))
+    for versions in [AZURE / "versions.tf", *modules]:
+        text = versions.read_text()
+        assert engine in text, versions
+        assert azurerm in text, versions
+        assert 'source  = "hashicorp/azurerm"' in text, versions
+
+
+def test_azure_module_decodes_the_sizing_slice():
+    assert 'jsondecode(file("${path.module}/sizing.json"))' in (AZURE / "locals.tf").read_text()
+
+
+def test_azure_module_holds_no_credential():
+    forbidden = re.compile(r'resource "random_password"|\bpassword\s*=(?!=)')
+    files = _hcl_files(AZURE)
+    assert files
+    for path in files:
+        if path.suffix == ".tf":
+            assert not forbidden.search(path.read_text(encoding="utf-8")), path
+    code = "\n".join(p.read_text() for p in AZURE.glob("*.tf"))
+    for body in _blocks(code, 'resource "azurerm_key_vault_secret"'):
+        assert re.search(r"^\s*value_wo\s*=", body, re.M)
+        assert not re.search(r"^\s*value\s*=", body, re.M)
+    server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
+    (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
+    assert re.search(r"administrator_password_wo\s*=", body)
+
+
+def test_azure_private_dns_carries_no_tags():
+    # Azure drops tag names holding a colon on these two types, and a plan that sets one
+    # would propose it again after every apply.
+    code = (AZURE / "postgres.tf").read_text()
+    for header in (
+        'resource "azurerm_private_dns_zone"',
+        'resource "azurerm_private_dns_zone_virtual_network_link"',
+    ):
+        (body,) = _blocks(code, header)
+        assert "tags" not in body, header
+
+
+def test_azure_server_zone_is_left_to_azure_and_storage_never_shrinks():
+    # The provider replaces a server whose storage_mb falls below what auto-grow gave it, so the
+    # root asks for at least what `vecten deploy` read from the server, and a larger tier still
+    # grows it.
+    server = (AZURE / "modules" / "postgres" / "main.tf").read_text()
+    (body,) = _blocks(server, 'resource "azurerm_postgresql_flexible_server" "this"')
+    assert re.search(r"ignore_changes\s*=\s*\[zone\]", body)
+    locals_tf = (AZURE / "locals.tf").read_text()
+    assert "lookup(var.postgres_current_storage_gb, key, 0)" in locals_tf
+
+
+def test_azure_vm_keeps_its_disk_when_user_data_changes():
+    host = (AZURE / "modules" / "host" / "main.tf").read_text()
+    (body,) = _blocks(host, 'resource "azurerm_linux_virtual_machine" "this"')
+    assert re.search(r"ignore_changes\s*=\s*\[custom_data\]", body)
+
+
+def test_azure_outputs_match_the_shared_list():
+    names = re.findall(r'^output "(\w+)"', (AZURE / "outputs.tf").read_text(), re.M)
+    assert names == list(OUTPUT_NAMES)
+
+
+@pytest.mark.parametrize("output", ["hosts", "postgres"])
+def test_azure_outputs_carry_the_aws_fields(output):
+    def fields(module: Path) -> list[str]:
+        (block,) = _blocks((module / "outputs.tf").read_text(), f'output "{output}"')
+        return re.findall(r"^\s+(\w+)\s+=", block.split("=>", 1)[1], re.M)
+
+    assert fields(AZURE) == fields(AWS)
+
+
+def test_azure_user_data_pins_follow_versions():
+    locals_tf = (AZURE / "locals.tf").read_text()
+    for name, pinned in (
+        ("compose_plugin_version", VERSIONS.docker_compose_plugin),
+        ("buildx_plugin_version", VERSIONS.docker_buildx_plugin),
+        ("certbot_image", VERSIONS.certbot_image),
+        ("postgres_major", VERSIONS.postgres_major),
+    ):
+        found = re.search(rf'{name}\s*=\s*"([^"]+)"', locals_tf)
+        assert found and found.group(1) == str(pinned), name
+    template = (AZURE / "modules" / "host" / "user_data.sh.tftpl").read_text()
+    for name in ("compose_plugin_version", "buildx_plugin_version", "certbot_image"):
+        assert "${" + name + "}" in template, name
+    assert "postgresql-client-${postgres_major}" in template
+
+
+def test_azure_vm_login_key_has_no_private_half():
+    host = AZURE / "modules" / "host"
+    assert (host / "no_login.pub").read_text().startswith("ssh-ed25519 ")
+    for path in AZURE.rglob("*"):
+        if path.is_file() and ".terraform" not in path.parts:
+            assert "PRIVATE KEY" not in path.read_text(errors="ignore"), path
+
+
+def test_azure_placeholder_secrets_keep_what_vms_write():
+    code = (AZURE / "secrets.tf").read_text()
+    (body,) = _blocks(code, 'resource "azurerm_key_vault_secret" "shell"')
+    assert re.search(r"ignore_changes\s*=\s*\[content_type, tags\]", body)
+    assert 'content_type     = "vecten/unset"' in body

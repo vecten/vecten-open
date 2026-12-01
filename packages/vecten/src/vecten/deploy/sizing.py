@@ -1,16 +1,18 @@
 """The sizing table: per cloud and tier, the VM and warehouse classes and the connection budget.
 
-`sizing.json` is the one table. `terraform/aws/sizing.json` and `terraform/scaleway/sizing.json`
-are its cloud slices, which the cloud modules decode, and `terraform/snowflake/sizing.json` its
-Snowflake warehouse sizes, all held byte-identical by a test. `max_connections` sits below the
-managed Postgres default for the class (on RDS `DBInstanceClassMemory / 9531392`), so the budget
-holds without a parameter group override; `state_max_connections` is the same for the state
-class. Scaleway publishes no per-node default, so its figures are conservative guesses until read
-from a live instance. `minimal_class` is the class of the minimal profile's single instance: the
-warehouse class on AWS, and on Scaleway small a larger class than the warehouse's, because that
-instance also carries the state databases' connections. `users_max` of `small` and `medium` are
-the intake's thresholds. Scaleway volumes are fixed in size, so its storage ceiling equals the
-volume.
+`sizing.json` is the one table. `terraform/aws/sizing.json`, `terraform/scaleway/sizing.json` and
+`terraform/azure/sizing.json` are its cloud slices, which the cloud modules decode, and
+`terraform/snowflake/sizing.json` its Snowflake warehouse sizes, all held byte-identical by a test.
+`max_connections` sits below the managed Postgres default for the class (on RDS
+`DBInstanceClassMemory / 9531392`), so the budget holds without a parameter group override;
+`state_max_connections` is the same for the state class. Scaleway publishes no per-node default, so
+its figures are conservative guesses until read from a live instance. `minimal_class` is the class
+of the minimal profile's single instance: the warehouse class on AWS, and on Scaleway small a
+larger class than the warehouse's, because that instance also carries the state databases'
+connections. `users_max` of `small` and `medium` are the intake's thresholds. Scaleway volumes are
+fixed in size, so its storage ceiling equals the volume. Azure's figures sit below the class's
+published `max_connections`; its storage grows with no ceiling to set, so the table's ceiling
+equals the starting size.
 """
 
 from __future__ import annotations
@@ -74,6 +76,10 @@ def aws_slice() -> dict[str, Any]:
 
 def scaleway_slice() -> dict[str, Any]:
     return copy.deepcopy(_cloud("scaleway"))
+
+
+def azure_slice() -> dict[str, Any]:
+    return copy.deepcopy(_cloud("azure"))
 
 
 def snowflake_slice() -> dict[str, str]:

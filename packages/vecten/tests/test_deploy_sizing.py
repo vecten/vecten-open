@@ -26,7 +26,7 @@ RESERVED_CONNECTIONS = 20
 CONCURRENT_PEOPLE_CAP = 20
 
 
-@pytest.mark.parametrize("cloud", ["aws", "scaleway"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
 @pytest.mark.parametrize("size", TIERS)
 def test_every_tier_has_every_field(cloud, size):
     entry = sizing.tier(cloud, size)
@@ -48,7 +48,11 @@ WAREHOUSE_INSTANCE_DATABASES = {
 SHARED_STATE_CONNECTIONS = 60
 
 
-CLOUD_SLICES = {"aws": sizing.aws_slice, "scaleway": sizing.scaleway_slice}
+CLOUD_SLICES = {
+    "aws": sizing.aws_slice,
+    "scaleway": sizing.scaleway_slice,
+    "azure": sizing.azure_slice,
+}
 
 
 def class_used(cloud: str, size: str, profile: str) -> str:
@@ -86,7 +90,7 @@ def test_minimal_class_is_the_warehouse_class_on_aws_only(cloud):
     assert all(same) if cloud == "aws" else same == [False, True, True]
 
 
-@pytest.mark.parametrize("cloud", ["aws", "scaleway"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
 def test_state_instance_budget(cloud):
     # Under standard the state instance holds Airflow's metadata pools and the MCP audit.
     limit = CLOUD_SLICES[cloud]()["state_max_connections"]
@@ -96,7 +100,7 @@ def test_state_instance_budget(cloud):
 
 @pytest.mark.parametrize("size", TIERS)
 @pytest.mark.parametrize("profile", sorted(WAREHOUSE_INSTANCE_DATABASES))
-@pytest.mark.parametrize("cloud", ["aws", "scaleway"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
 def test_connection_budget(cloud, size, profile):
     t = sizing.tier(cloud, size)
     databases = WAREHOUSE_INSTANCE_DATABASES[profile]
@@ -116,6 +120,9 @@ VM_MEMORY_MB = {
     "DEV1-L": 8192,
     "POP2-2C-8G": 8192,
     "POP2-4C-16G": 16384,
+    "Standard_D2als_v6": 4096,
+    "Standard_D2as_v6": 8192,
+    "Standard_D4as_v6": 16384,
 }
 # A LocalExecutor worker holds about 220 MB idle and more while a sync runs; the API server,
 # scheduler, triggerer, dag processor, log server, nginx and the OS take the rest.
@@ -123,7 +130,7 @@ WORKER_MB, AIRFLOW_BASE_MB = 300, 2560
 
 
 @pytest.mark.parametrize("size", TIERS)
-@pytest.mark.parametrize("cloud", ["aws", "scaleway"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
 def test_airflow_workers_fit_the_platform_vm(cloud, size):
     t = sizing.tier(cloud, size)
     used = t["airflow_parallelism"] * WORKER_MB + AIRFLOW_BASE_MB
@@ -165,7 +172,7 @@ def test_snowflake_warehouse_per_tier():
 
 def test_users_max_matches_the_intake_thresholds():
     for ceiling, size in THRESHOLDS:
-        for cloud in ("aws", "scaleway"):
+        for cloud in ("aws", "scaleway", "azure"):
             assert sizing.tier(cloud, size)["users_max"] == ceiling
 
 
@@ -211,3 +218,26 @@ def test_cost_table_tiers_are_the_sizing_tiers():
         assert set(costs.table[cloud]["vm"]) - {"minimal"} == set(TIERS)
         assert set(costs.table[cloud]["postgres"]) - {"state"} == set(TIERS)
         assert set(costs.table[cloud].get("postgres_minimal", {})) <= set(TIERS)
+
+
+def test_azure_values():
+    tiers = [sizing.tier("azure", s) for s in TIERS]
+    assert [t["vm"] for t in tiers] == ["Standard_D2als_v6", "Standard_D2as_v6", "Standard_D4as_v6"]
+    assert [t["warehouse_class"] for t in tiers] == [
+        "B_Standard_B2s",
+        "GP_Standard_D2ds_v5",
+        "GP_Standard_D4ds_v5",
+    ]
+    # Azure allows 429, 859 and 1,719 connections on these classes, 15 of them its own.
+    assert [t["max_connections"] for t in tiers] == [400, 800, 1600]
+    assert [t["minimal_class"] for t in tiers] == [t["warehouse_class"] for t in tiers]
+    assert [t["warehouse_storage_gb"] for t in tiers] == [64, 256, 512]
+    assert sizing.minimal_vm("azure") == "Standard_D2as_v6"
+    assert sizing.state_class("azure") == "B_Standard_B2s"
+    assert sizing.azure_slice()["state_max_connections"] == 400
+    assert sizing.azure_slice()["state_storage_gb"] == 32
+
+
+def test_terraform_slice_is_the_package_azure_slice():
+    expected = json.dumps(sizing.azure_slice(), indent=2, sort_keys=True) + "\n"
+    assert (REPO / "terraform" / "azure" / "sizing.json").read_bytes() == expected.encode()

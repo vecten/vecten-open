@@ -17,8 +17,8 @@ a repository the team owns.
 Vecten Open is the open-source combination of two things that otherwise come separately:
 
 - a data platform scaffold that an agent drives end to end: dlt ingestion, Apache Airflow
-  orchestration and dbt modelling to a versioned schema convention, deployed by Terraform to AWS
-  or Scaleway with Postgres or Snowflake, all through one CLI with a JSON contract and a
+  orchestration and dbt modelling to a versioned schema convention, deployed by Terraform to AWS,
+  Scaleway or Azure with Postgres or Snowflake, all through one CLI with a JSON contract and a
   `vecten next` loop;
 - an MCP server over that warehouse, or over one you already run, in which every query runs as
   the person's own warehouse identity, every answer carries a receipt that the audit can verify,
@@ -84,8 +84,8 @@ Open adds over it.
 
 ## Not for you if
 
-- You run on Azure or GCP, or your warehouse is BigQuery or Databricks: v0.1 deploys to AWS and
-  Scaleway, with Postgres or Snowflake, and nothing else.
+- You run on GCP, or your warehouse is BigQuery or Databricks: v0.2 deploys to AWS, Scaleway
+  and Azure, with Postgres or Snowflake, and nothing else.
 - You want Kubernetes: the platform is two virtual machines (or one) and managed databases.
 - You need streaming: the sync DAGs are scheduled batch loads.
 - You want a catalogue of ready connectors: Vecten Open ships none; sources are dlt verified
@@ -99,7 +99,7 @@ Open adds over it.
    a managed platform above.
 2. Will the people who ask questions use an MCP client (Claude, or any other)? If no, pick a BI
    product.
-3. Is your cloud AWS or Scaleway, and your warehouse Postgres or Snowflake? If no, not yet.
+3. Is your cloud AWS, Scaleway or Azure, and your warehouse Postgres or Snowflake? If no, not yet.
 4. Will an agent do the building, with a data engineer leading it? If no, the loop and the
    skills are overhead.
 5. Does per-person warehouse identity and a verifiable audit of every answer matter to you? If

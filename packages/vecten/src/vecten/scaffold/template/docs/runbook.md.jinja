@@ -1033,6 +1033,550 @@ ran what.[% endif %] Cockpit's PostgreSQL dashboard can show no data for the pro
 instance's log from the Managed Databases API instead, a whole UTC day per file:
 
     scw rdb log download <instance id> region=<region> from=<RFC 3339> to=<RFC 3339> output=<file>
+[% endif %][% elif render_deploy and cloud == 'azure' %]
+## Azure deployment
+
+An environment such as `prod` runs in one Azure subscription, in two resource groups. The
+environment group `<group>` (named below) holds a virtual machine (VM)
+per host, each with a user-assigned
+managed identity; Azure Database for PostgreSQL flexible servers reached through private
+endpoints; a Key Vault per secret scope; a storage account whose `env` container holds bundles,
+dbt artifacts and Airflow logs; and an A record per component in your Azure DNS zone
+(`airflow.<domain>` for the platform, `mcp.<domain>` for the MCP). The state group
+`<state group>` holds the Terraform state account, the backups account that keeps the final
+dumps `vecten destroy` takes, and the identities GitHub Actions signs in as. Under the
+`standard` profile (`profile` in `vecten.toml`) the hosts are `platform` and `mcp`, one per component the project has; under
+`minimal` one host, `main`, runs everything. The servers are `state`, which holds the `airflow`
+and `mcp_state` databases, and, when the platform builds a Postgres warehouse, `warehouse`;
+under `minimal` the `state` server holds all three databases and then takes the warehouse class
+and storage of the tier `size` selects. Every resource sits in the region
+`deploy/envs/<env>.tfvars` names. After a deploy, `.vecten/environments/<env>.json` holds the
+environment's Terraform outputs: each host's VM resource ID and address, the setup host, each
+server's address and admin secret, and the container.
+
+GitHub Actions does the deploying. `vecten deploy --env <env>` on the laptop dispatches the
+`terraform-apply` workflow, which runs Terraform and then ships every host; every push to the
+default branch runs the `ship` workflow, which ships the content without Terraform; a pull
+request that changes `deploy/` or `vecten.toml` runs the `terraform-plan` workflow and gets the
+plan as a comment. No VM accepts SSH: `vecten ship` reaches each VM through managed Run Command.
+
+The pull-request plan covers `prod`. The ship on every push covers the first environment of
+the promotion order, `prod` when `vecten.toml` declares none, and each later environment of the
+order ships only through `vecten promote --env <env>` ("Promotion order" below). Any other
+environment is deployed and shipped when you dispatch it with `vecten deploy --env <env>` or
+`vecten ship --env <env>`. Each ship recreates the stack's
+containers on the host, so Airflow tasks running at that moment restart. A ship that fails
+on the host prints, after its error, the last lines of `docker compose`'s own output (a failed
+pull, build or port) and of each failing container's log, with secrets masked; on a VM without
+a shell, that is where a failed start shows its cause.
+
+In the commands below, `<prefix>` is `vecten-<project>-<env>`, the project's and the
+environment's names lowercased with each run of other characters as one `-`, the project part
+shortened when the two names are long; `az` is the Azure CLI, signed in with `az login` and set
+to the environment's subscription with `az account set --subscription <subscription id>`.
+`vecten.toml` records the Azure names and IDs the environment uses under `[environments.<env>]`, in
+`cloud_ids`: the subscription and tenant, the environment's resource groups `<group>` and
+`<state group>` (`resource_group`, `state_group`), the storage accounts (`state_account`,
+`backups_account`, `env_account`), the vaults' prefix (`vault_prefix`), the DNS zone's resource
+group (`dns_zone_group`) and the blob writer role's name, a GUID (`writer_role`). A server is named
+`<prefix>-<instance>-<last six characters of env_account>`; `az postgres flexible-server list
+--resource-group <group> --output table` lists them.
+
+### What `vecten bootstrap` creates
+
+`vecten bootstrap --env <env>` runs once per environment, from the laptop, with your own Azure
+login, which needs Owner on the subscription: it creates resource groups, identities, a custom
+role and role assignments. Running it again is safe. It registers the resource providers the
+environment uses, then creates or updates:
+
+- The resource groups `<group>` and `<state group>`: `<prefix>-<six hex characters>` and that
+  with `-state`. The hex part, of the subscription, the project and the environment, keeps an
+  environment's groups apart from any other's, whose bare prefixes can read the same.
+- The Terraform state account `state_account`, with the container `tfstate`: versioned, with
+  deleted containers kept seven days, TLS 1.2 or later, and no shared keys, so every request
+  carries an Entra ID token. Terraform locks the state by leasing its blob. `vecten destroy`
+  keeps it.
+- The backups account `backups_account`, with the container `backups`, set up the same way, and
+  deleted blobs also kept seven days. Neither CI identity holds any role on it, so a workflow
+  can neither read nor delete a dump.
+- A Key Vault per secret scope, `<vault_prefix>-<scope>` ("Secrets" below), with Azure RBAC
+  authorization and soft delete at its seven-day minimum. A vault of that name that was deleted
+  within the last seven days is recovered. `vecten destroy` keeps the vaults.
+- The custom role `Vecten Blob Data Writer (<first eight characters of the subscription id>)`,
+  once per subscription: it reads, writes and deletes blobs and reads their container, and
+  nothing else. Azure's own Storage Blob Data Contributor can also delete the container, which
+  no condition limits, so hosts and CI write blobs through this role instead.
+- The user-assigned managed identities `<prefix>-deploy` and `<prefix>-plan` in the state group,
+  with GitHub federated credentials, so no Azure credential is stored in GitHub and no app
+  registration or tenant-level object is created. Only a job in this repository that declares
+  `environment: <env>` may sign in as `deploy`: the apply and ship jobs, including the ship a
+  push to the default branch runs. `plan` trusts any job of this repository that declares no
+  environment and runs for a pull request or a push to the default branch, which is what the
+  `terraform-plan` workflow does; anyone who can push a branch can add such a workflow, and its
+  job then holds what `plan` holds below.
+  - `deploy`, which the apply and ship jobs sign in as: Contributor on the environment group;
+    Role Based Access Control Administrator there, limited by a condition to granting the four
+    data roles hosts use (Key Vault Secrets User and Secrets Officer, Storage Blob Data Reader
+    and the writer role) to service principals, so it can give the hosts' identities what they
+    need and nothing more; Key Vault Secrets Officer on every vault; the writer role on
+    `tfstate`; Storage Blob Data Contributor on the environment group, for the bundles it
+    uploads; and DNS Zone Contributor on the zone. The condition limits the roles and the kind
+    of principal, not which one: the deploy identity can grant those four roles inside the
+    environment group to any service principal of the tenant, itself included.
+  - `plan`: Reader on the environment group, and the writer role on `tfstate` limited by a
+    condition to this environment's state blobs, since Terraform takes its lock by leasing the
+    state blob and a lease is a write; the same right lets it overwrite or delete those blobs. It reads no Key Vault secret, so a pull-request plan
+    runs without a refresh and compares the change with the stored state, not with the live
+    resources. Blob versioning keeps every earlier version of the state.
+- Role assignments for you, since Owner grants no data access on Azure: Key Vault Secrets
+  Officer on every vault, Storage Blob Data Contributor on `tfstate` and on the environment
+  group, and Storage Blob Data Contributor and Storage Blob Delegator on the backups account,
+  which `vecten destroy` uses to hand the setup host a write-only link per dump. Another person
+  gets the same roles by running bootstrap; bootstrap never removes an earlier person's.
+  `az role assignment list --assignee <their object id> --all --output table` lists them, and
+  `az role assignment delete --ids <id>` removes one.
+- On GitHub: the environment `<env>` with the variables `VECTEN_AZURE_CLIENT_ID` (the deploy
+  identity), `VECTEN_AZURE_TENANT_ID` and `VECTEN_AZURE_SUBSCRIPTION_ID`, and the repository
+  variables `VECTEN_AZURE_PLAN_CLIENT_ID_<ENV>`, `VECTEN_AZURE_TENANT_ID_<ENV>` and
+  `VECTEN_AZURE_SUBSCRIPTION_ID_<ENV>`, the environment's name uppercased with `-` as `_`. The
+  workflows request an OIDC token from GitHub, and `vecten` and Terraform exchange a fresh one
+  for each Azure token they need, so no `azure/login` step runs and no sign-in expires mid-run.
+- In `vecten.toml`, under `[environments.<env>]`: `bootstrapped`, `state_bucket` (on Azure the
+  state account's name) and `cloud_ids`, none of them secret.
+
+The Azure DNS zone `dns_zone` in `deploy/envs/<env>.tfvars` names must exist in the subscription
+before bootstrap runs. Bootstrap finds it, gives the deploy identity DNS Zone Contributor on it,
+and records its resource group as `cloud_ids["dns_zone_group"]`, which `vecten deploy` hands to
+Terraform. When the subscription holds no such zone, bootstrap creates nothing and exits naming
+the zone.
+
+Run `vecten bootstrap --env <env>` again after changing the default branch: the plan identity
+trusts pushes to the branch it found.
+
+### Protect the deploy environment
+
+The GitHub environment `<env>` is the deploy identity's only gate: any workflow job in this
+repository that declares `environment: <env>` can sign in as it and change the environment
+group. When `vecten bootstrap` creates the environment, it limits deployments to the default
+branch. GitHub offers that rule, a deployment branch policy, on public repositories and on paid
+plans. On a private repository whose plan lacks it, bootstrap leaves the environment
+unrestricted and prints a warning naming this section; anyone who can push a branch can then run
+a job that deploys. Protect the environment by hand under the repository's Settings,
+Environments, `<env>`: add required reviewers where the plan offers them, or move to a plan that
+offers branch policies and limit the environment to the default branch. Bootstrap never rewrites
+an existing environment, so rules added by hand survive a rerun; when an environment it finds has
+no deployment branch restriction, it prints the same warning and leaves it as it is.
+
+### Secrets
+
+Every secret has an environment-variable-style name, and its prefix picks the scope, and with it
+the vault `<vault_prefix>-<scope>`, it is stored in. Key Vault takes no `_` in a name, so a
+secret's name there has each `_` as `-`: `LOADER_PASSWORD` is `LOADER-PASSWORD`.
+
+| Name | Scope | Read by a VM |
+|---|---|---|
+| `MCP_*` | `mcp` | the MCP VM |
+| `DEPLOY_*` | `deploy` | none: credentials CI deploys with |
+| `ADMIN_*` | `admin` | none: passwords from `vecten user add-admin` |
+| `SETUP_*` | `setup` | the setup host: each server's admin credential |
+| any other name | `platform` | the platform VM |
+
+Under `minimal` the one VM reads `platform`, `mcp` and `setup`. Each VM signs in as its own
+managed identity, which holds Key Vault Secrets User on its scopes' vaults, the writer role on
+the `env` container limited by a condition to its components' prefixes, and read access to its
+own bundles; no VM reaches `deploy` or `admin`. The deploy identity reads and writes every vault,
+as does your own login after bootstrap. `vecten secret set <NAME> --env <env>` stores a secret
+from a hidden prompt or standard input, `--from-local` copies it from `.env`, and
+`vecten secret list --env <env>` prints names only.
+
+The setup host is the one VM that reads the servers' admin credentials: the MCP VM when the
+project has the `mcp` component, else the platform VM, and `main` under `minimal`. Each
+server's credential is the secret `SETUP_<INSTANCE>_ADMIN_PASSWORD`, a JSON with `username`
+(`vecten_admin`) and `password`. Terraform generates each password in its own memory during an
+apply and hands it to the server and to the secret through write-only arguments, so neither
+the state nor a plan holds it; raising `state_admin_password_version` or
+`warehouse_admin_password_version` in `deploy/envs/<env>.tfvars` sets a new password on that
+server and in its secret together. The admin password in Key Vault is the truth: every
+`vecten deploy` resets the server to it after the apply, so a password changed in the portal is
+overwritten on the next deploy. On every ship the setup host runs the setup SQL on each server,
+which creates the databases, their owner roles and the service roles and is safe to repeat, and
+it generates the database passwords the stack uses: `AIRFLOW_DB_PASSWORD` and
+`LOADER_PASSWORD` in the `platform` scope, `MCP_STATE_DB_PASSWORD`, `MCP_GATE_DB_PASSWORD`,
+`MCP_PROVISIONER_PASSWORD` and `MCP_IMPERSONATOR_PASSWORD` in the `mcp` scope, each only when the
+project has what it serves. Terraform creates each secret a VM writes as a placeholder with the
+content type `vecten/unset`, because a role on one secret needs the secret to exist; a
+placeholder reads as unset, and the VM's first write replaces it. The setup host's identity
+holds Key Vault Secrets Officer on exactly those names, so that a replaced server gets the same
+passwords again. The platform VM generates the Airflow application secrets
+(`AIRFLOW_FERNET_KEY`, `AIRFLOW_API_SECRET_KEY`, `AIRFLOW_JWT_SECRET`, `AIRFLOW_ADMIN_PASSWORD`,
+`AIRFLOW_BASIC_AUTH_PASSWORD`) on its first ship, and its identity may write exactly those five
+names, which DAG code on that VM can do as well. When an MCP VM exists, the platform VM, which
+runs DAG code, holds no admin credential.
+
+Containers receive their secrets as environment variables, and sign in to Key Vault and the
+`env` container as the VM's identity, which `AZURE_CLIENT_ID` names. Docker keeps each
+container's environment in `/var/lib/docker/containers/<id>/config.v2.json`, readable by root
+only. The two files the stack needs with secret content, the Airflow passwords file and a
+basic-auth file that only an older release's NGINX reads, kept so a rollback to one finds it,
+live under `/run/vecten/`, a memory-backed directory (tmpfs) with mode 0600 that the VM agent
+rebuilds on every ship and at boot. vecten writes no other file holding a secret on a VM.
+
+By default, sign in at `https://airflow.[[ domain ]]` with user `admin` and password
+`AIRFLOW_ADMIN_PASSWORD`, which `vecten secret` names but does not print; read it with
+`az keyvault secret show --vault-name <vault_prefix>-platform --name AIRFLOW-ADMIN-PASSWORD --query value --output tsv`.
+[%- if 'platform' in components %]
+To use the MCP's OpenID Connect provider for Airflow, register
+`https://airflow.[[ domain ]]/auth/oidc/callback` with that provider and set
+`auth = "oidc"` under `[airflow]` in `vecten.toml`. After the next ship, sign in with a
+verified email listed in `[mcp] admins`. The laptop keeps password login.
+To keep the login page off the open internet, list the networks that may reach it under
+`[airflow] allow` in `vecten.toml`; everyone else gets 403 from NGINX, except on the health path
+the ship polls. Run `vecten issues --env <env>` from a listed network.
+[%- endif %]
+
+### Shipping
+
+`vecten ship` uploads each host's bundle to `bundles/<host>/<commit>.tar.gz` in the `env`
+container and runs a managed Run Command on the VM, as root: the VM downloads the bundle as its
+own identity, unpacks it and runs vecten's VM agent, `apply.py`. The
+command writes its output and error to blobs under `<component>/runs/`, `<component>` being the
+first of the host's components (`platform` on `main`), so the ship reads the agent's whole log
+rather than the 4 KB Azure keeps inline, and deletes the command and both blobs when it is done.
+Azure runs several commands on one VM at once; vecten waits for an earlier one to finish, so one
+runs at a time. A ship waits up to 30 minutes for its command and up to 10 more for a VM whose
+Azure VM Agent, the Azure service on the VM that runs commands, is not ready yet, which a new VM
+can be. Then it polls each component's health URL; when a
+poll fails, it runs the agent's rollback the same way and fails naming the component.
+A ship cancelled while its command runs leaves the command on the VM, where the next ship
+waits for it to finish; `az vm run-command list --resource-group <group> --vm-name
+<prefix>-<host>` lists it, and `az vm run-command delete --resource-group <group> --vm-name
+<prefix>-<host> --name <name> --yes` removes it.
+
+### Network
+
+One virtual network holds the VMs and the servers' private endpoints. Each VM has a static
+public IP and a network security group that admits only ports 80 and 443 from the internet;
+outbound traffic is open. Inside the network every VM reaches every server, and the database
+credentials are the gate. Each VM resolves a server's name to its private endpoint
+through the private DNS zone `privatelink.postgres.database.azure.com`. The servers admit no
+connection from the internet unless `database_public_cidrs` lists address ranges.
+
+A firewall rule on each VM keeps the stack's containers away from the instance metadata service
+(169.254.169.254), where a container could obtain a token for the VM's identity, and from the
+agent ports of Azure's host endpoint (168.63.129.16, TCP 80 and 32526). Port 53 on that address
+stays open, because it is also the DNS resolver every container uses.
+
+### Admin access
+
+Run Command carries no stream to tunnel through, and Azure's tunnel service, Bastion, is billed
+per environment, so admin access goes through the servers' public endpoint. It exists only
+while `database_public_cidrs` in `deploy/envs/<env>.tfvars` lists the address ranges you connect
+from, for example `["203.0.113.7/32"]`: `vecten deploy` opens public access with a firewall rule
+per range, and once the setting is empty again the next deploy closes it and checks that no
+server still admits connections from the internet.
+[% if 'platform' in components and warehouse == 'postgres' %]
+`vecten user add-admin <firstname> --env <env>` creates the warehouse login `admin_<firstname>`
+as a member of `azure_pg_admin` with CONNECT on `warehouse`, and stores its password as
+`ADMIN_<FIRSTNAME>_PASSWORD` in the `admin` scope; it prints only the secret's id. Flexible
+servers grant no superuser; on Azure `azure_pg_admin` holds `pg_read_all_data` and
+`pg_write_all_data`, so the login reads and writes every table. It runs from the laptop with
+your Azure login and refuses while `database_public_cidrs` is empty. It signs in as `vecten_admin` with the credential in
+`SETUP_[% if profile == 'minimal' %]STATE[% else %]WAREHOUSE[% endif %]_ADMIN_PASSWORD`, checks the
+server's name and certificate with `sslmode=verify-full` against the public certificate
+authorities, since Azure's certificates chain to DigiCert Global Root G2, and accepts SCRAM
+authentication only. Run again, it keeps an existing login's password, or gives the login a new
+one when the secret is missing.
+[% elif warehouse == 'snowflake' and 'platform' in components %]
+`vecten user add-admin` covers Postgres warehouses only; create the admin user in Snowflake.
+The endpoint below reaches the `state` server.
+[% else %]
+The warehouse is your existing one, where the admin already has an account; vecten creates no
+account there. There the MCP reads only the `core` and `marts` schemas:
+`vecten mcp provisioner-script` grants on those two and nothing else, so the tables people
+query belong there, as tables or views. The endpoint below reaches the `state` server.
+[% endif %]
+For a manual `psql` session, `postgres.<instance>.host` in `.vecten/environments/<env>.json`
+names the server; outside the network that name resolves to its public endpoint:
+
+    psql "host=<server>.postgres.database.azure.com port=5432 dbname=[% if 'platform' in components and warehouse == 'postgres' %]warehouse user=admin_<firstname>[% else %]postgres user=vecten_admin[% endif %] sslmode=verify-full sslrootcert=system"
+
+`sslrootcert=system` needs a `psql` of Postgres 16 or later. The password is [% if 'platform' in components and warehouse == 'postgres' %]the value of `ADMIN_<FIRSTNAME>_PASSWORD`, read with
+`az keyvault secret show --vault-name <vault_prefix>-admin --name ADMIN-<FIRSTNAME>-PASSWORD --query value --output tsv`[% else %]the `password` field of `SETUP_STATE_ADMIN_PASSWORD`, read with
+`az keyvault secret show --vault-name <vault_prefix>-setup --name SETUP-STATE-ADMIN-PASSWORD --query value --output tsv`[% endif %].
+[%- set managed_warehouse = 'platform' in components and warehouse == 'postgres' %]
+[%- set warehouse_server = 'state' if profile == 'minimal' else 'warehouse' %]
+### Restore the databases
+
+Every server keeps automated backups for seven days, with point-in-time restore to any moment
+in them, and `vecten destroy` adds a final dump of every database, and of each server's roles, to
+the backups account. Both paths below copy the data into the current servers through their
+public endpoint, so set `database_public_cidrs` and deploy first. The path after a destroy has
+been rehearsed against a live server; the point-in-time path has not. Every command signs in as
+`vecten_admin`, `<server>` is that server's current name, `<group>` is the environment's
+resource group, and `<final>` is the folder of destroy's dumps,
+`[[ project_name ]]/<env>/<UTC yyyymmddTHHMMSSZ>`, as destroy printed it. The password of
+`vecten_admin` is the `password` field of the JSON in the server's
+`SETUP_<SERVER KEY>_ADMIN_PASSWORD`, `<SERVER KEY>` being `STATE`[% if managed_warehouse and profile == 'standard' %] or `WAREHOUSE`[% endif %]:
+
+    az keyvault secret show --vault-name <vault_prefix>-setup \
+      --name SETUP-<SERVER KEY>-ADMIN-PASSWORD --query value --output tsv
+
+| Database | Server | Final dump | Entries restored |
+|---|---|---|---|
+[%- if managed_warehouse %]
+| `warehouse` | `[[ warehouse_server ]]` | `<final>/[[ warehouse_server ]]-warehouse.dump` | `loader`'s, as `loader`[% if 'mcp' in components %]; then the default privileges of `azure_pg_admin` and `vecten_admin`[% endif %] |
+[%- endif %]
+[%- if 'platform' in components %]
+| `airflow` | `state` | `<final>/state-airflow.dump` | `airflow`'s, as `airflow` |
+[%- endif %]
+[%- if 'mcp' in components %]
+| `mcp_state` | `state` | `<final>/state-mcp_state.dump` | two passes, below |
+[%- endif %]
+
+Each server's roles are `<final>/<server key>-roles.sql`, `<server key>` being `state`[% if managed_warehouse and profile == 'standard' %] or `warehouse`[% endif %].
+[%- if managed_warehouse and profile == 'standard' %]
+Restoring `warehouse` leaves the `state` server, with Airflow's metadata[% if 'mcp' in components %] and the MCP
+audit[% endif %], untouched.
+[%- endif %]
+
+A dump goes back into a current server the same way on both paths:
+
+1. Stop the environment's VMs, so no service holds a table the restore replaces; a running
+   Airflow scheduler deadlocks it:
+
+       az vm list --resource-group <group> --query "[].name" --output tsv
+       az vm deallocate --resource-group <group> --name <vm>
+
+2. Restore only the entries of the roles the table names. Each line `pg_restore -l` prints ends
+   with the entry's owner, so `grep` picks them. That leaves out Azure's own grants on
+   `pg_catalog`, owned by `azuresu`, which `vecten_admin` may not repeat and which would roll the
+   whole restore back[% if managed_warehouse %], and the `public` schema of `warehouse`, which the setup SQL
+   gives `warehouse_owner`[% endif %].
+[%- if 'platform' in components %] For `airflow`:
+
+       pg_restore -l airflow.dump | grep ' airflow$' > airflow.list
+       pg_restore --clean --if-exists --no-owner --role=airflow --single-transaction -L airflow.list \
+         -d "host=<server>.postgres.database.azure.com dbname=airflow user=vecten_admin sslmode=verify-full sslrootcert=system" \
+         airflow.dump
+[%- endif %]
+[%- if managed_warehouse %]
+
+[%- if 'mcp' in components %]
+
+   For `warehouse`, first drop the deploy's `vecten_access` schema as its owner, `loader`, and
+   leave the dump's out: its grant helpers carry the schemas' internal ids, the MCP refuses to
+   start while `provisioner` may run a helper `vecten_access.helpers` does not list, and the
+   next ship's setup SQL makes them again for the restored schemas.
+
+       psql -v ON_ERROR_STOP=1 -c "SET ROLE loader" -c "DROP SCHEMA IF EXISTS vecten_access CASCADE" \
+         "host=<[[ warehouse_server ]] server>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system"
+[%- else %]
+
+   For `warehouse`:
+[%- endif %]
+
+       pg_restore -l warehouse.dump | grep ' loader$' | grep -v ' vecten_access ' > loader.list
+       pg_restore --clean --if-exists --no-owner --role=loader --single-transaction -L loader.list \
+         -d "host=<[[ warehouse_server ]] server>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system" \
+         warehouse.dump
+[%- if 'mcp' in components %]
+
+   The MCP's grants also set default privileges for `azure_pg_admin` and `vecten_admin`, which
+   `loader` may not set; `vecten_admin` restores them:
+
+       pg_restore -l warehouse.dump | grep -E ' DEFAULT ACL .* (azure_pg_admin|vecten_admin)$' > admins.list
+       pg_restore --no-owner --single-transaction -L admins.list \
+         -d "host=<[[ warehouse_server ]] server>.postgres.database.azure.com dbname=warehouse user=vecten_admin sslmode=verify-full sslrootcert=system" \
+         warehouse.dump
+[%- endif %]
+[%- endif %]
+[%- if 'mcp' in components %]
+
+   `mcp_state` has two owners: `mcp_state_maintenance` owns the `vecten_audit` schema and the
+   partitioned audit tables `audit_log` and `access_events` with their partitions, and
+   `mcp_state` everything else. Restore it in two passes, `mcp_state`'s entries first.
+   `mcp_state_maintenance` also owns the `public` schema, which holds both owners' tables, so
+   its list leaves the schema out. `pg_restore --clean` cannot drop a partition's inherited
+   key, so drop the audit tables the deploy made before the second pass, and run that pass
+   without `--clean`:
+
+       pg_restore -l mcp_state.dump | grep ' mcp_state$' > state.list
+       pg_restore -l mcp_state.dump | grep ' mcp_state_maintenance$' \
+         | grep -v -E ' SCHEMA (- )?public ' > maintenance.list
+       pg_restore --clean --if-exists --no-owner --role=mcp_state --single-transaction -L state.list \
+         -d "host=<server>.postgres.database.azure.com dbname=mcp_state user=vecten_admin sslmode=verify-full sslrootcert=system" \
+         mcp_state.dump
+       psql -v ON_ERROR_STOP=1 -c "SET ROLE mcp_state_maintenance" \
+         -c "DROP TABLE IF EXISTS public.audit_log, public.access_events CASCADE" \
+         -c "DROP SCHEMA IF EXISTS vecten_audit CASCADE" \
+         "host=<server>.postgres.database.azure.com dbname=mcp_state user=vecten_admin sslmode=verify-full sslrootcert=system"
+       pg_restore --no-owner --role=mcp_state_maintenance --single-transaction -L maintenance.list \
+         -d "host=<server>.postgres.database.azure.com dbname=mcp_state user=vecten_admin sslmode=verify-full sslrootcert=system" \
+         mcp_state.dump
+[%- endif %]
+
+3. Start the VMs again, `az vm start --resource-group <group> --name <vm>`, then run
+   `vecten ship --env <env>`, so the stack starts on the restored data.
+
+To return to a moment within the last seven days, restore a server into a new one beside it.
+`<restored>` is the new server's name: unused anywhere in Azure, at most 63 lowercase letters,
+digits and hyphens, such as `<prefix>-restored` shortened to fit.
+
+1. Restore the server; it comes back with the network settings and admin password it had at
+   that moment:
+
+       az postgres flexible-server restore --resource-group <group> --name <restored> \
+         --source-server <server> --restore-time <UTC time, as 2026-01-31T09:00:00Z>
+
+2. Open the restored server to your own address only:
+
+       az postgres flexible-server update --resource-group <group> --name <restored> \
+         --public-access Enabled
+       az postgres flexible-server firewall-rule create --resource-group <group> \
+         --name <restored> --rule-name operator \
+         --start-ip-address <your address> --end-ip-address <your address>
+
+3. Dump each database you want back from the restored server, then restore it into the current
+   one as above:
+
+       pg_dump -Fc -f <database>.dump \
+         "host=<restored>.postgres.database.azure.com dbname=<database> user=vecten_admin sslmode=verify-full sslrootcert=system"
+
+4. Delete the restored server once the data checks out:
+
+       az postgres flexible-server delete --resource-group <group> --name <restored> --yes
+
+After a destroy, run `vecten deploy --env <env>` first, so the servers exist again, then restore
+every database from its final dump; your login reads the backups account. A database dump
+carries no roles while its grants name them, so restore each server's roles first. psql reports
+every role that exists already, and refuses to change Azure's roles, the attributes of the roles
+the deploy's setup SQL made, and every grant `azuresu` made; that is some forty errors, and it
+carries on. The roles it creates, the people's, come back without passwords, with their grants.[% if 'mcp' in components and managed_warehouse %] On the `[[ warehouse_server ]]` server run it as
+`provisioner`, whose password is `MCP_PROVISIONER_PASSWORD`: the MCP manages the people's roles as
+the role that created them. `provisioner` may connect to `warehouse` only, and roles belong to the
+whole server whichever database the session opens.[% endif %]
+
+[%- for server in (['state', 'warehouse'] if managed_warehouse and profile == 'standard' else ['state']) %]
+[%- set login = 'provisioner' if 'mcp' in components and managed_warehouse and server == warehouse_server else 'vecten_admin' %]
+[%- set database = 'warehouse' if login == 'provisioner' else 'postgres' %]
+
+    az storage blob download --auth-mode login --account-name <backups_account> \
+      --container-name backups --name <final>/[[ server ]]-roles.sql --file [[ server ]]-roles.sql
+    psql -f [[ server ]]-roles.sql "host=<[[ server ]] server>.postgres.database.azure.com dbname=[[ database ]] user=[[ login ]] sslmode=verify-full sslrootcert=system"
+[%- endfor %]
+
+Then download each database's final dump and restore it as above:
+
+    az storage blob download --auth-mode login --account-name <backups_account> \
+      --container-name backups --name <final>/<server key>-<database>.dump --file <database>.dump
+[%- if managed_warehouse and 'mcp' in components and profile == 'standard' %]
+
+With the MCP, restore `state` as well, from the final dumps the same destroy took: the deploy
+created an empty `state`, so the MCP's registry of the people it signs in no longer matches their
+roles in the restored warehouse, and the MCP refuses to start until the two agree.
+[%- endif %]
+
+The roles are the setup SQL's, and the deploy gave them new passwords, so a restored database
+works with the current ones.[% if 'platform' in components %] The restored `airflow` database
+holds connections and variables encrypted with the old `AIRFLOW_FERNET_KEY`, which the deploy
+replaced, so Airflow can no longer read them: set them again in Airflow.[% endif %]
+
+### Destroy
+
+`vecten destroy --env <env>` runs from the laptop with your Azure login. It asks you to type the
+environment's name back; `--confirm <env>` gives the name without a prompt and is required with
+`--json`, without a terminal and inside GitHub Actions. There is no `--yes`. Then it:
+
+1. Takes a final dump of every database on every server in the environment's outputs, with
+   `pg_dump -Fc` on the setup host through Run Command, into the `backups` container of the
+   backups account, under `[[ project_name ]]/<env>/<UTC yyyymmddTHHMMSSZ>/`, and prints each
+   dump's path. Azure keeps a deleted server's backups only a few days, so these dumps are the
+   databases' only lasting copy. The setup host gets a link per dump that can create and write
+   that one blob for six hours and can neither read nor delete; the dump must finish within four
+   hours, which at the roughly 40 MB of database per second measured on the smallest server is
+   about 500 GB. When the setup host cannot run the dump, a dump fails, or a dump comes back
+   missing or empty, destroy exits 4 and removes nothing. `--delete-data <env>` takes no dump.
+2. Runs `terraform destroy`. Flexible servers offer no deletion protection, so nothing needs
+   lifting first.
+3. Keeps both resource groups, the state and backups accounts, the vaults, the identities and
+   role assignments bootstrap made, and the secrets `vecten secret set` and
+   `vecten user add-admin` stored. The secrets Terraform created go with the environment: the
+   servers' admin credentials and the passwords the VMs generate. It clears `deployed_commit` in
+   `vecten.toml`; push that with `vecten github push`, so the `ship` workflow stops shipping.
+[%- if 'mcp' in components %]
+   A new deploy starts with an empty `state` server unless you restore its final dump, so
+   destroy also clears in `vecten.toml` the MCP steps recorded there: the first user, the admin
+   link and the connector grants. `vecten next` walks them again.
+[%- endif %]
+
+Running destroy again after a partial run is safe: a Terraform root whose state is empty is
+reported and left alone, and a server Azure reports gone is not dumped. Without stored outputs,
+destroy cannot tell which databases to dump and refuses unless `--delete-data <env>` is given.
+The backups account turns on blob versioning and keeps a deleted dump seven days; delete old
+dumps with `az storage blob delete --auth-mode login --account-name <backups_account>
+--container-name backups --name <path>`.
+
+### Choose before the first deploy
+
+- `database_public_cidrs` in `deploy/envs/<env>.tfvars` opens every server's public endpoint to
+  the listed IPv4 ranges; the default, empty, keeps every server reachable through its private
+  endpoint only. `vecten user add-admin` and the restores above need it. Azure opens and closes
+  public access in place, so it can change at any deploy.
+- `platform_size` sets the platform VM's tier, `small` by default, independently of `size`, and
+  `instance_type_overrides` replaces the VM size or server class of a host or a server by its
+  key: `platform`, `mcp`, `main`, `state` or `warehouse`. vecten reads tfvars values as JSON,
+  so write the map as `instance_type_overrides = {"main": "Standard_D4as_v6"}`.
+- `root_volume_size_gb` sets the size of every VM's OS disk, which holds the images and Docker's
+  named volumes: 30 GB by default, and at least 30. Azure grows a disk but never shrinks one.
+- A new Pay-As-You-Go subscription allows 10 vCPUs per region. The platform VM takes 2 unless
+  `platform_size` raises it, the MCP VM 2 up to the `medium` tier and 4 at `large`, and the
+  `minimal` profile's one VM 2. `az vm list-usage --location <region> --output table` shows
+  the limit and what is used; request more on the portal's Quotas page before a deploy that
+  would exceed it, which Azure otherwise refuses with `OperationNotAllowed` naming the VM
+  family's quota.
+[%- if 'platform' in components %]
+- `dags_paused_at_creation = true` makes the environment's new DAGs start paused, so nothing
+  scheduled runs until someone unpauses it in the Airflow UI. By default a deployed DAG starts
+  unpaused, because no deployed step unpauses it. The setting is read by `vecten ship`, not by
+  Terraform, takes effect at the next ship, and leaves a DAG Airflow already knows as it is.
+[%- endif %]
+- The Terraform root's provider lock file, `deploy/terraform/azure/.terraform.lock.hcl`, is
+  committed. The first local `vecten deploy --env <env> --plan-only` writes it; commit and push
+  it with `vecten github push`, because `vecten deploy` refuses while `deploy/` holds changes
+  GitHub does not have.
+
+### Changes that replace a server or a database
+
+- A change of a VM's size, through `size`, `platform_size` or `instance_type_overrides`,
+  resizes the VM in place; Azure restarts it to do so.
+- An apply that would delete or replace a server is refused: `vecten deploy` exits 4 naming the
+  server and applies nothing, because flexible servers offer no deletion protection. Revert the
+  change that causes it, or replace the server deliberately, by hand: dump its databases as
+  "Restore the databases" shows, run `terraform apply` in `deploy/terraform/azure` with your
+  Azure login and the names bootstrap recorded in `cloud_ids`, then restore them into the new
+  server:
+
+      export ARM_SUBSCRIPTION_ID=<subscription> ARM_TENANT_ID=<tenant>
+      terraform init -reconfigure -backend-config=storage_account_name=<state_account> \
+        -backend-config=container_name=tfstate -backend-config=key=<env>/azure.tfstate
+      terraform apply -var-file=../../envs/<env>.tfvars -var resource_group_name=<group> \
+        -var vault_prefix=<vault_prefix> -var storage_account_name=<env_account> \
+        -var dns_zone_resource_group=<dns_zone_group> \
+        -var blob_writer_role_id=/subscriptions/<subscription>/providers/Microsoft.Authorization/roleDefinitions/<writer_role>
+
+  When `[services]` in `vecten.toml` binds hostnames ("Extension services" below), pass them
+  too, each label below the domain mapped to the component whose host serves it, as
+  `-var 'service_hostnames={"portal":"platform"}'`, or the apply deletes their DNS records.
+[% if 'platform' in components and warehouse == 'postgres' %]
+### Postgres log prefix
+
+The server holding `warehouse` starts each log line with the session user and the application
+name[% if 'mcp' in components %], so a person's query through the MCP shows `impersonator` as the
+user and the person's warehouse name as the application[% endif %]. The module sets the server
+parameter `log_line_prefix` to
+`[% raw %]%m:%r:%u@%d:[%p]:%l:%e:%s:%v:%x:%c:%q%a:[% endraw %]`, which Azure applies without a
+restart; `log_line_prefix` in `deploy/envs/<env>.tfvars` replaces it.[% if 'mcp' in components %]
+The person is also named by `application_name` in `pg_stat_activity` and by the MCP audit.[% endif %]
 [% endif %][% endif %][% if render_deploy %]
 ### One queue per environment
 
@@ -1069,7 +1613,9 @@ long-running process, such as a bot or a portal, served on a hostname of its own
   could otherwise obtain the VM's cloud credentials. If the unit fails, Docker, and the whole
   stack on that VM, stays down until the cause is fixed.[% if cloud == 'aws' %] Read why with
   `journalctl -u vecten-services-guard.service`, run on the VM through Systems Manager Run
-  Command.[% else %] A Scaleway VM accepts no SSH and Scaleway offers no run-command API, so
+  Command.[% elif cloud == 'azure' %] Read why with `az vm run-command invoke --resource-group
+  <group> --name <prefix>-<host> --command-id RunShellScript --scripts "journalctl -u
+  vecten-services-guard.service"`.[% else %] A Scaleway VM accepts no SSH and Scaleway offers no run-command API, so
   the unit's log cannot be read from outside, and Vecten has no command that repairs the VM in
   place; the way back is a new VM, which loses what the old one kept on its disk (see "Changes
   that replace a server or a database").[% endif %] A ship whose rule cannot be added fails
@@ -1077,7 +1623,8 @@ long-running process, such as a bot or a portal, served on a hostname of its own
 - **Volumes.** A service's volume lives on its VM's disk: it survives ships and reboots, is not
   backed up, and is lost when the VM is replaced. When a service is no longer bound, each ship
   names its volume as no longer used; Vecten never removes one.[% if cloud == 'aws' %] Remove it
-  with `docker volume rm <name>` through Systems Manager Run Command.[% endif %]
+  with `docker volume rm <name>` through Systems Manager Run Command.[% elif cloud == 'azure' %]
+  Remove it with `docker volume rm <name>` through `az vm run-command invoke`.[% endif %]
 - **Health.** The log of each `ship` and `terraform-apply` workflow run reports every bound
   service as `healthy`, `unhealthy`, `waiting for deploy`, `not routed` or `served`, and names
   the volumes of services no longer bound; a laptop's `vecten ship` or `vecten deploy` only
@@ -1153,7 +1700,7 @@ and, with the `mcp` component, `PROVISIONER`, the service user `LOADER`, and a w
 [%- endif %]
 - The first plan generates the `LOADER[% if snowflake_shared_account %]_<BASE>_<ENV>[% endif %]` user's key pair and stores
   the private key as `SNOWFLAKE_LOADER_PRIVATE_KEY`; only the public key reaches Terraform.
-- Pull-request plans cover the [% if cloud == 'aws' %]AWS root only, because the plan role reads no `deploy` secret[% else %]Scaleway root only, because the plan key reads no secret[% endif %];
+- Pull-request plans cover the [% if cloud == 'aws' %]AWS root only, because the plan role reads no `deploy` secret[% elif cloud == 'azure' %]Azure root only, because the plan identity reads no Key Vault secret[% else %]Scaleway root only, because the plan key reads no secret[% endif %];
   the Snowflake root is planned when the `terraform-apply` workflow is dispatched.
 [% if snowflake_shared_account -%]
 - `vecten destroy` keeps the Snowflake database, and its Terraform root, unless

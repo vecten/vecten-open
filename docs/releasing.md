@@ -891,8 +891,9 @@ rule and goes to the permission prompt or the auto-mode classifier. That is inte
   (in `vecten.toml` and `deploy/envs/prod.tfvars`), on a Snowflake combination the Snowflake
   account identifier (in the tfvars), the sign-in address of `google/admin.toml` (in
   `vecten.toml`'s `[mcp] admins`), the Google OAuth client ID (in `vecten.toml`; its numeric
-  prefix is the Google Cloud project number), and the bot's git identity of setup item 9 (in
-  every commit), besides the workflow logs. That is accepted for those repositories only; the
+  prefix is the Google Cloud project number), the bot's git identity of setup item 9 (in
+  every commit), and, during the Azure restore rehearsal, the laptop's public address (in the
+  tfvars' `database_public_cidrs`), besides the workflow logs. That is accepted for those repositories only; the
   run deletes each one when its environment is destroyed.
 
 ## Running the live checks
@@ -1053,7 +1054,8 @@ command; type it again in that form.
    hostname or the sign-in address. A sandbox repository is different: while it exists it
    publishes what [Limits](#limits) lists under "Sandbox repositories are public": the
    project's domain, on a Snowflake combination the Snowflake account identifier, the sign-in
-   address, the Google OAuth client ID and the bot's git identity. That is accepted for
+   address, the Google OAuth client ID, the bot's git identity and, during the Azure restore
+   rehearsal, the laptop's public address. That is accepted for
    sandbox repositories only, which the run deletes at Destroy. The results file and `<run>`
    stay on the laptop.
 
@@ -1535,7 +1537,9 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     a shell on a Scaleway host waits for step 17.
 17. **The shell overlay** on Scaleway, last, as [A shell on a host](#a-shell-on-a-host) says.
 18. **Destroy**, as [Destroy](#destroy) says, once every check on this environment has its
-    result and no open decision needs the environment.
+    result and no open decision needs the environment. On `azure-postgres`, run the
+    [Azure restore rehearsal](#azure-restore-rehearsal) first: Destroy's `--delete-data` takes
+    no final dump, and the rehearsal is the release's proof that one restores.
 
 ### The sign-in sitting
 
@@ -1698,10 +1702,59 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
    `live run --github upstream -- gh issue create --repo vecten/vecten-open`; its link goes in
    the row's note.
 
+### Azure restore rehearsal
+
+On Azure the final dumps `vecten destroy` takes are a deleted environment's only lasting copy
+of its data, so a release ships only once a run has restored them on `azure-postgres` and
+recorded what came back. It runs after every other check on that environment and before
+[Destroy](#destroy). `<project>` is that environment's project; `az` lines run through the
+wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's.
+
+1. Set `database_public_cidrs` in `deploy/envs/prod.tfvars` to your address, then push and
+   deploy as One combination step 9 does: the check of its step 4, `vecten github push`,
+   `vecten deploy --env prod`, and `vecten github push` again for the `deployed_commit` it
+   records; `vecten deploy` refuses while `deploy/` or `vecten.toml` holds a change GitHub does
+   not have. Sign in to each server as `vecten_admin`, as the generated
+   runbook's "Admin access" shows, and write to `<run>/azure-postgres-before.txt` what the
+   restore must bring back:
+
+   ```sql
+   -- every server: the roles and their memberships
+   SELECT m.rolname AS member, r.rolname AS role FROM pg_auth_members a
+     JOIN pg_roles m ON m.oid = a.member JOIN pg_roles r ON r.oid = a.roleid
+    WHERE m.rolname !~ '^(pg_|azure)' ORDER BY 1, 2;
+   -- each database: who owns what
+   SELECT n.nspname, c.relname, pg_get_userbyid(c.relowner) FROM pg_class c
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname !~ '^(pg_|information_schema)' AND c.relkind IN ('r', 'v', 'm')
+    ORDER BY 1, 2;
+   ```
+
+   The person of the sign-in sitting has a role there, made by the MCP, and the query of step
+   14 answered.
+2. Destroy with the final dumps, that is without `--delete-data`:
+   `vecten destroy --env prod --confirm prod --json`. Write the dump paths it prints into
+   `<results>`.
+3. Destroy cleared `deployed_commit` in `vecten.toml`, so push and deploy again as in step 1:
+   the check, `vecten github push`, `vecten deploy --env prod` with the same tfvars, and
+   `vecten github push`.
+4. Follow the generated `docs/runbook.md`, "Restore the databases", the path after a destroy,
+   line by line, every placeholder filled from the step before. A line that fails, or works
+   only after a change, is a finding against the runbook ([Findings](#findings)).
+5. `vecten ship --env prod`. It exits 0 only once every host answers, which needs the service
+   logins (`loader`, `airflow`, `mcp_state`, `provisioner`, `impersonator`) to sign in with
+   the passwords the deploy of step 3 gave them.
+6. Write the same queries' results to `<run>/azure-postgres-after.txt` and `diff` the two
+   files: every owner and membership matches. In a sign-in sitting, the maintainer asks the
+   question of step 14 again; the same answer is the evidence that the MCP's registry and the
+   people's roles agree.
+7. Record one row per step, `azure-postgres: restore rehearsal <n>`, then go on to Destroy,
+   whose `--delete-data` removes the restored environment.
+
 ### Destroy
 
 For each environment of `<created>` whose `destroyed_at` is `null`, once its checks are done.
-`vecten` commands are the project form. Every `aws` and `scw` line in steps 4 and 5 runs
+`vecten` commands are the project form. Every `aws`, `scw` and `az` line in steps 4 to 6 runs
 through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front of it.
 
 1. On Snowflake, note `snowflake_base` under `[environments.prod]` in `<project>/vecten.toml`
@@ -1813,11 +1866,59 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    key, which the wrapper does not hand to `aws`, so the bucket and its two projects are a
    hand-off: the maintainer empties the bucket in the Scaleway console (Object Storage, the
    bucket, Empty bucket), then the agent reruns the delete and the two project deletions.
-6. Delete the repository:
+6. On Azure, remove what bootstrap made. `<vault prefix>`, `<dns zone group>`, the subscription,
+   `<resource group>` and `<state group>` are `vault_prefix`, `dns_zone_group`, `subscription`,
+   `resource_group` and `state_group` in `cloud_ids` under `[environments.prod]` in
+   `<project>/vecten.toml`. First prove both groups are this run's, since a group is deleted
+   with everything in it:
+
+   ```sh
+   az group show -n <resource group> --query tags -o json
+   az group show -n <state group> --query tags -o json
+   az resource list -g <resource group> --query "[].[type, name]" -o tsv
+   az resource list -g <state group> --query "[].[type, name]" -o tsv
+   ```
+
+   Each group's tags are `vecten:project` = `<name>`, `vecten:env` = `prod` and `vecten:role` =
+   `environment` or `state`, and its name is the one `cloud_ids` records for an entry of
+   `<created>`, `<prefix>-<six hex characters>` or that with `-state`; bootstrap refuses to write to a group whose tags name another environment, so
+   tags it wrote are this run's. After `vecten destroy`, `<resource group>` holds exactly the
+   five vaults `<vault prefix>-platform`, `-mcp`, `-setup`, `-admin` and `-deploy`, and
+   `<state group>` exactly the storage accounts `state_account` and `backups_account` of
+   `cloud_ids` and the identities `<prefix>-deploy` and `<prefix>-plan`. Anything else, or tags
+   that differ, means the group is not only this run's: delete nothing on Azure, and report the
+   listing to the maintainer. Otherwise remove the deploy identity's role on the DNS zone, which
+   sits outside both groups, while the identity still exists, then the groups:
+
+   ```sh
+   # The deploy identity's role on the DNS zone
+   az identity show -g <state group> -n <prefix>-deploy --query principalId -o tsv
+   az role assignment list \
+     --scope /subscriptions/<subscription>/resourceGroups/<dns zone group>/providers/Microsoft.Network/dnszones/<azure-zone> \
+     --query "[?principalId=='<principal id>'].id" -o tsv
+   az role assignment delete --ids <assignment id>
+   # The two resource groups, with the vaults, the state and backups accounts, the identities
+   # and every role assigned inside them
+   az group delete -n <resource group> --yes
+   az group delete -n <state group> --yes
+   # The five vaults verified above, which Azure keeps deleted for seven days under names a
+   # later bootstrap reuses: each one only if it was deleted from <resource group>
+   az keyvault show-deleted -n <vault> --query properties.vaultId -o tsv
+   az keyvault purge -n <vault>
+   ```
+
+   Run both once per vault of the five, `<vault prefix>-platform`, `-mcp`, `-setup`, `-admin`
+   and `-deploy`, and purge one only when `show-deleted` prints
+   `/subscriptions/<subscription>/resourceGroups/<resource group>/providers/Microsoft.KeyVault/vaults/<vault>`.
+   Leave any other deleted vault, even one whose name starts with `<vault prefix>-`, and report
+   it to the maintainer. Leave the subscription's `Vecten Blob Data
+   Writer` role: every Azure environment of the subscription shares it (not yet tried against a
+   live account).
+7. Delete the repository:
    `~/vecten-live-tools/scripts/live/live run -- gh repo delete <sandbox-org>/<name> --yes`.
-7. Set the entry's `destroyed_at` in `<created>` to `<now>`. Leave `<project>` on the laptop:
+8. Set the entry's `destroyed_at` in `<created>` to `<now>`. Leave `<project>` on the laptop:
    it holds the evidence.
-8. Sweep:
+9. Sweep:
 
    ```sh
    ~/vecten-live-tools/scripts/live/live cost sweep \
@@ -1839,9 +1940,10 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    again, and report the `could not list` lines if it persists. The sweep does not look at
    Snowflake: step 3 is that check.
 
-   On Azure a destroyed environment's Key Vaults stay soft-deleted for seven days and show as
-   `leftover: azure deleted-vault` lines of the run's own entry. Once they are the only lines
-   of the run's entries left, purge them, so a later run can reuse their names:
+   Step 6 purges the environment's deleted Key Vaults. A vault it missed, or one whose purge
+   had not finished, shows as a `leftover: azure deleted-vault` line of the run's own entry.
+   Once such lines are the only ones of the run's entries left, purge them, so a later run can
+   reuse their names:
 
    ```sh
    ~/vecten-live-tools/scripts/live/live cost sweep --purge-deleted-vaults \
@@ -1850,8 +1952,7 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
 
    It purges only the deleted vaults of Azure environments `<created>` marks destroyed, never
    another project's, and prints `purge requested: <vault>` for each. A purge takes minutes:
-   sweep again later, and the lines are gone. The other Azure destroy steps come with Azure
-   deployment support in 0.2.0.
+   sweep again later, and the lines are gone.
 
 ### Finish
 
@@ -1987,7 +2088,7 @@ laptop. It holds, in this order:
 
 `<created>` is the second file: `{"environments": [...]}`, one entry per environment as
 [One combination](#one-combination-start-to-finish) step 5 shows, written when the
-environment is recorded and given `destroyed_at` when Destroy step 7 is reached.
+environment is recorded and given `destroyed_at` when Destroy step 8 is reached.
 
 ### Resuming
 
