@@ -32,22 +32,23 @@ from vecten_shared.stack_secrets import STACK_MANAGED
 
 # `none` records that the human has no account yet; the question stays open and, asked again,
 # carries the guides to show first. An agent acting on the item records it like any answer.
-CLOUDS = ("aws", "scaleway", DECLINED)
+CLOUDS = ("aws", "scaleway", "azure", DECLINED)
 NO_ACCOUNT_HINT = f"Answer {DECLINED} if you do not have one yet."
 PUSH = Item("command", "Push the project's changes to GitHub", "vecten github push")
 RENDER_DEPLOY = Item("command", "Render the deploy layer", "vecten init --deploy")
+# The answer keys a question fills, the answers it allows, the guides shown first once it is
+# declined, and the hint that follows it.
+type DeployQuestion = tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str]
 ACCOUNT_KEY = "snowflake_account"
 
 
-def _questions(
-    config: VectenConfig,
-) -> tuple[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], str], ...]:
+def _questions(config: VectenConfig) -> tuple[DeployQuestion, ...]:
     # The estimate carries the project's own shape, so its figures are the ones the deploy bills.
     estimate = (
         f"vecten estimate --size {config.size} --components {','.join(config.components)} "
         f"--warehouse {config.warehouse.kind}"
     )
-    questions = (
+    questions: tuple[DeployQuestion, ...] = (
         (("cloud",), CLOUDS, (estimate, "vecten guide cloud"), ""),
         (("domain", "dns_zone"), (), ("vecten guide domain",), NO_ACCOUNT_HINT),
         (("github_repository",), (), ("vecten guide github",), NO_ACCOUNT_HINT),

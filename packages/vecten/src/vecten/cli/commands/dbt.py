@@ -4,8 +4,11 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-import click
 import typer
+
+# Typer bundles its own click and annotates TyperCommand.parse_args with that Context, which
+# typer.Context subclasses; the override must take the base class.
+from typer._click import Context as ClickContext
 from typer.core import TyperCommand
 
 from vecten.cli.context import CliContext
@@ -28,7 +31,7 @@ SNOWFLAKE_UNREACHABLE = (
 class PassThroughCommand(TyperCommand):
     """Keeps the argument list exactly as typed; click's parser drops every bare `--`."""
 
-    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+    def parse_args(self, ctx: ClickContext, args: list[str]) -> list[str]:
         ctx.meta[RAW_ARGS] = list(args)
         return super().parse_args(ctx, args)
 

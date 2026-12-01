@@ -70,7 +70,7 @@ A new hostname needs a DNS record, which only Terraform creates, so it takes one
    `vecten next`, which lists the project's next steps, offers `vecten deploy --env prod` while
    the environment's outputs on your machine (`.vecten/environments/prod.json`, written by the last deploy) lack the hostname.
 2. **Deploy.** `vecten deploy --env prod` passes every bound label to Terraform, which creates one A record
-   per label, pointing at the VM that runs the service, on AWS and on Scaleway alike, and lists
+   per label, pointing at the VM that runs the service, on AWS, Scaleway and Azure alike, and lists
    it in the environment's outputs.
 3. **Certificate.** The ship that the deploy runs adds the hostname to the host's list of names
    to certify. The host waits up to five minutes for the record to point at it, then gets a
@@ -85,12 +85,12 @@ points the record at the new host, the service runs there and its routes wait.
 `vecten deploy` refuses a project whose Terraform root (under `deploy/terraform/<cloud>`) does
 not declare the `service_hostnames` variable, as roots generated before Vecten had services do
 not, naming `vecten update`, which re-renders the root from the installed Vecten. `vecten.toml` is the only place labels are
-set: a `service_hostnames` line in a tfvars file is refused. `@` is refused, on both clouds,
+set: a `service_hostnames` line in a tfvars file is refused. `@` is refused, on every cloud,
 in an environment whose tfvars set `domain` equal to `dns_zone` (the DNS zone, which usually
 also holds your organization's website). The reason is Scaleway: left alone, it would add a
 second record at the zone's apex, the bare zone name itself, beside the website's instead of
 refusing it; the rule holds on
-AWS too, so that a binding means the same on both clouds.
+AWS and Azure too, so that a binding means the same on every cloud.
 
 ## Access: `public`, `login` and `allow`
 
@@ -136,7 +136,8 @@ paths cannot be routed.
   An environment's first `login` route also needs the gate's database password,
   `MCP_GATE_DB_PASSWORD`, which the setup host can create only once its permissions cover it:
   on Scaleway run `vecten bootstrap --env <env>` and then `vecten deploy --env <env>` before
-  the ship that adds the route, on AWS `vecten deploy --env <env>`. Without them that ship
+  the ship that adds the route, on AWS `vecten deploy --env <env>`; on Azure the environment
+  has it whenever the MCP is deployed. Without them that ship
   stops at its generated secrets step, before any container changes, and names those commands.
 - **`allow`** narrows either mode to the listed networks: on a deployed host NGINX answers 403 to
   every other address before any sign-in. `vecten up` ignores it, because the laptop's NGINX
@@ -304,7 +305,7 @@ laptop without a tunnel. `ship` reports it as `not routed`; its health is checke
 
 ## Calling out, and data through the MCP
 
-Outbound internet is open from the VMs on both clouds and from the services' network, so a bot
+Outbound internet is open from the VMs on every cloud and from the services' network, so a bot
 calls the Teams or Slack API directly, with tokens its manifest declares.
 
 To send notifications built from warehouse data, either:
@@ -336,8 +337,10 @@ little as possible:
   `AIRFLOW_CONN_*` connection. On a VM, the VM agent, the program that applies each ship, adds
   a firewall rule
   (`iptables`, in Docker's `DOCKER-USER` chain) that drops traffic from the service bridges to the
-  cloud's instance metadata address (169.254.169.254 on AWS, 169.254.42.42 on Scaleway), where a
-  container would otherwise obtain the VM's own cloud credentials. The rule is added on every
+  cloud's instance metadata address (169.254.169.254 on AWS and Azure, 169.254.42.42 on Scaleway),
+  where a container would otherwise obtain the VM's own cloud credentials, and on Azure also to
+  the agent ports of the host endpoint 168.63.129.16, whose port 53 stays open because it is the
+  DNS resolver every container uses. The rule is added on every
   ship before any container starts, and at boot by the unit `vecten-services-guard.service`
   before Docker starts.
 - **Only its declared secrets.** The agent reads the names the extension's manifest declares
@@ -424,7 +427,8 @@ volumes of services no longer bound on platform: vecten-acme-prod_svc-acme-old-d
 The line is in the `ship` workflow's log, and `--json` there lists them under
 `orphaned_volumes`, by host. Vecten never removes one. On AWS you can remove it with
 `docker volume rm <name>` through Systems Manager Run Command, the AWS service `vecten ship`
-itself uses to run commands on a VM; a Scaleway VM accepts no SSH and no
+itself uses to run commands on a VM, and on Azure through `az vm run-command invoke`; a Scaleway
+VM accepts no SSH and no
 run command, so there it stays until the VM is replaced. On Scaleway the first ship after
 upgrading Vecten does not list volumes yet, because the VM still runs the previous release's
 copy of the agent.

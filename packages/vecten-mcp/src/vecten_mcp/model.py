@@ -4,7 +4,9 @@ import copy
 import json
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import asdict
+from typing import NotRequired, TypedDict
 
 from sqlglot import exp, parse_one
 from sqlglot.optimizer.scope import traverse_scope
@@ -84,6 +86,15 @@ def search_index(model):
 SOURCE_RECHECK = 3600
 
 
+class ModelHealth(TypedDict):
+    status: str
+    spec_version: str
+    errors: list[Mapping[str, object]]
+    warnings: list[Mapping[str, object]]
+    checked_at: NotRequired[float]
+    candidate_commit: str | None
+
+
 class ModelService:
     def __init__(
         self,
@@ -114,7 +125,7 @@ class ModelService:
         self._sources_found = None
         saved = state.get("semantic_model", "live")
         self.current = SemanticModel(**saved["model"]) if saved else None
-        self._health = {
+        self._health: ModelHealth = {
             "status": "not loaded",
             "spec_version": OSI_VERSION,
             "errors": [],
@@ -145,7 +156,7 @@ class ModelService:
 
     def reload(self):
         with self._lock:
-            health = {
+            health: ModelHealth = {
                 "status": "error",
                 "spec_version": OSI_VERSION,
                 "errors": [],

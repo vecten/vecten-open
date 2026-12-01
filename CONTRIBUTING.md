@@ -49,8 +49,11 @@ test tier below still needs; `make setup BROWSERS=1` also installs Playwright's 
 on what your branch adds, the wheel and versions checks, and the unit suite. `make help` lists
 the other targets, one per command below.
 
-Lint with `uv run ruff check .` and `uv run ruff format --check .`. The unit suite runs with no
-services:
+Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with
+`uv run ty check --baseline .ty-baseline.json`. The baseline lists the type errors the code
+already had; CI fails on any new one, and also when an error is fixed but still listed, so run
+`uv run ty check --baseline .ty-baseline.json --update-baseline` after fixing one and commit the
+shorter baseline. The unit suite runs with no services:
 
     uv run pytest -m "not docker and not network and not terraform and not browser and not snowflake_live" -n auto --dist loadgroup
 

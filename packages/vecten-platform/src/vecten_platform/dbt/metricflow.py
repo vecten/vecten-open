@@ -50,7 +50,10 @@ def semantic_manifest_issues(osi_dir: Path) -> list[Issue]:
         PrimaryEntityDimensionPairs: "Give the overlapping key or dimension a distinct alias.",
         UniqueAndValidNameRule: "Use distinct, lowercase MetricFlow identifiers.",
     }
-    for rule in SemanticManifestValidator.DEFAULT_RULES:
+    # The library annotates this class constant with the class's type variable without
+    # ClassVar, so a type checker reads it as an instance attribute; an instance would start a
+    # process pool only to read it.
+    for rule in SemanticManifestValidator.DEFAULT_RULES:  # ty: ignore[invalid-attribute-access]
         for finding in rule.validate_manifest(manifest):
             if isinstance(finding, ValidationError):
                 message = finding.message

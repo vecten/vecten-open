@@ -16,7 +16,7 @@ SOURCES_HINT = ("start empty",)
 
 def _ask(key: str) -> Item:
     spec = ANSWER_KEYS[key]
-    allowed = SOURCES_HINT if key == "sources" else spec.choices or ()
+    allowed = SOURCES_HINT if key == "sources" else spec.choices
     return Item("ask", spec.question, spec.question, answer_keys=(key,), allowed=allowed)
 
 

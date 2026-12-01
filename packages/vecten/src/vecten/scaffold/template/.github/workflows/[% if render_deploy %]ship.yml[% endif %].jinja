@@ -27,7 +27,7 @@ jobs:
     if: needs.gate.outputs.deployed == 'true'
     # A called workflow's token holds at most what the calling job grants.
     permissions:
-[%- if cloud == 'aws' %]
+[%- if cloud in ('aws', 'azure') %]
       id-token: write
 [%- endif %]
       contents: read
@@ -40,7 +40,7 @@ jobs:
     # A called workflow gets a secret only when its caller passes it by name; inheriting
     # instead would also hand the ship job every other secret of the repository.
     secrets:
-[%- if cloud != 'aws' %]
+[%- if cloud == 'scaleway' %]
       VECTEN_SCW_ACCESS_KEY: ${{ secrets.VECTEN_SCW_ACCESS_KEY }}
       VECTEN_SCW_SECRET_KEY: ${{ secrets.VECTEN_SCW_SECRET_KEY }}
 [%- endif %]

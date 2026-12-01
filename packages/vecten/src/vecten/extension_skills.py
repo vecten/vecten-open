@@ -54,7 +54,7 @@ def skill_artifacts(root: Path, config: VectenConfig) -> dict[Path, str | Path |
                 raise ValueError()
         except ValueError:
             raise Failure(ExitCode.CONFIG, "invalid extension skill link record") from None
-    files = dict(links)
+    files: dict[Path, str | Path | None] = dict(links)
     for target in set(links) | {root / relative for relative in old}:
         _check_parents(root, target)
         if target.is_symlink():

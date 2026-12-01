@@ -838,3 +838,18 @@ def test_issuer_and_standalone_gate_serve_distinct_surfaces(gate):
             )
             assert start.status_code == 303
             assert issuer.get(start.headers["location"]).status_code == 200
+
+
+def test_a_gate_sign_in_finished_on_a_server_without_the_gate_is_refused(gate):
+    # A server restarted without its gate still holds the flows the gate began.
+    service, browser, _ = gate
+    page = browser.mcp.get(browser.start(PORTAL, "/docs"))
+    ungated = TestClient(Starlette(routes=auth_routes(service.oauth)), base_url=ISSUER)
+    ungated.cookies.update(browser.mcp.cookies)
+    done = ungated.post(
+        "/login",
+        data=dict(flow=hidden(page, "flow"), csrf=hidden(page, "csrf"), email="ada@acme.com",
+                  password=PASSWORD),
+    )  # fmt: skip
+    assert done.status_code == 400
+    assert "start again from your client" in done.text

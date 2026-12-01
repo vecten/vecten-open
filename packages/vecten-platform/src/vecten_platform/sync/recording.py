@@ -166,8 +166,9 @@ def _replay_resource(path: Path, schema: Schema):
             name=path.stem,
             table_name=first["name"],
             write_disposition=first["write_disposition"],
-            max_table_nesting=nesting,
         )
+        if nesting is not None:
+            resource.max_table_nesting = nesting
         for table in others:
             resource.apply_hints(
                 table_name=table["name"],

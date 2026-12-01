@@ -4,7 +4,7 @@ import typer
 
 from vecten.cli.context import CliContext
 from vecten.cli.runner import JsonFlag, run_command
-from vecten.knowhow import GUIDES, load_costs, load_guide
+from vecten.knowhow import GUIDES, guide_name, load_costs, load_guide
 from vecten_shared.output import ExitCode, Failure, Result
 
 VALID_SIZES = ("small", "medium", "large")
@@ -17,11 +17,12 @@ def register(app: typer.Typer) -> None:
     @app.command("guide", help="Print the entry skill, or the cloud, domain or github setup guide.")
     def guide(topic: str = typer.Argument("guide"), json_output: bool = JsonFlag) -> None:
         def run(ctx: CliContext) -> Result:
-            if topic not in GUIDES:
+            name = guide_name(topic)
+            if name is None:
                 raise Failure(
                     ExitCode.USAGE, f"unknown guide {topic!r}; one of: {', '.join(GUIDES)}"
                 )
-            text = load_guide(topic)
+            text = load_guide(name)
             return Result(data={"topic": topic, "text": text}, message=text)
 
         run_command(json_output, run)
@@ -63,9 +64,19 @@ def register(app: typer.Typer) -> None:
                     "monthly_usd": chosen.monthly_usd,
                     "lines": [{"item": line.item, "usd": line.usd} for line in chosen.lines],
                     f"{other_profile}_monthly_usd": other.monthly_usd,
+                    "gathered_on": costs.gathered_on_for(c).isoformat(),
                 }
-            gathered_on = costs.gathered_on.isoformat()
-            lines = [f"{c}: ~${v['monthly_usd']:.0f}/month ({profile})" for c, v in out.items()]
+            dates = {v["gathered_on"] for v in out.values()}
+            # One date when the shown figures share it; otherwise each line carries its own, and
+            # the summary date is the oldest, so it never claims newer prices than a line has.
+            gathered_on = min(dates)
+            lines = [
+                f"{c}: ~${v['monthly_usd']:.0f}/month ({profile})"
+                + ("" if len(dates) == 1 else f", gathered on {v['gathered_on']}")
+                for c, v in out.items()
+            ]
+            if len(dates) == 1:
+                lines.append(f"figures gathered on {gathered_on}")
             return Result(
                 data={
                     "size": size,
@@ -75,7 +86,7 @@ def register(app: typer.Typer) -> None:
                     "gathered_on": gathered_on,
                     "clouds": out,
                 },
-                message="\n".join([*lines, f"figures gathered on {gathered_on}"]),
+                message="\n".join(lines),
             )
 
         run_command(json_output, run)

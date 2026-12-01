@@ -21,9 +21,13 @@ from vecten_shared.config import (
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.versions import VERSIONS
 
-DEFAULT_REGION: dict[str, str] = {"aws": "eu-central-1", "scaleway": "fr-par"}
+DEFAULT_REGION: dict[str, str] = {
+    "aws": "eu-central-1",
+    "scaleway": "fr-par",
+    "azure": "germanywestcentral",
+}
 ALLOWED = {
-    "cloud": ("aws", "scaleway"),
+    "cloud": ("aws", "scaleway", "azure"),
     "warehouse": ("postgres", "snowflake"),
     "components": ("platform", "mcp"),
     "profile": ("standard", "minimal"),
@@ -74,6 +78,8 @@ class ScaffoldParams(BaseModel):
     @field_validator("region", "domain", "dns_zone", "github_repository", "snowflake_account")
     @classmethod
     def _deploy_value(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # Pydantic names the field to every field validator.
+        assert info.field_name is not None
         return check_deploy_value(info.field_name, value)
 
     @property
@@ -123,6 +129,7 @@ class ScaffoldParams(BaseModel):
             "terraform_engine": VERSIONS.terraform,
             "terraform_snowflake_provider": VERSIONS.terraform_snowflake_provider,
             "terraform_scaleway_provider": VERSIONS.terraform_scaleway_provider,
+            "terraform_azurerm_provider": VERSIONS.terraform_azurerm_provider,
             "github_runner": VERSIONS.github_runner,
             "ruff_version": VERSIONS.ruff,
             **{f"action_{name}": uses for name, uses in VERSIONS.github_actions.items()},

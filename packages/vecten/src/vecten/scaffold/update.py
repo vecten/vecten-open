@@ -71,8 +71,11 @@ def update_project(root: Path) -> Result:
         load_config(work / "merged")
         merged[BASELINE] = baseline_text(new["version"], new["files"])
         paths[BASELINE] = root / BASELINE
-        current[BASELINE] = (root / BASELINE).read_text() if old else None
-        changed = sorted(name for name in paths if current.get(name) != merged.get(name))
+        on_disk: dict[str, str | None] = {
+            **current,
+            BASELINE: (root / BASELINE).read_text() if old else None,
+        }
+        changed = sorted(name for name in paths if on_disk.get(name) != merged.get(name))
         # Back up only participating generated files; never read unrelated files or secrets.
         originals = {
             name: paths[name].read_bytes() if paths[name].is_file() else None for name in changed

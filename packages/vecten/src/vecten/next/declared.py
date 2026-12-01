@@ -23,7 +23,7 @@ def _declared(root: Path, config: VectenConfig) -> dict[str, str]:
     for extension, entry in sorted((read_record(root) or {}).items()):
         for name in entry.secrets:
             owners.setdefault(name, extension)
-    return {n: o for n, o in sorted(owners.items()) if config.has(component_for(n))}
+    return {n: o for n, o in sorted(owners.items()) if component_for(n) in config.components}
 
 
 def declared_secret_items(

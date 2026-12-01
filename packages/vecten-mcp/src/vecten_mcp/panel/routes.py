@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
@@ -16,7 +17,7 @@ FORM_LIMIT = 65536
 
 @dataclass
 class Context:
-    request: object
+    request: Request
     form: dict | None
     caller: object
     csrf: str

@@ -45,6 +45,7 @@ class AuditCall:
         self.kind = runtime.queries.kind if runtime.queries else "postgres"
         self.denied, self.redact = set(), True
         chain = self.audit.chain(caller, name, self.receipt["id"], now=self.receipt["issued_at"])
+        self.arguments = copy.deepcopy(arguments)
         self.row = {
             "id": self.receipt["id"],
             "at": self.receipt["issued_at"],
@@ -54,7 +55,7 @@ class AuditCall:
             "session_id": caller.session_id,
             "request_chain_id": chain,
             "tool": name,
-            "arguments": copy.deepcopy(arguments),
+            "arguments": self.arguments,
             "question": arguments.get("question"),
             "sql": None,
             "sql_sha256": None,
@@ -89,7 +90,7 @@ class AuditCall:
 
     def prepare(self, policy):
         self.denied, self.redact = policy
-        arguments = self.row["arguments"]
+        arguments = self.arguments
         if self.row["tool"] == "sql-exec" and isinstance(arguments.get("sql"), str):
             self.record_query(arguments["sql"], arguments.get("parameters") or (), kind=self.kind)
 

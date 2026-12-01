@@ -12,6 +12,7 @@ from pathlib import Path
 
 import sqlglot
 from jsonschema import Draft202012Validator
+from jsonschema.protocols import Validator
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
@@ -69,7 +70,7 @@ def expression_for(element: dict, warehouse_kind: str) -> str | None:
     return chosen[1] if chosen else None
 
 
-def _parse(expression: str, dialect: str) -> exp.Expression:
+def _parse(expression: str, dialect: str) -> exp.Expr:
     try:
         tree = sqlglot.parse_one(expression, read=READ_DIALECT[dialect])
     except SqlglotError as exc:
@@ -79,7 +80,7 @@ def _parse(expression: str, dialect: str) -> exp.Expression:
     return tree
 
 
-def _references(tree: exp.Expression) -> set[tuple[str | None, str]]:
+def _references(tree: exp.Expr) -> set[tuple[str | None, str]]:
     return {(col.table.lower() or None, col.name.lower()) for col in tree.find_all(exp.Column)}
 
 
@@ -96,9 +97,7 @@ def is_fresh(osi_dir: Path, generated_text: str) -> bool:
     return path.is_file() and path.read_bytes() == generated_text.encode("utf-8")
 
 
-def _schema_issues(
-    validator: Draft202012Validator, data: dict, document: str | None
-) -> list[Issue]:
+def _schema_issues(validator: Validator, data: dict, document: str | None) -> list[Issue]:
     errors = sorted(validator.iter_errors(data), key=lambda e: e.json_path)
     return [
         Issue("schema", e.message, document, "/".join(str(p) for p in e.absolute_path))
@@ -312,9 +311,7 @@ def _candidate(
     return covering[0], []
 
 
-def _warnings(
-    name: str, tree: exp.Expression, snapshot: bool, home: str, document: str
-) -> list[Issue]:
+def _warnings(name: str, tree: exp.Expr, snapshot: bool, home: str, document: str) -> list[Issue]:
     found: list[Issue] = []
     aggregates = list(tree.find_all(exp.AggFunc))
     if snapshot and aggregates and all(isinstance(a, exp.Sum) for a in aggregates):

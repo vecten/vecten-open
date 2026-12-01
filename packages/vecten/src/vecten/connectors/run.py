@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -62,7 +62,7 @@ UNREACHABLE = "the warehouse is not reachable; run `vecten up`"
 
 
 @contextmanager
-def warehouse_client(pipeline) -> Iterator:
+def warehouse_client(pipeline) -> Generator:
     """The pipeline's SQL client, connected; a refused connection means the stack is down."""
     client = pipeline.sql_client()
     try:

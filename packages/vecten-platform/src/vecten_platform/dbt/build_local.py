@@ -135,17 +135,26 @@ class _Build:
     def dbt_dir(self) -> Path:
         return self.root / "dbt"
 
-    def outcome(self, **fields) -> BuildOutcome:
-        base = {
-            "ok": False,
-            "kind": self.target.kind,
-            "replayed": self.replayed,
-            "failed": [],
-            "datasets_changed": False,
-            "stale": False,
-            "datasets_sha256": None,
-        }
-        return BuildOutcome(**{**base, **fields})
+    def outcome(
+        self,
+        *,
+        message: str,
+        ok: bool = False,
+        failed: list[dict] | None = None,
+        datasets_changed: bool = False,
+        stale: bool = False,
+        datasets_sha256: str | None = None,
+    ) -> BuildOutcome:
+        return BuildOutcome(
+            ok=ok,
+            kind=self.target.kind,
+            replayed=self.replayed,
+            failed=[] if failed is None else failed,
+            datasets_changed=datasets_changed,
+            stale=stale,
+            datasets_sha256=datasets_sha256,
+            message=message,
+        )
 
     def red(self, run: DbtRun) -> Failure:
         failed = failed_nodes(self.dbt_dir)
@@ -203,7 +212,7 @@ def _validate_osi(build: _Build, env: dict[str, str], outcome: BuildOutcome) -> 
         return
     detail = failure_detail([], run)
     message = f"dbt cannot parse {_document_named(build.root, detail)}: {detail}"
-    failed = BuildOutcome(**{**outcome.as_data(), "ok": False, "message": message})
+    failed = replace(outcome, ok=False, message=message)
     raise _fail(build.root, failed, ExitCode.CONFIG)
 
 
@@ -355,11 +364,12 @@ def build_local(
     if missing:
         names = ", ".join(missing)
         runs = " and ".join(
-            f"`vecten connector run {name} --record`"
-            if config.connector(name).record
-            else f"create synthetic fixtures under connectors/{name}/fixtures and "
-            f"check them with `vecten connector check-fixtures {name}`"
-            for name in missing
+            f"`vecten connector run {connector.name} --record`"
+            if connector.record
+            else f"create synthetic fixtures under connectors/{connector.name}/fixtures and "
+            f"check them with `vecten connector check-fixtures {connector.name}`"
+            for connector in config.connectors
+            if connector.name in missing
         )
         raise Failure(ExitCode.PREREQUISITE, f"no fixtures for {names}; {runs} first")
 

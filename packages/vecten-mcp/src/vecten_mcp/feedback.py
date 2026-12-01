@@ -3,12 +3,28 @@
 import hashlib
 import json
 import time
+from collections.abc import Mapping
+from typing import NotRequired, TypedDict
 
 from sqlalchemy import and_, delete, exists, func, or_, select, text, update
 
 from vecten_mcp.feedback_signals import audit_signal, report_signal
 from vecten_mcp.state import audit_log, records
 from vecten_mcp.tool_service import evidence
+
+
+class GapRecord(TypedDict):
+    category: str
+    reason: str
+    datasets: list[str]
+    columns: list[str]
+    names: list[str]
+    occurrence_count: int
+    first_seen: float
+    last_seen: float
+    status: str
+    reporters: list[str]
+    evidence: NotRequired[Mapping[str, object]]
 
 
 def digest(value):
@@ -81,7 +97,7 @@ class FeedbackService:
             "gap-"
             + digest([signal["category"], signal["reason"], namespace, subject or [key]])[:24]
         )
-        gap = self.state.get("gaps", identifier, conn=conn, lock=True) or {
+        gap: GapRecord = self.state.get("gaps", identifier, conn=conn, lock=True) or {
             "category": signal["category"],
             "reason": signal["reason"],
             "datasets": signal["datasets"],

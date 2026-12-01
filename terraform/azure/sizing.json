@@ -1,0 +1,41 @@
+{
+  "minimal_vm": "Standard_D2as_v6",
+  "state_class": "B_Standard_B2s",
+  "state_max_connections": 400,
+  "state_storage_gb": 32,
+  "tiers": {
+    "large": {
+      "airflow_parallelism": 32,
+      "max_connections": 1600,
+      "mcp_pool_cap": 5,
+      "minimal_class": "GP_Standard_D4ds_v5",
+      "users_max": 200,
+      "vm": "Standard_D4as_v6",
+      "warehouse_class": "GP_Standard_D4ds_v5",
+      "warehouse_max_storage_gb": 512,
+      "warehouse_storage_gb": 512
+    },
+    "medium": {
+      "airflow_parallelism": 16,
+      "max_connections": 800,
+      "mcp_pool_cap": 5,
+      "minimal_class": "GP_Standard_D2ds_v5",
+      "users_max": 50,
+      "vm": "Standard_D2as_v6",
+      "warehouse_class": "GP_Standard_D2ds_v5",
+      "warehouse_max_storage_gb": 256,
+      "warehouse_storage_gb": 256
+    },
+    "small": {
+      "airflow_parallelism": 4,
+      "max_connections": 400,
+      "mcp_pool_cap": 3,
+      "minimal_class": "B_Standard_B2s",
+      "users_max": 10,
+      "vm": "Standard_D2als_v6",
+      "warehouse_class": "B_Standard_B2s",
+      "warehouse_max_storage_gb": 64,
+      "warehouse_storage_gb": 64
+    }
+  }
+}
