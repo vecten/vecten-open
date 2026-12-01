@@ -64,9 +64,19 @@ def register(app: typer.Typer) -> None:
                     "monthly_usd": chosen.monthly_usd,
                     "lines": [{"item": line.item, "usd": line.usd} for line in chosen.lines],
                     f"{other_profile}_monthly_usd": other.monthly_usd,
+                    "gathered_on": costs.gathered_on_for(c).isoformat(),
                 }
-            gathered_on = costs.gathered_on.isoformat()
-            lines = [f"{c}: ~${v['monthly_usd']:.0f}/month ({profile})" for c, v in out.items()]
+            dates = {v["gathered_on"] for v in out.values()}
+            # One date when the shown figures share it; otherwise each line carries its own, and
+            # the summary date is the oldest, so it never claims newer prices than a line has.
+            gathered_on = min(dates)
+            lines = [
+                f"{c}: ~${v['monthly_usd']:.0f}/month ({profile})"
+                + ("" if len(dates) == 1 else f", gathered on {v['gathered_on']}")
+                for c, v in out.items()
+            ]
+            if len(dates) == 1:
+                lines.append(f"figures gathered on {gathered_on}")
             return Result(
                 data={
                     "size": size,
@@ -76,7 +86,7 @@ def register(app: typer.Typer) -> None:
                     "gathered_on": gathered_on,
                     "clouds": out,
                 },
-                message="\n".join([*lines, f"figures gathered on {gathered_on}"]),
+                message="\n".join(lines),
             )
 
         run_command(json_output, run)

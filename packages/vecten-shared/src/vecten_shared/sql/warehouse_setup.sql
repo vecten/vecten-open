@@ -69,7 +69,31 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'airflow') \gexec
 SET ROLE airflow;
 REVOKE CONNECT ON DATABASE airflow FROM PUBLIC;
 GRANT CONNECT ON DATABASE airflow TO airflow;
+-- A master without superuser holds airflow without INHERIT, so it needs CONNECT of its own for
+-- the \connect below.
+SELECT format('GRANT CONNECT ON DATABASE airflow TO %I', :'master_role')
+WHERE NOT has_database_privilege(:'master_role', 'airflow', 'CONNECT') \gexec
 RESET ROLE;
+\connect airflow
+-- Azure creates databases from a template1 whose public schema belongs to azure_pg_admin, not
+-- to pg_database_owner as everywhere else, so the owner that Airflow's tables need is set here.
+DO $public$
+BEGIN
+  IF (SELECT nspowner FROM pg_namespace WHERE nspname = 'public')
+     NOT IN ('pg_database_owner'::regrole, 'airflow'::regrole) THEN
+    -- Handing a schema over takes CREATE on the database for the one doing it, which the
+    -- owner grants the master for this step alone.
+    SET ROLE airflow;
+    EXECUTE format('GRANT CREATE ON DATABASE %I TO %I', current_database(), session_user);
+    RESET ROLE;
+    ALTER SCHEMA public OWNER TO airflow;
+    SET ROLE airflow;
+    EXECUTE format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), session_user);
+    RESET ROLE;
+  END IF;
+END
+$public$;
+\connect postgres
 \endif
 
 \if :with_mcp_state
@@ -118,6 +142,23 @@ SELECT format('GRANT mcp_state TO %I WITH INHERIT TRUE', :'master_role') \gexec
 SELECT 'ALTER DATABASE mcp_state OWNER TO mcp_state_maintenance'
 WHERE (SELECT datdba FROM pg_database WHERE datname='mcp_state') = 'mcp_state'::regrole \gexec
 \connect mcp_state
+-- As for airflow: Azure's public schema belongs to azure_pg_admin.
+DO $public$
+BEGIN
+  IF (SELECT nspowner FROM pg_namespace WHERE nspname = 'public')
+     NOT IN ('pg_database_owner'::regrole, 'mcp_state_maintenance'::regrole) THEN
+    -- Handing a schema over takes CREATE on the database for the one doing it, which the
+    -- owner grants the master for this step alone.
+    SET ROLE mcp_state_maintenance;
+    EXECUTE format('GRANT CREATE ON DATABASE %I TO %I', current_database(), session_user);
+    RESET ROLE;
+    ALTER SCHEMA public OWNER TO mcp_state_maintenance;
+    SET ROLE mcp_state_maintenance;
+    EXECUTE format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), session_user);
+    RESET ROLE;
+  END IF;
+END
+$public$;
 SELECT 'ALTER TABLE public.access_events OWNER TO mcp_state_maintenance'
 WHERE EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
               WHERE n.nspname='public' AND c.relname='access_events'
@@ -252,7 +293,24 @@ WHERE NOT has_database_privilege(:'master_role', 'warehouse', 'CONNECT') \gexec
 RESET ROLE;
 
 \connect warehouse
--- The public schema belongs to pg_database_owner, whose privileges warehouse_owner holds.
+-- The public schema belongs to pg_database_owner, whose privileges warehouse_owner holds, or on
+-- Azure to azure_pg_admin, from which it moves to warehouse_owner.
+DO $public$
+BEGIN
+  IF (SELECT nspowner FROM pg_namespace WHERE nspname = 'public')
+     NOT IN ('pg_database_owner'::regrole, 'warehouse_owner'::regrole) THEN
+    -- Handing a schema over takes CREATE on the database for the one doing it, which the
+    -- owner grants the master for this step alone.
+    SET ROLE warehouse_owner;
+    EXECUTE format('GRANT CREATE ON DATABASE %I TO %I', current_database(), session_user);
+    RESET ROLE;
+    ALTER SCHEMA public OWNER TO warehouse_owner;
+    SET ROLE warehouse_owner;
+    EXECUTE format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), session_user);
+    RESET ROLE;
+  END IF;
+END
+$public$;
 SET ROLE warehouse_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 SET ROLE loader;

@@ -102,7 +102,7 @@ This is a beta.
 | | v0.1 |
 |---|---|
 | Warehouses | Postgres, Snowflake. Support for Databricks, BigQuery and Redshift is planned. |
-| Runs on | your laptop with Docker (Postgres only), AWS or Scaleway, deployed with Terraform through GitHub Actions |
+| Runs on | your laptop with Docker (Postgres only), AWS, Scaleway or Azure, deployed with Terraform through GitHub Actions |
 | Snowflake | deployed only: Snowflake trusts the server's sign-in at its public address, so a laptop cannot stand in |
 | Clients | Claude Desktop, Claude Code, and any client that speaks MCP over streamable HTTP |
 | Metrics | one dataset per metric query; a question that needs a join gets a SQL starting point instead |
@@ -113,7 +113,7 @@ Minor releases in the 0.x series may break things; pin the minor.
 
 - [The MCP](https://github.com/vecten/vecten-open/blob/main/docs/mcp.md): how it fits, its tools, connecting a client
 - [MCP tools](https://github.com/vecten/vecten-open/blob/main/docs/mcp-tools.md) · [audit records](https://github.com/vecten/vecten-open/blob/main/docs/mcp-audit.md) · [admin panel and usage analytics](https://github.com/vecten/vecten-open/blob/main/docs/admin-panel.md)
-- [Deploying to AWS](https://github.com/vecten/vecten-open/blob/main/docs/deploy-aws.md) · [deploying to Scaleway](https://github.com/vecten/vecten-open/blob/main/docs/deploy-scaleway.md)
+- [Deploying to AWS](https://github.com/vecten/vecten-open/blob/main/docs/deploy-aws.md) · [deploying to Scaleway](https://github.com/vecten/vecten-open/blob/main/docs/deploy-scaleway.md) · [deploying to Azure](https://github.com/vecten/vecten-open/blob/main/docs/deploy-azure.md)
 - [Security policy](https://github.com/vecten/vecten-open/blob/main/SECURITY.md) · [questions](https://github.com/vecten/vecten-open/discussions) · [issues](https://github.com/vecten/vecten-open/issues)
 
 Apache-2.0, copyright 2026 Vecten. Released together with `vecten`, `vecten-platform` and

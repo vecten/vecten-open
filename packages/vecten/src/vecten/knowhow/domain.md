@@ -34,10 +34,14 @@ platform is created and keep them pointing to the right place.
 - On **Scaleway**, open **Domains and DNS** in the console and choose **Add an external
   domain** (or **Create a DNS zone** for a part of a domain you already manage there).
   Enter the name.
+- On **Azure**, open **DNS zones** in the portal and choose **Create**. Pick the
+  subscription the platform will run in, create a resource group to hold the zone, such
+  as `dns`, and enter your domain or the part of it you want to use. vecten finds the
+  zone in that subscription.
 
 When the zone is created, the cloud shows a short list of name servers: addresses
-that look like `ns-123.awsdns-45.com` on AWS or `ns0.dom.scw.cloud` on Scaleway.
-Keep this list at hand. I can also read it for you once the zone exists.
+that look like `ns-123.awsdns-45.com` on AWS, `ns0.dom.scw.cloud` on Scaleway or
+`ns1-01.azure-dns.com` on Azure. Keep this list at hand. I can also read it for you once the zone exists.
 
 ## Step 3: Point your domain to the cloud
 

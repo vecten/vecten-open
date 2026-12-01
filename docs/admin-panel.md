@@ -187,6 +187,7 @@ Then open `http://127.0.0.1:8001/admin`. Sign-in through the tunnel works as it 
 With OIDC, your identity provider still returns to the public `/oidc/callback`. That route stays
 reachable when the panel is off, and it hands the sign-in back to the tunnel's address, where
 the sign-in check runs against the tunnel's cookies.
-Scaleway offers no SSH-free tunnel to an instance, so on Scaleway use `admin_allow` instead.
+Scaleway offers no SSH-free tunnel to an instance, and Azure's, Bastion, is billed per
+environment, so on Scaleway and Azure use `admin_allow` instead.
 
 Back to the [docs index](README.md).
