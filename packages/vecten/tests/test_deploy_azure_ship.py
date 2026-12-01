@@ -513,6 +513,18 @@ def test_a_setup_vm_that_is_gone_refuses_by_name(dumping):
     assert "vecten-acme-prod-main" in exc.value.message and "no longer exists" in exc.value.message
 
 
+def test_a_destroy_stopped_after_the_vms_went_refuses_without_the_environments_account(dumping):
+    arm, data, seen, now, paths = dumping
+    arm.resources.pop(VM.lower())
+    data.blobs.pop(("vteenv", "env"))
+    with pytest.raises(Failure) as exc:
+        dumps(_standard(), now, paths)
+    assert exc.value.code == ExitCode.REFUSED
+    assert "no longer exists" in exc.value.message and "nothing was destroyed" in exc.value.message
+    assert "--delete-data prod" in exc.value.message
+    assert not [url for _, url, _ in data.calls if "vteenv" in url]
+
+
 def test_a_dump_that_cannot_run_exits_4(dumping):
     arm, data, seen, now, paths = dumping
     original = arm._put

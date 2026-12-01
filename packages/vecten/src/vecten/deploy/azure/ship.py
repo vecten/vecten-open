@@ -520,10 +520,21 @@ def final_dumps(
         return []
     setup = outputs.setup_host
     target = outputs.hosts[setup]
+    # A destroy that stopped partway can leave a server behind with the VMs and the
+    # environment's account gone, so the VM is looked up before the account is reached.
+    try:
+        client_id = host_client_id(arm, target.instance_id)
+    except Failure as exc:
+        raise Failure(
+            ExitCode.REFUSED,
+            f"the final dump on host {setup} could not run: {exc.message}; nothing was "
+            "destroyed. If an earlier `vecten destroy` printed its final dumps before it "
+            f"stopped, they hold the data, and `--delete-data {env}` finishes the destroy",
+            details={"host": setup},
+        ) from None
     store = open_blob_store(outputs.bucket)
     try:
         with host_lock(store, setup, "final dump"):
-            client_id = host_client_id(arm, target.instance_id)
             urls = blob_sas_urls(backups_account, BACKUPS_CONTAINER, sorted(names.values()), now)
             run = run_command(
                 arm,
