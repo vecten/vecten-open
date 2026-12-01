@@ -40,6 +40,9 @@ resource "azurerm_postgresql_flexible_server" "this" {
   }
 }
 
+# A server refuses a second operation while one runs (ServerIsBusy). The provider serialises
+# firewall rules and configurations on one server, but not the private endpoint, so these
+# wait for it on create and go before it on destroy.
 resource "azurerm_postgresql_flexible_server_firewall_rule" "public" {
   for_each = local.firewall_rules
 
@@ -47,6 +50,8 @@ resource "azurerm_postgresql_flexible_server_firewall_rule" "public" {
   server_id        = azurerm_postgresql_flexible_server.this.id
   start_ip_address = each.value.start
   end_ip_address   = each.value.end
+
+  depends_on = [azurerm_private_endpoint.this]
 }
 
 resource "azurerm_postgresql_flexible_server_configuration" "log_line_prefix" {
@@ -55,6 +60,8 @@ resource "azurerm_postgresql_flexible_server_configuration" "log_line_prefix" {
   name      = "log_line_prefix"
   server_id = azurerm_postgresql_flexible_server.this.id
   value     = var.log_line_prefix
+
+  depends_on = [azurerm_private_endpoint.this]
 }
 
 resource "azurerm_private_endpoint" "this" {
