@@ -891,8 +891,9 @@ rule and goes to the permission prompt or the auto-mode classifier. That is inte
   (in `vecten.toml` and `deploy/envs/prod.tfvars`), on a Snowflake combination the Snowflake
   account identifier (in the tfvars), the sign-in address of `google/admin.toml` (in
   `vecten.toml`'s `[mcp] admins`), the Google OAuth client ID (in `vecten.toml`; its numeric
-  prefix is the Google Cloud project number), and the bot's git identity of setup item 9 (in
-  every commit), besides the workflow logs. That is accepted for those repositories only; the
+  prefix is the Google Cloud project number), the bot's git identity of setup item 9 (in
+  every commit), and, during the Azure restore rehearsal, the laptop's public address (in the
+  tfvars' `database_public_cidrs`), besides the workflow logs. That is accepted for those repositories only; the
   run deletes each one when its environment is destroyed.
 
 ## Running the live checks
@@ -1053,7 +1054,8 @@ command; type it again in that form.
    hostname or the sign-in address. A sandbox repository is different: while it exists it
    publishes what [Limits](#limits) lists under "Sandbox repositories are public": the
    project's domain, on a Snowflake combination the Snowflake account identifier, the sign-in
-   address, the Google OAuth client ID and the bot's git identity. That is accepted for
+   address, the Google OAuth client ID, the bot's git identity and, during the Azure restore
+   rehearsal, the laptop's public address. That is accepted for
    sandbox repositories only, which the run deletes at Destroy. The results file and `<run>`
    stay on the laptop.
 

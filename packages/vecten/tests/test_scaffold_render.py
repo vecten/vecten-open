@@ -891,6 +891,17 @@ def test_azure_runbook_restores_every_database_the_final_dump_holds(tmp_path, pa
     if params.profile == "minimal":
         assert "warehouse-warehouse.dump" not in section and "warehouse-roles.sql" not in section
     assert ("two passes" in section) is ("mcp" in params.components)
+    # A restore runs with the VMs stopped, and reads only the entries its roles own: a whole
+    # dump carries Azure's grants on pg_catalog, which vecten_admin may not repeat.
+    assert "az vm deallocate --resource-group <group> --name <vm>" in section
+    restores = [line for line in section.splitlines() if line.strip().startswith("pg_restore --")]
+    assert restores and all(" -L " in line for line in restores), restores
+    if "mcp" in params.components:
+        assert "grep ' mcp_state_maintenance$'" in section
+    # The deploy's grant helpers name its schemas' ids; the MCP refuses to start beside them.
+    drops_helpers = 'DROP SCHEMA IF EXISTS vecten_access CASCADE"' in section
+    with_helpers = {"platform", "mcp"} <= set(params.components) and params.warehouse == "postgres"
+    assert drops_helpers is with_helpers, params
     # Each server's roles replay as the login its paragraph names: `provisioner` on the server
     # holding a warehouse the MCP manages roles in, the admin elsewhere.
     managed = "platform" in params.components and params.warehouse == "postgres"
