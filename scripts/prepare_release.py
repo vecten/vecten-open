@@ -21,6 +21,8 @@ ROOT_FILES = {
     "PRIVACY.md",
     "CHANGELOG.md",
     "Makefile",
+    ".githooks/pre-commit",
+    ".terraform-version",
     "pyproject.toml",
     "uv.lock",
     ".python-version",

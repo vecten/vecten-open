@@ -50,6 +50,8 @@ def source(tmp_path):
         "CONTRIBUTING.md": "# Contributing\n",
         "SECURITY.md": "# Security\n",
         "Makefile": "help:\n",
+        ".githooks/pre-commit": "#!/bin/sh\n",
+        ".terraform-version": "1.16.0\n",
         ".github/ISSUE_TEMPLATE/bug.yml": "name: Bug\n",
         "LICENSE": "Apache License\n",
         "docs/GLOSSARY.md": "# Glossary\n",
@@ -94,7 +96,14 @@ def test_export_has_no_internal_material_or_history(tmp_path):
     agents = (dest / "AGENTS.md").read_text()
     assert "Private" not in agents and UNIT_SELECTION in agents
     assert len(agents.splitlines()) < 60
-    for rel in ("CONTRIBUTING.md", "SECURITY.md", "Makefile", ".github/ISSUE_TEMPLATE/bug.yml"):
+    for rel in (
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "Makefile",
+        ".githooks/pre-commit",
+        ".terraform-version",
+        ".github/ISSUE_TEMPLATE/bug.yml",
+    ):
         assert (dest / rel).is_file(), rel
     assert subprocess.check_output(["git", "status", "--porcelain"], cwd=root) == b""
 
