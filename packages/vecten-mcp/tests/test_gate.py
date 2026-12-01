@@ -863,8 +863,7 @@ def test_a_gate_sign_in_finished_on_a_server_without_the_gate_is_refused(gate):
         data=dict(flow=hidden(page, "flow"), csrf=hidden(page, "csrf"), email="ada@acme.com",
                   password=PASSWORD),
     )  # fmt: skip
-    assert done.status_code == 400
-    assert "start again from your client" in done.text
+    _refused_at_the_gate(service, page, done)
 
 
 def test_a_gate_sign_in_back_from_the_provider_on_a_server_without_the_gate_is_refused(gate):
@@ -874,5 +873,13 @@ def test_a_gate_sign_in_back_from_the_provider_on_a_server_without_the_gate_is_r
     ungated = TestClient(Starlette(routes=auth_routes(service.oauth)), base_url=ISSUER)
     ungated.cookies.update(browser.mcp.cookies)
     done = ungated.get(f"/oidc/callback?state={state}&code=provider-code", follow_redirects=False)
+    _refused_at_the_gate(service, page, done)
+
+
+def _refused_at_the_gate(service, page, done):
+    # Every failure page reads the same; a refusal at the gate comes after the sign-in
+    # recorded its principal on the flow, and leaves that flow pending.
     assert done.status_code == 400
     assert "start again from your client" in done.text
+    pending = service.state.get("flows", digest(hidden(page, "flow")), now=service.oauth.clock())
+    assert pending is not None and pending["gate"] and pending["principal_id"]

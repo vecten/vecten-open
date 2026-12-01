@@ -195,11 +195,15 @@ def test_dbt_without_areas_passes_no_vars(invoke, tmp_path, monkeypatch):
 
 
 def _runtime_imports(node):
-    if isinstance(node, ast.If) and getattr(node.test, "id", None) == "TYPE_CHECKING":
+    if isinstance(node, ast.If) and "TYPE_CHECKING" in (
+        getattr(node.test, "id", None),
+        getattr(node.test, "attr", None),
+    ):
         yield from (module for child in node.orelse for module in _runtime_imports(child))
         return
     if isinstance(node, ast.ImportFrom) and node.module:
         yield node.module
+        yield from (f"{node.module}.{alias.name}" for alias in node.names)
     elif isinstance(node, ast.Import):
         yield from (alias.name for alias in node.names)
     for child in ast.iter_child_nodes(node):
