@@ -46,9 +46,9 @@ def test_every_tool_in_place_passes_with_its_version(check_tools):
     assert check_tools.exit_code(checks) == 0
 
 
-def test_a_git_older_than_the_merge_needs_fails_the_setup(check_tools):
-    checks = evaluate(check_tools, {"git": "git version 2.30.9"})
-    assert "2.31" in by_name(checks)["git"].problem
+def test_a_git_without_git_config_global_fails_the_setup(check_tools):
+    checks = evaluate(check_tools, {"git": "git version 2.31.8"})
+    assert "2.32" in by_name(checks)["git"].problem
     assert check_tools.exit_code(checks) == 1
 
 

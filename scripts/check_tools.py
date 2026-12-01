@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROBE_TIMEOUT_SECONDS = 30
-# vecten update's merge isolates Git with GIT_CONFIG_COUNT, which arrived in Git 2.31.
-MIN_GIT_VERSION = (2, 31)
+# The test suite isolates Git from the developer's config with GIT_CONFIG_GLOBAL, which
+# arrived in Git 2.32.
+MIN_GIT_VERSION = (2, 32)
 TERRAFORM_PIN_FILE = Path(".terraform-version")
 
 
@@ -27,7 +28,7 @@ class ToolSpec:
 
 TOOLS = (
     ToolSpec("uv", True, "every target", "https://docs.astral.sh/uv/getting-started/installation/"),
-    ToolSpec("git", True, "every target", "install Git 2.31 or later"),
+    ToolSpec("git", True, "every target", "install Git 2.32 or later"),
     ToolSpec("docker", False, "make e2e, make images", "install Docker Desktop or Colima"),
     ToolSpec("terraform", False, "make terraform", "tenv tf install (reads .terraform-version)"),
 )
@@ -72,7 +73,7 @@ def _problem(name: str, version: str | None, docker_running: bool, pin: str) -> 
     if version is None:
         return "not found"
     if name == "git" and tuple(int(p) for p in version.split(".")[:2]) < MIN_GIT_VERSION:
-        return "older than 2.31"
+        return "older than 2.32"
     if name == "docker" and not docker_running:
         return "daemon not running"
     if name == "terraform" and version != pin:
