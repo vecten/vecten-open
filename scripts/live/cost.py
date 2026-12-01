@@ -270,7 +270,7 @@ def run_json(cmd: Sequence[str]) -> object:
 
 
 # Every cloud CLI listing is read through these, so a listing in another shape is reported by
-# the command and the field it lacks, where a bare KeyError would print only the key.
+# what it lacks, where a bare KeyError would print only the key; the sweep names the listing.
 Record = Mapping[str, object]
 
 

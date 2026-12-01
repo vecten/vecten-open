@@ -251,7 +251,7 @@ class AgentError(Exception):
 
     def __init__(self, message: str, log: Sequence[str] = ()):
         super().__init__(message)
-        self.log = tuple(log)
+        self.log = (log,) if isinstance(log, str) else tuple(log)
 
 
 class PrivilegeError(AgentError):
