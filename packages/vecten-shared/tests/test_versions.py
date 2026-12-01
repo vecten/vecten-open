@@ -190,7 +190,6 @@ def test_github_actions_are_pinned_to_release_commits():
         "setup_terraform",
         "configure_aws_credentials",
         "create_github_app_token",
-        "scorecard",
     }
     for name, uses in VERSIONS.github_actions.items():
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", uses), name
@@ -202,6 +201,10 @@ def test_repository_ci_uses_the_table_actions_and_runner(workflow):
     uses = [line.split("uses:", 1)[1].strip() for line in lines if "uses:" in line]
     runners = [line.split("runs-on:", 1)[1].strip() for line in lines if "runs-on:" in line]
     assert uses and runners
+    if workflow == "scorecard.yml":
+        (scorecard,) = [pin for pin in uses if pin.startswith("ossf/scorecard-action@")]
+        assert re.fullmatch(r"ossf/scorecard-action@[0-9a-f]{40} # v\d+\.\d+\.\d+", scorecard)
+        uses.remove(scorecard)
     assert set(uses) <= set(VERSIONS.github_actions.values())
     assert set(runners) == {VERSIONS.github_runner}
 
