@@ -190,13 +190,15 @@ def test_github_actions_are_pinned_to_release_commits():
         "setup_terraform",
         "configure_aws_credentials",
         "create_github_app_token",
+        "scorecard",
     }
     for name, uses in VERSIONS.github_actions.items():
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", uses), name
 
 
-def test_repository_ci_uses_the_table_actions_and_runner():
-    lines = (REPO / ".github" / "workflows" / "ci.yml").read_text().splitlines()
+@pytest.mark.parametrize("workflow", ["ci.yml", "scorecard.yml"])
+def test_repository_ci_uses_the_table_actions_and_runner(workflow):
+    lines = (REPO / ".github" / "workflows" / workflow).read_text().splitlines()
     uses = [line.split("uses:", 1)[1].strip() for line in lines if "uses:" in line]
     runners = [line.split("runs-on:", 1)[1].strip() for line in lines if "runs-on:" in line]
     assert uses and runners

@@ -9,6 +9,7 @@
   <a href="https://pypi.org/project/vecten/"><img src="https://img.shields.io/pypi/v/vecten" alt="PyPI"></a>
   <a href="https://github.com/vecten/vecten-open/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/vecten/vecten-open/ci.yml?branch=main&label=CI" alt="CI"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.14-blue" alt="Python 3.14"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/vecten/vecten-open"><img src="https://api.scorecard.dev/projects/github.com/vecten/vecten-open/badge" alt="OpenSSF Scorecard"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0"></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/status-beta-yellow" alt="beta"></a>
 </p>
