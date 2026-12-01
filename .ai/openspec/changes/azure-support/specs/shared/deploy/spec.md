@@ -14,6 +14,11 @@ When the job that builds a host's bundle sets `VECTEN_IMAGE_REGISTRY`, as `vecte
 - **WHEN** a ship runs in a job that does not set `VECTEN_IMAGE_REGISTRY`
 - **THEN** each host's project layer builds on the published base images
 
+#### Scenario: Generated workflows leave the override unset
+
+- **WHEN** `vecten init` renders a project's workflows
+- **THEN** no job sets `VECTEN_IMAGE_REGISTRY`; a pre-release check adds it to the ship job by hand, naming a registry that allows anonymous pulls, since the hosts pull without signing in
+
 ### Requirement: Azure resources carry the environment's tags
 
 Every resource that accepts tags, of those `bootstrap` and the Terraform module declare on Azure, SHALL carry the tags `vecten:project` and `vecten:env` with the project's and the environment's names, so leftovers, soft-deleted vaults among them, are found by tag. Private DNS zones and their network links SHALL carry none, because Azure drops tag names holding a colon on them, which would leave every plan unclean; they sit in the environment's tagged resource group.
