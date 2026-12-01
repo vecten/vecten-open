@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 import pytest
@@ -191,3 +192,28 @@ def test_dbt_without_areas_passes_no_vars(invoke, tmp_path, monkeypatch):
     calls = _recording_project(tmp_path, monkeypatch)
     assert invoke("dbt", "test").exit_code == 0
     assert calls == [["test"]]
+
+
+def _runtime_imports(node):
+    if isinstance(node, ast.If) and getattr(node.test, "id", None) == "TYPE_CHECKING":
+        yield from (module for child in node.orelse for module in _runtime_imports(child))
+        return
+    if isinstance(node, ast.ImportFrom) and node.module:
+        yield node.module
+    elif isinstance(node, ast.Import):
+        yield from (alias.name for alias in node.names)
+    for child in ast.iter_child_nodes(node):
+        yield from _runtime_imports(child)
+
+
+def test_the_cli_imports_no_private_typer_module_at_runtime():
+    # pyproject.toml allows typer older than 0.26, which has no typer._click, and the CLI
+    # imports every command module at startup.
+    source = Path(dbt_cmd.__file__).parents[2]
+    found = [
+        f"{path.relative_to(source)}: {module}"
+        for path in sorted(source.rglob("*.py"))
+        for module in _runtime_imports(ast.parse(path.read_text()))
+        if module.startswith("typer._")
+    ]
+    assert found == []

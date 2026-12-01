@@ -55,6 +55,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
   cloud's module deploys for it, rather than at that component's standard VM.
+- The CLI starts with typer older than 0.26, which `pyproject.toml` allows; it failed on an
+  import that only type checking needs.
 
 ### Fixed
 
