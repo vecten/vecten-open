@@ -56,6 +56,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
   cloud's module deploys for it, rather than at that component's standard VM.
 
+- Snowflake group binding allows five minutes for the grant check. Confirming a pending role checks it once.
+
 ## [0.1.2] - 2026-11-26
 
 ### Added

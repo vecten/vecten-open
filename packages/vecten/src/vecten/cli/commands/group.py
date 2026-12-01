@@ -45,10 +45,11 @@ def bind(
         if not name or not role:
             raise Failure(ExitCode.USAGE, "group bind needs a group and an existing role")
         client = AdminClient(ctx.require_project(), env)
-        data = client.call("groups/bind", {"group": name, "role": role})
+        request = {"group": name, "role": role}
         if confirm:
-            data = client.call("groups/confirm", {"group": name})
+            data = client.call("groups/confirm-role", request)
             return Result(data=data, message=f"Group {name} reads through {role}.")
+        data = client.call("groups/bind", request)
         if data.get("confirmed"):
             return Result(
                 data=data,

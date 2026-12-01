@@ -207,11 +207,11 @@ def test_group_add_names_the_role_and_bind_prints_then_confirms(invoke, workdir,
             calls.append((operation, data))
             if operation == "groups":
                 return []
-            if operation in {"groups/bind", "groups/confirm"}:
+            if operation in {"groups/bind", "groups/confirm-role"}:
                 return {
                     "group": "finance",
                     "bound_role": "finance_analyst",
-                    "confirmed": operation == "groups/confirm",
+                    "confirmed": operation == "groups/confirm-role",
                     "statement": statement,
                     "review": 'SHOW GRANTS TO ROLE "FINANCE_ANALYST";',
                 }
@@ -227,9 +227,10 @@ def test_group_add_names_the_role_and_bind_prints_then_confirms(invoke, workdir,
     assert result.exit_code == 0, result.output
     assert statement in result.output and "--confirm" in result.output
     assert calls[-1] == ("groups/bind", {"group": "finance", "role": "finance_analyst"})
+    calls.clear()
     result = invoke("group", "bind", "finance", "finance_analyst", "--confirm", "--json")
     assert result.exit_code == 0, result.output
-    assert calls[-1] == ("groups/confirm", {"group": "finance"})
+    assert calls == [("groups/confirm-role", {"group": "finance", "role": "finance_analyst"})]
     result = invoke("group", "unbind", "finance")
     assert result.exit_code == 0 and "REVOKE ROLE x FROM ROLE y;" in result.output
     assert calls[-1] == ("groups/unbind", {"group": "finance"})

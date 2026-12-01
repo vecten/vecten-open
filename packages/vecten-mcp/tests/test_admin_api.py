@@ -343,7 +343,9 @@ def test_a_group_role_is_named_and_an_existing_role_bound_over_the_admin_api(adm
         bound = call("groups/bind", {"group": "finance", "role": "finance_analyst"})
         early = call("groups/confirm", {"group": "finance"})
         held.add(("fin_readers", "finance_analyst"))
-        confirmed = call("groups/confirm", {"group": "finance"})
+        wrong = call("groups/confirm-role", {"group": "finance", "role": "other"})
+        assert wrong.status_code == 400
+        confirmed = call("groups/confirm-role", {"group": "finance", "role": "finance_analyst"})
         listed = client.get("/api/admin/groups", headers=headers)
         unbound = call("groups/unbind", {"group": "finance"})
         operations = client.get("/api/admin/operations", headers=headers).json()["data"]

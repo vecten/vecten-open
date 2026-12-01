@@ -402,10 +402,12 @@ class AccessService:
             raise ValueError(f"group {group} has no bound role")
         return binding
 
-    def confirm_binding(self, group):
+    def confirm_binding(self, group, *, expected_role=None):
         role = self.require_group(group)["warehouse_role"]
         with self.lock:
             bound = self._bound(group)["bound_role"]
+            if expected_role is not None and bound != expected_role:
+                raise ValueError(f"group {group} binds {bound}, not {expected_role}")
             self._check_bound(bound)
             if not self.adapter.holds_role(role, bound):
                 statement = self.adapter.bind_statement(bound, role)

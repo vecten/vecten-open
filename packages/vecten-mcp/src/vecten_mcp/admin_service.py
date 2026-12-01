@@ -47,6 +47,7 @@ WRITES = frozenset(
         "groups/member",
         "groups/bind",
         "groups/confirm",
+        "groups/confirm-role",
         "groups/unbind",
         "grant",
         "revoke",
@@ -257,6 +258,10 @@ class AdminService:
             return access.bind(data["group"], data["role"])
         if operation == "groups/confirm":
             return access.confirm_binding(data["group"])
+        if operation == "groups/confirm-role":
+            if not isinstance(data.get("role"), str):
+                raise ValueError("confirmation needs the expected role")
+            return access.confirm_binding(data["group"], expected_role=data["role"])
         if operation == "groups/unbind":
             return access.unbind(data["group"])
         if operation == "groups/delete":
