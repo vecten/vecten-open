@@ -159,10 +159,18 @@ def test_compose_file_is_for_this_host_only(project, tmp_path):
     assert set(mcp["services"]) == {"mcp-server", "nginx"}
 
 
-def test_dockerfiles_build_on_the_published_base_images(project, tmp_path):
+def test_dockerfiles_build_on_the_published_base_images(project, tmp_path, monkeypatch):
+    monkeypatch.delenv("VECTEN_IMAGE_REGISTRY", raising=False)
     bundle = build(project, tmp_path / "out")
     text = read(bundle, ".vecten/stack/build/airflow.Dockerfile")
     assert text.startswith(f"FROM ghcr.io/vecten/vecten-airflow:{VERSIONS.vecten}\n")
+
+
+def test_a_job_naming_an_image_registry_builds_on_its_base_images(project, tmp_path, monkeypatch):
+    monkeypatch.setenv("VECTEN_IMAGE_REGISTRY", "example.azurecr.io/")
+    bundle = build(project, tmp_path / "out")
+    text = read(bundle, ".vecten/stack/build/airflow.Dockerfile")
+    assert text.startswith(f"FROM example.azurecr.io/vecten-airflow:{VERSIONS.vecten}\n")
 
 
 def test_nginx_conf_uses_letsencrypt_for_the_host_names(project, tmp_path):

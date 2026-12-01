@@ -85,7 +85,7 @@ ANSWER_KEYS: dict[str, AnswerKey] = {
             "choice",
             "Do you have a cloud account? Which provider?",
             "deploy",
-            ("aws", "scaleway", DECLINED),
+            ("aws", "scaleway", "azure", DECLINED),
         ),
         AnswerKey("region", "text", "Which region should the platform run in?", "deploy"),
         AnswerKey("domain", "text", "Do you have a registered domain?", "deploy"),

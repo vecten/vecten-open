@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 DbName = Literal["warehouse", "airflow", "mcp_state"]
 DB_NAMES: tuple[str, ...] = ("warehouse", "airflow", "mcp_state")
 ROLE_FOR_DB = {"warehouse": "loader", "airflow": "airflow", "mcp_state": "mcp_state"}
-PROVIDER_NAMES: tuple[str, ...] = ("aws", "scaleway", "local")
+PROVIDER_NAMES: tuple[str, ...] = ("aws", "scaleway", "azure", "local")
 
 Scope = Literal["platform", "mcp", "deploy", "admin", "setup"]
 SCOPES: tuple[str, ...] = ("platform", "mcp", "deploy", "admin", "setup")
@@ -108,6 +108,10 @@ def get_provider(name: str, project_root: Path, env: str = "local") -> Provider:
         from vecten_shared.provider.scaleway import ScalewayRuntimeProvider
 
         register_provider("scaleway", ScalewayRuntimeProvider)
+    if name == "azure" and name not in _REGISTRY:
+        from vecten_shared.provider.azure import AzureRuntimeProvider
+
+        register_provider("azure", AzureRuntimeProvider)
     factory = _REGISTRY.get(name)
     if factory is None:
         raise Failure(ExitCode.PREREQUISITE, f"provider {name!r} is not installed in this release")
