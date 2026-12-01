@@ -446,6 +446,16 @@ def test_workflows_have_no_long_lived_key_and_apply_only_on_dispatch(tmp_path, p
             assert "pull_request" in triggers and "push" in triggers
 
 
+@pytest.mark.parametrize("params", DEPLOY_SAMPLE, ids=label)
+def test_workflows_leave_the_image_registry_override_unset(tmp_path, params):
+    # Hosts pull base images without signing in, so only a pre-release check, whose registry
+    # allows anonymous pulls, adds the override to a ship job.
+    target = tmp_path / "proj"
+    render_project(target, params)
+    for path in (target / ".github" / "workflows").glob("*.yml"):
+        assert "VECTEN_IMAGE_REGISTRY" not in path.read_text(), path.name
+
+
 def test_region_with_a_quote_keeps_workflows_valid_yaml(tmp_path):
     # model_copy skips validation, so only the template's own quoting keeps the YAML valid.
     params = DEPLOY_SAMPLE[0].model_copy(update={"region": 'eu"central: 1'})

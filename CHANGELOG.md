@@ -47,7 +47,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   the release's live checks remove what an Azure bootstrap made.
 - A ship whose job sets `VECTEN_IMAGE_REGISTRY` builds each host's project layer on the base
   images of that registry, as `vecten up` already does, so a stack can be shipped and tested on a
-  real cloud before its images are published.
+  real cloud before its images are published. The generated workflows do not set it; a
+  pre-release check adds it to the ship job, and the hosts pull from that registry without
+  signing in.
 
 ### Fixed
 
