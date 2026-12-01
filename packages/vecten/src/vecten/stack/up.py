@@ -23,6 +23,7 @@ from vecten.stack.compose import (
     services_to_run,
     write_local_compose,
 )
+from vecten.stack.compose import write_compose as write_compose
 from vecten.stack.docker import DockerRunner, SubprocessDocker
 from vecten.stack.env import ensure_local_env
 from vecten.stack.images import RUNTIME, SOURCES_DIR, base_image, write_project_layer
