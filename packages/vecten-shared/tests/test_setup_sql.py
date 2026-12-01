@@ -442,3 +442,41 @@ def test_an_area_list_outside_the_name_rule_is_refused(instance, value):
     assert result.returncode != 0
     assert "areas must be" in result.stderr
     assert databases(connect) == {"postgres"}
+
+
+@pytest.mark.docker
+@needs_docker
+def test_azure_hands_each_databases_public_schema_to_its_owner(instance):
+    # Azure Flexible Server creates databases from a template1 whose public schema belongs to
+    # azure_pg_admin, which the server's admin holds with INHERIT, not to pg_database_owner.
+    connect, name = instance
+    with superuser(connect) as c:
+        c.execute("create role azure_pg_admin nologin")
+        c.execute(f"grant azure_pg_admin to {MASTER} with inherit true, set true")
+        c.commit()
+    with superuser(connect, "template1") as c:
+        c.execute("alter schema public owner to azure_pg_admin")
+        c.commit()
+    setup_ok(name, ALL, PASSWORDS | {"MASTER_ROLE": MASTER})
+    for database, owner in (
+        ("airflow", "airflow"),
+        ("mcp_state", "mcp_state_maintenance"),
+        ("warehouse", "warehouse_owner"),
+    ):
+        with superuser(connect, database) as c:
+            found = c.execute(
+                "select pg_get_userbyid(nspowner), nspacl::text from pg_namespace"
+                " where nspname = 'public'"
+            ).fetchone()
+        assert found[0] == owner, database
+        if database != "airflow":
+            # The setup revokes public's USAGE from PUBLIC there, which only its owner can.
+            assert "=U/" not in (found[1] or ""), (database, found[1])
+    # The services create their tables in public, as Airflow's migrations and the MCP do.
+    with connect("airflow", "a1", "airflow") as c:
+        c.execute("create table public.migrated (id int)")
+    with connect("mcp_state", "m1", "mcp_state") as c:
+        c.execute("create table public.registry (id int)")
+    first = snapshot(connect)
+    setup_ok(name, ALL, PASSWORDS | {"MASTER_ROLE": MASTER})
+    assert snapshot(connect) == first
