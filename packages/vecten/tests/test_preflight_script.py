@@ -168,3 +168,18 @@ def test_the_log_directory_loses_only_its_old_logs(preflight, tmp_path):
     fresh = tmp_path / "new" / "dir"
     preflight.prepare_log_dir(fresh)
     assert fresh.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("terminal", "environ", "expected"),
+    [
+        (True, {}, True),
+        (True, {"NO_COLOR": "1"}, False),
+        # no-color.org: only a non-empty value turns colour off.
+        (True, {"NO_COLOR": ""}, True),
+        (True, {"TERM": "dumb"}, False),
+        (False, {}, False),
+    ],
+)
+def test_colour_follows_the_terminal_and_no_color(preflight, terminal, environ, expected):
+    assert preflight.wants_color(terminal=terminal, environ=environ) is expected

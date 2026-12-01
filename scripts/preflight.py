@@ -9,7 +9,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -235,6 +235,11 @@ def read_tail(log: Path) -> tuple[str, ...]:
     return tuple(log.read_text(errors="replace").splitlines()[-TAIL_LINES:])
 
 
+def wants_color(*, terminal: bool, environ: Mapping[str, str]) -> bool:
+    """Colour on a real terminal, unless NO_COLOR holds a value (no-color.org)."""
+    return terminal and environ.get("TERM") != "dumb" and not environ.get("NO_COLOR")
+
+
 def prepare_log_dir(log_dir: Path) -> None:
     """Create `log_dir`, removing only the previous run's logs: the path is the caller's."""
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -248,9 +253,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     log_dir: Path = args.log_dir
     prepare_log_dir(log_dir)
-    terminal = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
-    color = terminal and "NO_COLOR" not in os.environ
-    reporter = TerminalReporter(sys.stdout, color=color, live=terminal)
+    live = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
+    color = wants_color(terminal=sys.stdout.isatty(), environ=os.environ)
+    reporter = TerminalReporter(sys.stdout, color=color, live=live)
     # The make that ran `make preflight`, so `gmake preflight` runs every step under gmake.
     runner = MakeTargetRunner(os.environ.get("MAKE", "make"), STEP_TIMEOUT_SECONDS)
     for signum in STOP_SIGNALS:

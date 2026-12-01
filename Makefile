@@ -95,5 +95,5 @@ hooks: ## Enable the repository's pre-commit hook, unless this clone already run
 	  echo "pre-commit hook enabled (core.hooksPath=.githooks)"; \
 	fi
 
-preflight: ## CI's lint and unit jobs, before a push: one line per step, failing logs, a summary
+preflight: ## CI's lint and unit jobs, before a push (BASE=<commit> sets the comment lint's base, as in a fork)
 	@MAKE='$(PREFLIGHT_MAKE)' uv run --no-project python scripts/preflight.py --log-dir '$(PREFLIGHT_LOGS)'

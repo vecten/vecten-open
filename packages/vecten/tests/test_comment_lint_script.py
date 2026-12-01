@@ -1,7 +1,9 @@
 import importlib.util
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -116,3 +118,62 @@ def test_a_missing_windbag_is_named(comment_lint, repo, tmp_path):
     base = git(repo, "rev-parse", "HEAD")
     with pytest.raises(comment_lint.CommentLintError, match="no windbag at .*uv sync"):
         comment_lint.lint_branch(repo, base, tmp_path / "windbag")
+
+
+def test_a_forks_upstream_release_branch_is_preferred_to_its_own(comment_lint, repo):
+    # In a fork's clone, origin is the fork: its release branches are missing or stale.
+    head = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/remotes/upstream/release/0.2.0", head)
+    git(repo, "update-ref", "refs/remotes/origin/release/0.1.1", head)
+    base, described = comment_lint.resolve_base(repo, None)
+    assert (base, described) == (head, "merge base with upstream/release/0.2.0")
+
+
+def test_no_release_branch_tells_a_fork_how_to_name_its_base(comment_lint):
+    with pytest.raises(comment_lint.CommentLintError, match="upstream.*BASE="):
+        comment_lint.pick_release_branch([])
+
+
+def test_a_shallow_clone_without_the_merge_base_is_told_to_unshallow(comment_lint, repo, tmp_path):
+    git(repo, "branch", "release/0.2.0")
+    commit(repo, "b.py", "y = 2\n")
+    shallow = tmp_path / "shallow"
+    git(tmp_path, "clone", "-q", "--depth", "1", "--no-single-branch", repo.as_uri(), str(shallow))
+    with pytest.raises(comment_lint.CommentLintError, match="git fetch --unshallow"):
+        comment_lint.resolve_base(shallow, None)
+
+
+def test_a_windbag_missing_from_path_is_named(comment_lint, repo, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.chdir(repo)
+    assert comment_lint.main(["--base", "HEAD"]) == comment_lint.CONFIG_ERROR_EXIT
+    assert "no windbag on PATH" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_stop_signal_mid_lint_still_removes_the_scratch_worktree(repo, tmp_path, signum):
+    # preflight stops a step by signalling its process group; Python's default handling of
+    # these signals would skip the cleanup that removes the worktree.
+    base = git(repo, "rev-parse", "HEAD")
+    commit(repo, "b.py", "y = 2\n")
+    started = tmp_path / "started"
+    fake_windbag = tmp_path / "windbag"
+    fake_windbag.write_text(f'#!/bin/sh\ntouch "{started}"\nexec sleep 60\n')
+    fake_windbag.chmod(0o755)
+    process = subprocess.Popen(
+        [sys.executable, str(SCRIPT), "--base", base, "--windbag", str(fake_windbag)],
+        cwd=repo,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not started.exists():
+            time.sleep(0.05)
+        assert started.exists()
+        process.send_signal(signum)
+        assert process.wait(timeout=10) == 128 + signum
+    finally:
+        process.kill()
+        process.wait()
+    assert len(git(repo, "worktree", "list").splitlines()) == 1
