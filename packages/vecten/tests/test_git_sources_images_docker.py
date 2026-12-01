@@ -82,7 +82,8 @@ def _build(release: Path, kind: str, image: str) -> subprocess.CompletedProcess:
     stack = release / ".vecten" / "stack"
     dockerfile = stack / "build" / f"{kind}.Dockerfile"
     text = dockerfile.read_text()
-    # The bundle names the published base image; this test builds on the one from this checkout.
+    # Without VECTEN_IMAGE_REGISTRY the bundle names the published base image; this test builds
+    # on the one from this checkout.
     dockerfile.write_text(
         text.replace(base_image(kind, PUBLISHED_REGISTRY), base_image(kind, REGISTRY))
     )

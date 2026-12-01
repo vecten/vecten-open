@@ -11,6 +11,9 @@ jobs:
 [%- if cloud == 'aws' %]
   # Reads vecten.toml only: before `vecten bootstrap` there is no role to assume, and the
   # workflow must still finish green.
+[%- elif cloud == 'azure' %]
+  # Reads vecten.toml only: before `vecten bootstrap` there is no identity to sign in as, and
+  # the workflow must still finish green.
 [%- else %]
   # Reads vecten.toml only: before `vecten bootstrap` there is no plan key to sign with, and
   # the workflow must still finish green.
@@ -32,7 +35,7 @@ jobs:
     if: needs.gate.outputs.bootstrapped == 'true'
     runs-on: [[ github_runner ]]
     permissions:
-[%- if cloud == 'aws' %]
+[%- if cloud in ('aws', 'azure') %]
       id-token: write
 [%- endif %]
       contents: read
@@ -55,6 +58,16 @@ jobs:
           aws-region: [[ region | tojson ]]
       # The plan role reads no deploy-scope secret, so a Snowflake root is planned on dispatch.
       - run: vecten deploy --env prod --plan-only --cloud-only --json
+[%- elif cloud == 'azure' %]
+      # A pull request's code runs in this job, so it declares no environment and signs in as
+      # the plan identity, never the deploy identity, with the job's OIDC token; GitHub hands a
+      # job without an environment only repository variables. The plan identity reads no Key
+      # Vault secret, so a Snowflake root is planned on dispatch.
+      - run: vecten deploy --env prod --plan-only --cloud-only --json
+        env:
+          AZURE_CLIENT_ID: ${{ vars.VECTEN_AZURE_PLAN_CLIENT_ID_PROD }}
+          AZURE_TENANT_ID: ${{ vars.VECTEN_AZURE_TENANT_ID_PROD }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.VECTEN_AZURE_SUBSCRIPTION_ID_PROD }}
 [%- else %]
       # A pull request's code runs in this job, so it declares no environment and signs with
       # the plan key, never the deploy key. Scaleway IAM offers no OIDC federation, so

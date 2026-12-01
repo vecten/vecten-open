@@ -35,6 +35,7 @@ module_ref = "v0.1.2"
 aws_provider = "6.69"
 snowflake_provider = "2.22"
 scaleway_provider = "2.87"
+azurerm_provider = "4.81"
 random_provider = "3.9"
 
 # Exact, because each release is downloaded by tag. The AWS module's user data installs them

@@ -20,6 +20,7 @@ from moto import mock_aws
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import LogTarget, Provider, scope_for, secret_id
 from vecten_shared.provider.aws import AwsRuntimeProvider
+from vecten_shared.provider.azure import AzureRuntimeProvider
 from vecten_shared.provider.local import LocalProvider
 from vecten_shared.provider.scaleway import ScalewayRuntimeProvider, scaleway_resource_name
 
@@ -93,7 +94,28 @@ def make_scaleway(root: Path, monkeypatch: pytest.MonkeyPatch) -> Made:
     return Made(ScalewayRuntimeProvider(root, "prod"), "prod", "MCP_IMPERSONATOR_PASSWORD")
 
 
-MAKERS = {"local": make_local, "aws": make_aws, "scaleway": make_scaleway}
+def make_azure(root: Path, monkeypatch: pytest.MonkeyPatch) -> Made:
+    fixtures.write_azure_project(root)
+    fakes = _load_azure_fakes()
+    store = fakes.FakeAzure().install(monkeypatch)
+    for scope in ("platform", "mcp", "deploy", "admin", "setup"):
+        store.vaults[f"{fixtures.AZURE_VAULT_PREFIX}-{scope}"] = {}
+    return Made(AzureRuntimeProvider(root, "prod"), "prod", "MCP_IMPERSONATOR_PASSWORD")
+
+
+def _load_azure_fakes():
+    name = "vecten_shared_tests_azure_fakes"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("azure_fakes.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+MAKERS = {"local": make_local, "aws": make_aws, "scaleway": make_scaleway, "azure": make_azure}
 
 
 @pytest.fixture(params=sorted(MAKERS))

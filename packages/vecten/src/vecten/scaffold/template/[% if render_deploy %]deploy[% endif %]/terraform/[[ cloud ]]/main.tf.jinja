@@ -10,6 +10,14 @@ terraform {
       version = "~> [[ terraform_scaleway_provider ]].0"
     }
   }
+[%- elif cloud == 'azure' %]
+
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> [[ terraform_azurerm_provider ]].0"
+    }
+  }
 [%- endif %]
 }
 [%- if cloud == 'aws' %]
@@ -33,6 +41,17 @@ provider "scaleway" {
   region     = var.region
   zone       = "${var.region}-1"
   project_id = var.project_id
+}
+[%- elif cloud == 'azure' %]
+
+# The subscription and tenant come from ARM_SUBSCRIPTION_ID and ARM_TENANT_ID, which `vecten
+# deploy` sets; the sign-in is `az` on the laptop and the job's OIDC token in CI. Bootstrap
+# registers the resource providers. The storage accounts take Entra ID tokens only, so the
+# provider must not reach for an account key.
+provider "azurerm" {
+  features {}
+  resource_provider_registrations = "none"
+  storage_use_azuread             = true
 }
 [%- endif %]
 
@@ -58,7 +77,7 @@ module "environment" {
   root_volume_size_gb     = var.root_volume_size_gb
   instance_type_overrides = var.instance_type_overrides
   database_public_cidrs   = var.database_public_cidrs
-[%- if cloud == 'aws' %]
+[%- if cloud in ('aws', 'azure') %]
   log_line_prefix         = var.log_line_prefix
 [%- endif %]
   destroying              = var.destroying
@@ -69,6 +88,18 @@ module "environment" {
   application_ids = var.application_ids
 
   operator_principal = var.operator_principal
+
+  state_admin_password_version     = var.state_admin_password_version
+  warehouse_admin_password_version = var.warehouse_admin_password_version
+[%- elif cloud == 'azure' %]
+
+  resource_group_name     = var.resource_group_name
+  vault_prefix            = var.vault_prefix
+  storage_account_name    = var.storage_account_name
+  dns_zone_resource_group = var.dns_zone_resource_group
+  blob_writer_role_id     = var.blob_writer_role_id
+
+  postgres_current_storage_gb = var.postgres_current_storage_gb
 
   state_admin_password_version     = var.state_admin_password_version
   warehouse_admin_password_version = var.warehouse_admin_password_version

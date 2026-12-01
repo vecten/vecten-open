@@ -2,6 +2,11 @@
 terraform {
 [%- if cloud == 'aws' %]
   backend "s3" {}
+[%- elif cloud == 'azure' %]
+  # The account takes Entra ID tokens only; it locks by leasing the state blob.
+  backend "azurerm" {
+    use_azuread_auth = true
+  }
 [%- else %]
   backend "s3" {
     region                      = "[[ region ]]"

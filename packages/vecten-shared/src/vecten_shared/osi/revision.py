@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from vecten_shared.osi.documents import document_sources
+from vecten_shared.storage import open_store
 
 BUILT_COMMIT = "dbt/built_commit"
 BUILD_FINISHED = "dbt/build_finished_at"
@@ -66,18 +67,5 @@ def _read_dbt_record(environ, name):
         path = Path(environ.get("VECTEN_ARTIFACT_DIR", "/opt/airflow/artifacts"))
         marker = path / name
         return marker.read_text() if marker.is_file() else None
-    if not url.startswith("s3://"):
-        raise ValueError("unsupported artifact location")
-    import boto3
-    from botocore.exceptions import ClientError
-
-    bucket, _, prefix = url[5:].partition("/")
-    key = "/".join(part for part in (prefix.strip("/"), name) if part)
-    try:
-        response = boto3.client("s3").get_object(Bucket=bucket, Key=key)
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
-            return None
-        raise
-    with response["Body"] as body:
-        return body.read().decode("utf-8")
+    data = open_store(url).get(name)
+    return None if data is None else data.decode("utf-8")

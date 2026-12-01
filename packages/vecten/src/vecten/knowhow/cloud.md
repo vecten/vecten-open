@@ -1,9 +1,9 @@
 # Setting up a cloud account
 
 Your platform needs a cloud provider to run on once it leaves your computer. Vecten
-Open supports two: AWS (Amazon Web Services) and Scaleway, a European provider. Pick
-the one you prefer; I will ask which one when it matters. Below are the steps for
-each. I will go through them with you, and you can stop and ask me at any point.
+Open supports three: AWS (Amazon Web Services), Scaleway, a European provider, and
+Microsoft Azure. Pick the one you prefer; I will ask which one when it matters. Below
+are the steps for each. I will go through them with you, and you can stop and ask me at any point.
 
 ## AWS
 
@@ -75,11 +75,50 @@ Before anything is created, I can show you an estimate of the monthly cost.
 
    It lists your projects, including the default one. If it does, the setup is done.
 
+## Azure
+
+### Create the account and enable billing
+
+1. Go to azure.microsoft.com and choose **Pay as you go**. Sign in with a Microsoft
+   account, or create one; as with AWS, a shared company address is better than a
+   personal one.
+2. Add a payment card and confirm your phone number. Azure bills the servers and
+   databases we create to it monthly.
+3. Azure puts everything you create in a subscription, the unit it bills. Signing up
+   creates one, and you hold the Owner role on it, which vecten needs to set the
+   platform up. A free-trial subscription caps spending and what it can run, so
+   upgrade it to pay-as-you-go before the first deploy.
+4. A new subscription runs at most 10 virtual processors per region. An environment takes
+   4 at the `small` and `medium` sizes, 6 at `large`, and 2 under the `minimal` profile, so
+   two environments usually fit; past 10, ask Azure for more on the portal's **Quotas**
+   page. I can check how much is used.
+5. vecten leaves anything already in the subscription alone: before the first deploy,
+   it creates two resource groups of its own for each environment.
+
+### Install the command-line tool and log in
+
+1. Install the Azure command-line tool, called `az`. On a Mac with Homebrew, run
+   `brew install azure-cli`; for other systems, follow the installer on Microsoft's
+   website. I can run this for you.
+2. Run `az login`. A browser window opens; sign in there. If your account sees more
+   than one subscription, pick the one for the platform, or later run
+   `az account set --subscription <name>`. The sign-in expires on its own, so no
+   long-lived key sits on your computer.
+3. Confirm that it worked by running:
+
+   ```
+   az account show --query "{name:name, id:id}" --output table
+   ```
+
+   It prints the subscription's name and ID. If it names the right subscription, the
+   setup is done.
+
 ## Region
 
 A region is the city or area where the cloud keeps your servers and data. Unless you
-tell me otherwise, I use Frankfurt for AWS and Paris for Scaleway, so your data stays
-in the European Union:
+tell me otherwise, I use Frankfurt for AWS and Azure and Paris for Scaleway, so your
+data stays in the European Union:
 
 - AWS: `eu-central-1`
 - Scaleway: `fr-par`
+- Azure: `germanywestcentral`

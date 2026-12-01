@@ -17,7 +17,8 @@ from .scaffold_matrix import MATRIX, label
 WORKFLOWS = ["terraform-plan.yml", "ship.yml", "terraform-apply.yml", "deploy-platform.yml"]
 AWS = [p for p in MATRIX if p.render_deploy and p.cloud == "aws"]
 SCALEWAY = [p for p in MATRIX if p.render_deploy and p.cloud == "scaleway"]
-DEPLOYED = AWS + SCALEWAY
+AZURE = [p for p in MATRIX if p.render_deploy and p.cloud == "azure"]
+DEPLOYED = AWS + SCALEWAY + AZURE
 CREDENTIALS_ACTION = "aws-actions/configure-aws-credentials"
 GITHUB_COMMENT_LIMIT = 65536
 LONG_LIVED_KEYS = (
@@ -380,10 +381,11 @@ def test_scaleway_ship_passes_the_deploy_key_by_name(render, params):
     }
 
 
-@pytest.mark.parametrize("params", AWS, ids=label)
-def test_an_aws_ship_passes_only_the_optional_git_secrets(render, params):
+@pytest.mark.parametrize("params", AWS + AZURE, ids=label)
+def test_an_oidc_ship_passes_only_the_optional_git_secrets(render, params):
     docs = render(params)
-    # AWS signs with OIDC, so the git credential is the only secret the ship job needs.
+    # AWS and Azure sign in with OIDC, so the git credential is the only secret the ship job
+    # needs.
     assert docs["ship.yml"]["jobs"]["ship"]["secrets"] == {
         name: secret_ref(name) for name in GIT_SECRETS
     }
@@ -407,9 +409,16 @@ def test_scaleway_keys_reach_only_the_vecten_step(render, raw, params):
                 assert "secrets." not in step["run"], (name, job_name)
 
 
+CLOUD_MARKERS = {
+    "aws": ("VECTEN_AWS", CREDENTIALS_ACTION),
+    "scaleway": ("SCW_", "scw"),
+    "azure": ("AZURE_", "azure/login"),
+}
+
+
 @pytest.mark.parametrize("params", DEPLOYED, ids=label)
 def test_each_cloud_renders_none_of_the_other_clouds_credentials(raw, params):
-    other = ("SCW_", "scw") if params.cloud == "aws" else ("VECTEN_AWS", CREDENTIALS_ACTION)
+    other = [m for cloud, marks in CLOUD_MARKERS.items() if cloud != params.cloud for m in marks]
     for name in WORKFLOWS:
         text = raw(params, name)
         for marker in other:
@@ -767,3 +776,77 @@ def test_project_ci_checks_local_declarations_without_fetching_git(renders, tmp_
     assert "requirements*.lock" in step["if"]
     assert '"$python" -m vecten.ci_declarations' in step["run"]
     assert "env" not in step
+
+
+# Azure: the job's OIDC token, exchanged for each Azure token, and no secret
+
+
+def azure_env(names: tuple[str, str, str]) -> dict[str, str]:
+    return {
+        f"AZURE_{key}": f"${{{{ vars.{name} }}}}"
+        for key, name in zip(("CLIENT_ID", "TENANT_ID", "SUBSCRIPTION_ID"), names, strict=True)
+    }
+
+
+@pytest.mark.parametrize("params", AZURE, ids=label)
+def test_azure_plan_job_signs_in_as_the_plan_identity_without_an_environment(render, params):
+    from vecten.deploy.azure.bootstrap import plan_variable_names
+
+    doc = render(params)["terraform-plan.yml"]
+    job = doc["jobs"]["plan"]
+    # A pull request's code runs here, so the job reads only repository variables.
+    assert "environment" not in job
+    step = vecten_step(job, "vecten deploy --env prod --plan-only --cloud-only --json")
+    assert step["env"] == azure_env(plan_variable_names("prod"))
+    assert permissions(doc, job) == {
+        "contents": "read",
+        "id-token": "write",
+        "pull-requests": "write",
+    }
+    assert set(triggers(doc)) == {"pull_request", "push"}
+
+
+@pytest.mark.parametrize("params", AZURE, ids=label)
+def test_azure_apply_and_ship_sign_in_as_the_environment_deploy_identity(render, params):
+    from vecten.deploy.azure.bootstrap import DEPLOY_VARIABLES
+
+    docs = render(params)
+    for name, job_name, command in SCALEWAY_JOBS[1:]:
+        doc = docs[name]
+        job = doc["jobs"][job_name]
+        # The deploy identity's federated credential names the environment, and the IDs are
+        # variables of it.
+        assert job["environment"] == "${{ inputs.environment }}", name
+        assert vecten_step(job, command)["env"] == {
+            **azure_env(DEPLOY_VARIABLES),
+            "GH_TOKEN": "${{ github.token }}",
+            "GIT_CREDENTIALS": GIT_CREDENTIALS_VALUE,
+            "COMMIT": "${{ inputs.commit }}",
+            "ENVIRONMENT": "${{ inputs.environment }}",
+        }, name
+        assert permissions(doc, job) == {
+            "contents": "read",
+            "id-token": "write",
+            "pull-requests": "read",
+            "statuses": "write",
+        }, name
+    # A reusable workflow's token is capped by the calling job's permissions.
+    caller = docs["ship.yml"]["jobs"]["ship"]
+    assert permissions(docs["ship.yml"], caller).get("id-token") == "write"
+
+
+@pytest.mark.parametrize("params", AZURE, ids=label)
+def test_azure_jobs_sign_in_without_a_login_step_or_a_secret(render, raw, params):
+    docs = render(params)
+    for name, doc in docs.items():
+        # vecten and Terraform each ask GitHub for a fresh token whenever Azure needs one, so
+        # a login step's token, which ages, has no use.
+        assert "azure/login" not in raw(params, name), name
+        for job_name, job in doc["jobs"].items():
+            for step in steps(job):
+                if step.get("id") == APP_TOKEN_STEP:
+                    continue
+                for value in (step.get("env") or {}).values():
+                    if "secrets." in value:
+                        assert value == GIT_CREDENTIALS_VALUE, (name, job_name, value)
+            assert credential_steps(job) == [], (name, job_name)
