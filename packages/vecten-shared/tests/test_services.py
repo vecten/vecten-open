@@ -183,6 +183,7 @@ def test_service_is_frozen():
     service = parse_service("acme-bot", "bot", BOT).service
     assert isinstance(service, Service)
     with pytest.raises(AttributeError):
+        # Service is frozen, so the write is a type error on purpose: its refusal is under test.
         service.port = 1  # ty: ignore[invalid-assignment]
 
 
