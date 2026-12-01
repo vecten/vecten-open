@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 from dataclasses import replace
 
 import pytest
@@ -207,6 +210,169 @@ def test_three_way_file_cases(tmp_path, case):
         assert merged["a.txt"] == "new first\n" + middle + "my last\n"
     else:
         assert conflicts == ["a.txt"]
+
+
+MERGE_IN_FRESH_PROCESS = """
+import json, sys
+from pathlib import Path
+from vecten.scaffold.merge import merge_snapshots
+args = json.load(sys.stdin)
+merged, conflicts = merge_snapshots(Path(args["work"]), args["old"], args["new"], args["current"])
+print(json.dumps({"merged": merged, "conflicts": conflicts}))
+"""
+MIDDLE = "".join(f"unchanged {n}\n" for n in range(10))
+
+
+def hostile_home(tmp_path, gitconfig="", ignore=""):
+    """A HOME whose Git config would change what the merge's repositories hold."""
+    home = tmp_path / "home"
+    (home / ".config" / "git").mkdir(parents=True)
+    (home / ".gitconfig").write_text(
+        "[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n"
+        "[gpg]\n\tprogram = /nonexistent/gpg\n" + gitconfig
+    )
+    (home / ".config" / "git" / "ignore").write_text(ignore)
+    return home
+
+
+def merge_in_fresh_process(tmp_path, home, old, new, current, extra_env=None):
+    # A fresh interpreter: copier's Git runs through plumbum, which copies os.environ once at
+    # import, so only a new process sees the HOME and variables given here.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), **(extra_env or {})}
+    work = tmp_path / "work"
+    work.mkdir()
+    request = {"work": str(work), "old": old, "new": new, "current": current}
+    result = subprocess.run(
+        [sys.executable, "-c", MERGE_IN_FRESH_PROCESS],
+        input=json.dumps(request),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    answer = json.loads(result.stdout)
+    return answer["merged"], answer["conflicts"]
+
+
+ENV_FILE_OLD = {".env.example": "A=1\n" + MIDDLE + "Z=1\n"}
+ENV_FILE_NEW = {".env.example": "A=2\n" + MIDDLE + "Z=1\n"}
+ENV_FILE_OWNER_EDIT = {".env.example": "A=3\n" + MIDDLE + "Z=1\n"}
+
+
+@pytest.mark.parametrize(
+    ("gitconfig", "ignore"),
+    [("", ".env*\n"), ("[core]\n\texcludesFile = {home}/excluded\n", "")],
+    ids=["xdg-ignore", "excludes-file"],
+)
+def test_an_upstream_change_to_a_globally_ignored_file_comes_through(tmp_path, gitconfig, ignore):
+    home = hostile_home(tmp_path, gitconfig.format(home=tmp_path / "home"), ignore)
+    (home / "excluded").write_text(".env*\n")
+    merged, conflicts = merge_in_fresh_process(
+        tmp_path, home, ENV_FILE_OLD, ENV_FILE_NEW, ENV_FILE_OLD.copy()
+    )
+    assert (merged, conflicts) == (ENV_FILE_NEW, [])
+
+
+@pytest.mark.parametrize(
+    ("gitconfig", "ignore"),
+    [("", ".env*\n"), ("[core]\n\texcludesFile = {home}/excluded\n", "")],
+    ids=["xdg-ignore", "excludes-file"],
+)
+def test_an_owner_edit_of_a_globally_ignored_file_is_a_conflict_not_overwritten(
+    tmp_path, gitconfig, ignore
+):
+    home = hostile_home(tmp_path, gitconfig.format(home=tmp_path / "home"), ignore)
+    (home / "excluded").write_text(".env*\n")
+    merged, conflicts = merge_in_fresh_process(
+        tmp_path, home, ENV_FILE_OLD, ENV_FILE_NEW, ENV_FILE_OWNER_EDIT
+    )
+    assert conflicts == [".env.example"]
+    assert "A=3" in merged[".env.example"]
+
+
+def test_a_global_hook_does_not_reach_the_merge(tmp_path):
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for name in ("pre-commit", "post-commit", "post-checkout"):
+        hook = hooks / name
+        hook.write_text('#!/bin/sh\nfor f in $(git ls-files); do echo hooked >> "$f"; done\n')
+        hook.chmod(0o755)
+    home = hostile_home(tmp_path, f"[core]\n\thooksPath = {hooks}\n")
+    old = {"a.txt": "first\n" + MIDDLE + "last\n"}
+    new = {"a.txt": "new first\n" + MIDDLE + "last\n"}
+    merged, conflicts = merge_in_fresh_process(tmp_path, home, old, new, old.copy())
+    assert (merged, conflicts) == (new, [])
+
+
+def test_global_whitespace_fixing_keeps_the_owners_trailing_spaces(tmp_path):
+    home = hostile_home(
+        tmp_path, "[apply]\n\twhitespace = fix\n[core]\n\twhitespace = trailing-space\n"
+    )
+    old = {"a.txt": "first\n" + MIDDLE + "last\n"}
+    new = {"a.txt": "new first\n" + MIDDLE + "last\n"}
+    current = {"a.txt": "first\n" + MIDDLE + "last   \n"}
+    merged, conflicts = merge_in_fresh_process(tmp_path, home, old, new, current)
+    assert (merged, conflicts) == ({"a.txt": "new first\n" + MIDDLE + "last   \n"}, [])
+
+
+def test_git_variables_in_the_callers_environment_do_not_reach_the_merge(tmp_path):
+    home = hostile_home(tmp_path)
+    (tmp_path / "excluded").write_text(".env*\n")
+    leaked = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.excludesFile",
+        "GIT_CONFIG_VALUE_0": str(tmp_path / "excluded"),
+    }
+    merged, conflicts = merge_in_fresh_process(
+        tmp_path, home, ENV_FILE_OLD, ENV_FILE_NEW, ENV_FILE_OLD.copy(), leaked
+    )
+    assert (merged, conflicts) == (ENV_FILE_NEW, [])
+
+
+def test_the_merge_environment_keeps_no_git_variable_of_the_callers():
+    from vecten.scaffold.merge import ISOLATED_GIT_ENV, isolated_git_env
+
+    env = isolated_git_env({"PATH": "/bin", "GIT_DIR": "/elsewhere", "GIT_CONFIG_PARAMETERS": "x"})
+    assert env == {"PATH": "/bin", **ISOLATED_GIT_ENV}
+
+
+def test_copiers_git_environment_is_isolated_then_restored():
+    from plumbum import local
+
+    from vecten.scaffold.merge import isolated_copier_git
+
+    # plumbum's own context: on exit it swaps in its saved copy, which a monkeypatch of the
+    # dict it replaced would never restore.
+    with local.env(GIT_DIR="/elsewhere"):
+        with isolated_copier_git():
+            assert "GIT_DIR" not in local.env
+            assert local.env["GIT_CONFIG_KEY_0"] == "core.excludesFile"
+        assert local.env["GIT_DIR"] == "/elsewhere" and "GIT_CONFIG_KEY_0" not in local.env
+    assert "GIT_DIR" not in local.env
+
+
+def test_a_git_too_old_to_isolate_the_merge_is_refused_by_name(tmp_path, monkeypatch):
+    from vecten.scaffold.merge import merge_snapshots
+    from vecten_shared.output import Failure
+
+    fake = tmp_path / "bin" / "git"
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\necho 'git version 2.30.9'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(Failure, match=r"needs Git 2\.31 or later, found 'git version 2\.30\.9'"):
+        merge_snapshots(tmp_path, {}, {}, {})
+
+
+def test_the_template_snapshot_keeps_files_its_own_gitignore_names(tmp_path):
+    from vecten.scaffold.merge import merge_snapshots
+
+    old = {".gitignore": "*.local\n", "settings.local": "a\n"}
+    new = {".gitignore": "*.local\n", "settings.local": "b\n"}
+    merged, conflicts = merge_snapshots(tmp_path, old, new, old.copy())
+    assert (merged, conflicts) == (new, [])
 
 
 def test_init_deploy_bad_pristine_config_changes_nothing(invoke, tmp_path, monkeypatch):
