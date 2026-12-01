@@ -25,6 +25,10 @@ dependencies = [
     "pyyaml>=6.0,<7",
     "sqlglot>=30.22,<30.23",
     "boto3>=1.43,<1.44",
+    "azure-core>=1.41,<2",
+    "azure-identity>=1.25,<2",
+    "azure-keyvault-secrets>=4.11,<5",
+    "azure-storage-blob>=12.30,<13",
     "certifi>=2024.2.2",
 ]
 

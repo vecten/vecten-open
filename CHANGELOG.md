@@ -9,6 +9,28 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - Each release gets a GitHub Release page with its changelog section, the install command and
   the image references. Release candidates get none.
+- The runtime packages run on Azure: secrets come from Key Vault, one vault per secret scope,
+  and the dbt artifacts and the built commit go through an object store that speaks Azure
+  Blob Storage as well as S3. Deploying to Azure is still to come in this release.
+- `vecten bootstrap` prepares an Azure environment: its resource groups, state and backups
+  storage accounts, one Key Vault per secret scope, a data-only blob writer role, and the
+  `deploy` and `plan` managed identities, which GitHub Actions signs in as through federated
+  credentials; GitHub gets variables only, no Azure secret.
+- The Azure control plane plans and applies `terraform/azure` with the names bootstrap recorded,
+  keeps the outputs in the state account, sets each Postgres server's admin password from its
+  Key Vault secret after every apply, and lets `user add-admin` in over the opt-in public
+  endpoint with the server's name verified. In CI it signs in with a fresh GitHub token for
+  each Azure token, so a run longer than an hour keeps its access.
+- The VM agent runs on Azure: it signs with the host's managed identity for Key Vault and Blob
+  Storage, keeps service containers off the instance metadata service and Azure's host
+  endpoint, sends Airflow's task logs to Blob Storage, and `apply.py dump` streams `pg_dump` of
+  every database into a backups container for the final snapshot on destroy.
+- `vecten ship` and `deploy` reach Azure hosts through managed Run Command, with the agent's
+  whole output read from Blob Storage; a lease holds each host for one ship or dump at a time,
+  through its health check and any rollback. `destroy` on Azure takes
+  its final snapshot as a `pg_dump` of every database into the backups account, which outlives
+  the environment, through a write-only link per dump, with each server's roles beside them;
+  restore the roles with `psql`, then the databases with `pg_restore`.
 - A Terraform root for Azure, `terraform/azure`: VMs with their own managed identities, Postgres
   Flexible Servers behind private endpoints with an opt-in public endpoint, a Blob container
   with per-host prefix rules, and DNS records in Azure DNS. Deploying to Azure is still to come
