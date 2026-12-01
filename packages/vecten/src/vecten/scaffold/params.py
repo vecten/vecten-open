@@ -21,9 +21,13 @@ from vecten_shared.config import (
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.versions import VERSIONS
 
-DEFAULT_REGION: dict[str, str] = {"aws": "eu-central-1", "scaleway": "fr-par"}
+DEFAULT_REGION: dict[str, str] = {
+    "aws": "eu-central-1",
+    "scaleway": "fr-par",
+    "azure": "germanywestcentral",
+}
 ALLOWED = {
-    "cloud": ("aws", "scaleway"),
+    "cloud": ("aws", "scaleway", "azure"),
     "warehouse": ("postgres", "snowflake"),
     "components": ("platform", "mcp"),
     "profile": ("standard", "minimal"),
@@ -125,6 +129,7 @@ class ScaffoldParams(BaseModel):
             "terraform_engine": VERSIONS.terraform,
             "terraform_snowflake_provider": VERSIONS.terraform_snowflake_provider,
             "terraform_scaleway_provider": VERSIONS.terraform_scaleway_provider,
+            "terraform_azurerm_provider": VERSIONS.terraform_azurerm_provider,
             "github_runner": VERSIONS.github_runner,
             "ruff_version": VERSIONS.ruff,
             **{f"action_{name}": uses for name, uses in VERSIONS.github_actions.items()},

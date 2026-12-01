@@ -8,7 +8,8 @@ A project that builds its own warehouse chooses one at the intake (`vecten answe
 postgres` or `snowflake`), and the choice holds for the project's life.
 
 - **Postgres** is the default and the shortest path: `vecten deploy` creates a managed instance
-  in your cloud account (RDS on AWS, Managed Database for PostgreSQL on Scaleway), the laptop
+  in your cloud account (RDS on AWS, Managed Database for PostgreSQL on Scaleway, Azure Database for
+  PostgreSQL flexible server on Azure), the laptop
   stack runs the same engine in Docker, and every component, the MCP included, works on the
   laptop and deployed alike. Each person who asks questions through the MCP gets a Postgres role
   of their own, and every query runs as that role.
@@ -28,8 +29,9 @@ The [MCP identity and access](mcp-identity.md) page has the identity model for b
 the MCP at `https://mcp.localhost:8443`, and a Postgres container that keeps its data between
 runs until `vecten down --volumes` removes it. Everything the laptop stack needs lives in the
 project's `.env`, which the CLI writes with mode 0600 and never commits. A deployed environment
-runs the same images on your cloud with the managed database; [Deploying to AWS](deploy-aws.md)
-and [Deploying to Scaleway](deploy-scaleway.md) say what it is made of.
+runs the same images on your cloud with the managed database; [Deploying to AWS](deploy-aws.md),
+[Deploying to Scaleway](deploy-scaleway.md) and [Deploying to Azure](deploy-azure.md) say what
+it is made of.
 
 ## Bringing your own warehouse
 
@@ -114,7 +116,7 @@ package's own dependencies are resolved from the version ranges that package dec
 
 A deployed host installs the packages on every dbt DAG run. It needs outbound HTTPS to
 `hub.getdbt.com`, and for git packages to `github.com` and `codeload.github.com`, and the
-Airflow image needs `git`, which it has. The AWS and Scaleway modules allow all outbound traffic
+Airflow image needs `git`, which it has. The AWS, Scaleway and Azure modules allow all outbound traffic
 from the hosts, so nothing needs configuring. If the hub or GitHub cannot be reached, the
 `deps` task fails, the build does not run, and `vecten issues --env <env>` lists the failure.
 

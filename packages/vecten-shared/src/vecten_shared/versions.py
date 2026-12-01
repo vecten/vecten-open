@@ -39,6 +39,7 @@ class Versions:
     terraform_aws_provider: str
     terraform_snowflake_provider: str
     terraform_scaleway_provider: str
+    terraform_azurerm_provider: str
     terraform_random_provider: str
     docker_compose_plugin: str
     docker_buildx_plugin: str
@@ -84,6 +85,7 @@ def _load() -> Versions:
         terraform_aws_provider=raw["terraform"]["aws_provider"],
         terraform_snowflake_provider=raw["terraform"]["snowflake_provider"],
         terraform_scaleway_provider=raw["terraform"]["scaleway_provider"],
+        terraform_azurerm_provider=raw["terraform"]["azurerm_provider"],
         terraform_random_provider=raw["terraform"]["random_provider"],
         docker_compose_plugin=raw["tools"]["docker_compose_plugin"],
         docker_buildx_plugin=raw["tools"]["docker_buildx_plugin"],

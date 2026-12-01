@@ -433,3 +433,22 @@ def test_the_scaleway_message_says_a_deploy_hands_the_vms_their_new_keys():
     message = " ".join(_bootstrap_message(data).split())
     assert "the old keys of platform, mcp stay until each host acknowledges its new key" in message
     assert "run `vecten deploy --env prod` to hand the hosts their new keys" in message
+
+
+def test_the_azure_message_names_the_two_identities():
+    from vecten.cli.commands.deploy import _bootstrap_message
+
+    data = {
+        "env": "prod",
+        "state_bucket": "vtsexample0001",
+        "deploy_identity": "vecten-acme-prod-deploy",
+        "plan_identity": "vecten-acme-prod-plan",
+        "created": ["group vecten-acme-prod-0a1b2c"],
+        "environment_variables": ["VECTEN_AZURE_CLIENT_ID", "VECTEN_AZURE_TENANT_ID"],
+        "repository_variables": ["VECTEN_AZURE_PLAN_CLIENT_ID_PROD"],
+        "environment_branch_policy": "default-branch",
+        "repository": "acme/data",
+    }
+    message = " ".join(_bootstrap_message(data).split())
+    assert "deploy identity vecten-acme-prod-deploy, plan identity vecten-acme-prod-plan" in message
+    assert "VECTEN_AZURE_CLIENT_ID" in message and "VECTEN_AZURE_PLAN_CLIENT_ID_PROD" in message

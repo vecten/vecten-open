@@ -29,7 +29,8 @@ def test_an_unknown_cloud_is_a_config_error_listing_the_supported_ones(tmp_path)
     assert caught.value.code == ExitCode.CONFIG
     assert "'gcp'" in caught.value.message
     assert "'aws'" in caught.value.message and "'scaleway'" in caught.value.message
-    assert SUPPORTED_CLOUDS == ("aws", "scaleway")
+    assert "'azure'" in caught.value.message
+    assert SUPPORTED_CLOUDS == ("aws", "scaleway", "azure")
 
 
 def test_scaleway_gets_a_scaleway_provider_satisfying_the_protocol(tmp_path):

@@ -126,3 +126,18 @@ def test_command_module_imports_cleanly_in_a_fresh_process():
     )
     assert proc.returncode == 0
     assert proc.stderr == ""
+
+
+def test_importing_the_cli_does_not_import_an_azure_sdk():
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, vecten.cli.app; "
+            "print(sorted(m for m in sys.modules if m == 'azure' or m.startswith('azure.')))",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "[]"

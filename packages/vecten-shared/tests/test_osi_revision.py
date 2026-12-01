@@ -74,3 +74,33 @@ def test_built_relations_are_read_while_no_later_build_finished(tmp_path):
 def test_built_relations_a_later_or_unrecorded_finish_may_postdate_are_not_read(tmp_path, finished):
     record(tmp_path, "2026-11-17T09:00:00+00:00", finished)
     assert read_built_relations({"VECTEN_ARTIFACT_DIR": str(tmp_path)}) is None
+
+
+def _azure_fakes():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    name = "vecten_shared_tests_azure_fakes"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("azure_fakes.py")
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def test_built_commit_is_read_from_the_azure_container(monkeypatch):
+    fake = _azure_fakes().FakeAzure().install(monkeypatch)
+    environ = {"VECTEN_ARTIFACT_URL": "az://acct/env/platform/"}
+    fake.container("acct", "env")
+    assert read_built_commit(environ) is None
+    fake.container("acct", "env")["platform/dbt/built_commit"] = b"a3f9c2e\n"
+    assert read_built_commit(environ) == "a3f9c2e\n"
+
+
+def test_an_unknown_artifact_scheme_is_refused():
+    with pytest.raises(ValueError):
+        read_built_commit({"VECTEN_ARTIFACT_URL": "gs://b/platform/"})

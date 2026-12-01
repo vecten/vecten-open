@@ -44,6 +44,7 @@ PUBLIC_DOCS = {
     "docs/connectors.md",
     "docs/deploy-aws.md",
     "docs/deploy-scaleway.md",
+    "docs/deploy-azure.md",
     "docs/mcp.md",
     "docs/orchestration.md",
     "docs/warehouse.md",

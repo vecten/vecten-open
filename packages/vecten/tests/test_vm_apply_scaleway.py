@@ -542,7 +542,7 @@ def test_host_keys_carry_the_cloud_contract():
     agent = load_agent()
     for key in ("cloud", "region", "project_id", "bucket", "secret_prefix", "plugin_dir"):
         assert key in agent.HOST_KEYS
-    assert agent.PLUGIN_DIRS == {
+    assert {cloud: agent.PLUGIN_DIRS[cloud] for cloud in ("aws", "scaleway")} == {
         "aws": "/usr/libexec/docker/cli-plugins",
         "scaleway": "/usr/local/lib/docker/cli-plugins",
     }
