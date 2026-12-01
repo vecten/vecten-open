@@ -63,6 +63,13 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - An extension tool that asks the client for input keeps its request; definition notices wait
   for an ordinary result instead of being marked delivered and lost.
 
+### Fixed
+
+- `vecten update` no longer depends on your own Git setup. With tag signing on it failed. With a
+  global ignore matching a template file (such as `.env*`), global hooks or whitespace fixing,
+  it could drop an upstream change or alter files without reporting a conflict. It now needs
+  Git 2.31 or later.
+
 ## [0.1.2] - 2026-11-26
 
 ### Added

@@ -77,6 +77,14 @@
         "lineCount": 1
       }
     ],
+    "packages/vecten/src/vecten/scaffold/merge.py": [
+      {
+        "rule": "deprecated",
+        "startColumn": 1,
+        "endColumn": 15,
+        "lineCount": 1
+      }
+    ],
     "packages/vecten/tests/azure_arm_fake.py": [
       {
         "rule": "incompatible-method-override",
