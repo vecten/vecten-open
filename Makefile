@@ -16,20 +16,18 @@ PREFLIGHT_LOGS := $(SCRATCH_DIR)/preflight
 BASE =
 MARKER = docker or network
 TESTS =
-WORKFLOWS = .github/workflows
 BROWSERS =
 # The recipe names this, not MAKE itself: a recipe line naming MAKE runs even under make -n,
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync lint format comments wheels versions test e2e terraform browser images plugin workflows preflight hooks
+.PHONY: help setup sync lint format comments wheels versions test e2e terraform browser images plugin preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-setup: ## One-time setup: packages, the pre-commit hook, a tool check (BROWSERS=1 adds Playwright's browsers)
+setup: hooks ## One-time setup: packages, the pre-commit hook, a tool check (BROWSERS=1 adds Playwright's browsers)
 	uv sync --locked --all-packages --quiet
-	git config --local core.hooksPath .githooks
 	$(if $(BROWSERS),uv run --group browser playwright install chromium webkit)
 	@uv run --no-project python scripts/check_tools.py
 
@@ -80,13 +78,22 @@ images: ## Build the base images locally
 plugin: ## Render the plugin and docs/agent-guide.md from the skills
 	uv run vecten dev render-plugin --repo .
 
-# Not a preflight step yet: CI audits only the workflows whose findings are fixed, and the
-# default here covers them all.
-workflows: ## Security audit of GitHub workflows with zizmor (make workflows WORKFLOWS=<paths>)
-	uv run zizmor $(WORKFLOWS)
-
-hooks: ## Enable the repository's pre-commit hook in this clone
-	git config --local core.hooksPath .githooks
+# Setting core.hooksPath would silently stop a developer's own hooks (a global hooksPath, or
+# hooks in .git/hooks) from running, so with either present it only prints what to add.
+hooks: ## Enable the repository's pre-commit hook, unless this clone already runs other hooks
+	@set -euo pipefail; \
+	current=$$(git config core.hooksPath || true); \
+	default_dir=$$(git rev-parse --git-path hooks); \
+	existing=$$(find "$$default_dir" -type f ! -name '*.sample' 2>/dev/null | head -n 1 || true); \
+	if [ "$$current" = .githooks ]; then \
+	  echo "pre-commit hook already enabled (core.hooksPath=.githooks)"; \
+	elif [ -n "$$current" ] || [ -n "$$existing" ]; then \
+	  echo "Not enabled: this clone already runs hooks from $${current:-$$default_dir}." >&2; \
+	  echo "Add this line to your pre-commit hook instead: uv run --locked windbag check --staged" >&2; \
+	else \
+	  git config --local core.hooksPath .githooks; \
+	  echo "pre-commit hook enabled (core.hooksPath=.githooks)"; \
+	fi
 
 preflight: ## CI's lint and unit jobs, before a push: one line per step, failing logs, a summary
 	@MAKE='$(PREFLIGHT_MAKE)' uv run --no-project python scripts/preflight.py --log-dir '$(PREFLIGHT_LOGS)'
