@@ -240,3 +240,21 @@ class FakeSecretManager:
         chosen = found[(page - 1) * size : page * size]
         shown = [{k: v for k, v in s.items() if k != "versions"} for s in chosen]
         return self._json(200, {"secrets": shown, "total_count": len(found)})
+
+
+AZURE_REGION = "germanywestcentral"
+AZURE_VAULT_PREFIX = "kv0123456789ab"
+AZURE_BUCKET = "az://st0123456789ab/env"
+
+
+def azure_outputs() -> dict:
+    outputs = copy.deepcopy(STANDARD_OUTPUTS)
+    outputs["region"] = AZURE_REGION
+    outputs["bucket"] = AZURE_BUCKET
+    outputs["secret_prefix"] = AZURE_VAULT_PREFIX
+    return outputs
+
+
+def write_azure_project(root: Path, outputs: dict | None = None) -> None:
+    write_config(root)
+    write_outputs(root, azure_outputs() if outputs is None else outputs)

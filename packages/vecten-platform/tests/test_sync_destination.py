@@ -62,6 +62,7 @@ def test_non_password_auth_is_refused():
 
 
 def test_unknown_warehouse_kind_is_refused():
+    # The kind is outside the declared Literal on purpose: the refusal is under test.
     spec = ConnectionSpec(kind="bigquery", database="dw", role="loader", auth="password")  # ty: ignore[invalid-argument-type]
     with pytest.raises(Failure) as exc:
         build_destination(spec, "pw")

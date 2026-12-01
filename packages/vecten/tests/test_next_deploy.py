@@ -35,7 +35,7 @@ CLOUD_Q = ANSWER_KEYS["cloud"].question
 DOMAIN_Q = ANSWER_KEYS["domain"].question
 GITHUB_Q = ANSWER_KEYS["github_repository"].question
 NO_ACCOUNT = "Answer none if you do not have one yet."
-CLOUDS = ("aws", "scaleway", "none")
+CLOUDS = ("aws", "scaleway", "azure", "none")
 CLOUD = Item("ask", CLOUD_Q, CLOUD_Q, answer_keys=("cloud",), allowed=CLOUDS)
 DOMAIN = Item("ask", DOMAIN_Q, f"{DOMAIN_Q} {NO_ACCOUNT}", answer_keys=("domain", "dns_zone"))
 GITHUB = Item("ask", GITHUB_Q, f"{GITHUB_Q} {NO_ACCOUNT}", answer_keys=("github_repository",))
@@ -169,7 +169,7 @@ def test_cloud_none_carries_estimate_and_guide(local_only):
             CLOUD_Q,
             CLOUD_Q,
             answer_keys=("cloud",),
-            allowed=("aws", "scaleway", "none"),
+            allowed=CLOUDS,
             show_first=(estimate, "vecten guide cloud"),
         )
     ]

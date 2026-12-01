@@ -21,13 +21,17 @@ jobs:
 [%- if cloud == 'aws' %]
     # The deploy role trusts only jobs that declare the environment it was bootstrapped for.
     environment: ${{ inputs.environment }}
+[%- elif cloud == 'azure' %]
+    # The deploy identity trusts only jobs that declare the environment it was bootstrapped
+    # for, and its IDs are variables of that environment.
+    environment: ${{ inputs.environment }}
 [%- else %]
     # The deploy key is an environment secret, which GitHub hands only to jobs that declare
     # the environment.
     environment: ${{ inputs.environment }}
 [%- endif %]
     permissions:
-[%- if cloud == 'aws' %]
+[%- if cloud in ('aws', 'azure') %]
       id-token: write
 [%- endif %]
       contents: read
@@ -101,7 +105,11 @@ jobs:
           # token for another host can serve one project.
           GIT_CREDENTIALS: ${{ format('{0} {1}', steps.git-app-token.outputs.token && format('https://x-access-token:{0}@github.com', steps.git-app-token.outputs.token) || '', secrets.VECTEN_GIT_CREDENTIALS) }}
           COMMIT: ${{ inputs.commit }}
-[%- if cloud != 'aws' %]
+[%- if cloud == 'scaleway' %]
           SCW_ACCESS_KEY: ${{ secrets.VECTEN_SCW_ACCESS_KEY }}
           SCW_SECRET_KEY: ${{ secrets.VECTEN_SCW_SECRET_KEY }}
+[%- elif cloud == 'azure' %]
+          AZURE_CLIENT_ID: ${{ vars.VECTEN_AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.VECTEN_AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.VECTEN_AZURE_SUBSCRIPTION_ID }}
 [%- endif %]

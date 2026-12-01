@@ -167,6 +167,7 @@ def test_copier_data_has_only_scaffold_parameters_and_derived():
         "terraform_engine",
         "terraform_snowflake_provider",
         "terraform_scaleway_provider",
+        "terraform_azurerm_provider",
         "github_runner",
         "ruff_version",
         "action_checkout",

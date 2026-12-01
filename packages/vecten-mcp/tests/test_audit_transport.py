@@ -8,8 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mcp.types import CallToolResult, TextContent
-from mcp_types import InputRequiredResult
+from mcp.types import CallToolResult, InputRequiredResult, TextContent
 
 from vecten_mcp import tools as builtin_tools
 from vecten_mcp.access import AccessService

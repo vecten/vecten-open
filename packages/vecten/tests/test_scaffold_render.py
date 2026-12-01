@@ -92,6 +92,10 @@ def test_render_layout(tmp_path, params):
     aws_deploy = params.render_deploy and params.cloud == "aws"
     assert ("## AWS deployment" in runbook) is aws_deploy
     assert ("aws " in runbook) is aws_deploy
+    azure_deploy = params.render_deploy and params.cloud == "azure"
+    assert ("## Azure deployment" in runbook) is azure_deploy
+    assert ("VECTEN_AZURE_CLIENT_ID" in runbook) is azure_deploy
+    assert ("az postgres flexible-server" in runbook) is azure_deploy
     assert ("### Protect the deploy environment" in runbook) is params.render_deploy
     assert ("### One queue per environment" in runbook) is params.render_deploy
     served = "the MCP reads only the `core` and `marts` schemas" in runbook
@@ -137,7 +141,7 @@ def test_render_layout(tmp_path, params):
         and params.profile == "standard"
     )
     flat = " ".join(runbook.split())
-    assert ("restore `state` as well, from the final snapshot" in flat) is restore_state
+    assert ("restore `state` as well, from the final" in flat) is restore_state
     if aws_deploy and managed_warehouse:
         # The log prefix lives on the instance holding warehouse: `state` under minimal.
         holder = "state" if params.profile == "minimal" else "warehouse"
@@ -380,7 +384,9 @@ def test_snowflake_root_takes_the_provider_from_the_environment_and_names_by_var
     ):
         assert re.search(rf"^\s*{name}\s*=\s*var\.{name}\s*$", main, re.M), name
         assert f'variable "{name}"' in (root / "variables.tf").read_text(), name
-    assert 'backend "s3"' in (root / "backend.tf").read_text()
+    # The Snowflake root keeps its state beside the cloud root's, in the same backend.
+    backend = 'backend "azurerm"' if params.cloud == "azure" else 'backend "s3"'
+    assert backend in (root / "backend.tf").read_text()
 
 
 @pytest.mark.parametrize("params", [p for p in MATRIX if p.render_deploy], ids=label)
@@ -438,6 +444,16 @@ def test_workflows_have_no_long_lived_key_and_apply_only_on_dispatch(tmp_path, p
             assert triggers["push"]["branches"] == ["main"]
         if name == "terraform-plan.yml":
             assert "pull_request" in triggers and "push" in triggers
+
+
+@pytest.mark.parametrize("params", DEPLOY_SAMPLE, ids=label)
+def test_workflows_leave_the_image_registry_override_unset(tmp_path, params):
+    # Hosts pull base images without signing in, so only a pre-release check, whose registry
+    # allows anonymous pulls, adds the override to a ship job.
+    target = tmp_path / "proj"
+    render_project(target, params)
+    for path in (target / ".github" / "workflows").glob("*.yml"):
+        assert "VECTEN_IMAGE_REGISTRY" not in path.read_text(), path.name
 
 
 def test_region_with_a_quote_keeps_workflows_valid_yaml(tmp_path):
@@ -851,3 +867,66 @@ def test_the_runbook_states_that_fixed_names_hold_an_account_alone(tmp_path):
     assert "One environment per Snowflake account" in section
     assert "`VECTEN_PROVISIONER`" in section and "`ANALYST`" in section
     assert "_<BASE>_<ENV>" not in section
+
+
+def _azure_final_dumps(params) -> dict[str, str]:
+    """Database -> the final dump `final_dumps` writes, from the instances the module makes."""
+    managed = "platform" in params.components and params.warehouse == "postgres"
+    on_state = [
+        db
+        for db, wanted in (("airflow", "platform"), ("mcp_state", "mcp"))
+        if wanted in params.components
+    ]
+    dumps = {db: f"state-{db}.dump" for db in on_state}
+    if managed:
+        server = "state" if params.profile == "minimal" else "warehouse"
+        dumps["warehouse"] = f"{server}-warehouse.dump"
+    return dumps
+
+
+@pytest.mark.parametrize(
+    "params", [p for p in MATRIX if p.render_deploy and p.cloud == "azure"], ids=label
+)
+def test_azure_runbook_restores_every_database_the_final_dump_holds(tmp_path, params):
+    target = tmp_path / "proj"
+    render_project(target, params)
+    runbook = (target / "docs" / "runbook.md").read_text()
+    section = runbook[
+        runbook.index("## Azure deployment") : runbook.index("### One queue per environment")
+    ]
+    assert "### Restore the databases" in section
+    for database, dump in _azure_final_dumps(params).items():
+        assert f"<final>/{dump}" in section, (database, dump)
+        assert f"| `{database}` |" in section, database
+    if params.profile == "minimal":
+        assert "warehouse-warehouse.dump" not in section and "warehouse-roles.sql" not in section
+    assert ("two passes" in section) is ("mcp" in params.components)
+    # A restore runs with the VMs stopped, and reads only the entries its roles own: a whole
+    # dump carries Azure's grants on pg_catalog, which vecten_admin may not repeat.
+    assert "az vm deallocate --resource-group <group> --name <vm>" in section
+    restores = [line for line in section.splitlines() if line.strip().startswith("pg_restore --")]
+    assert restores and all(" -L " in line for line in restores), restores
+    if "mcp" in params.components:
+        assert "grep ' mcp_state_maintenance$'" in section
+    # The deploy's grant helpers name its schemas' ids; the MCP refuses to start beside them.
+    drops_helpers = 'DROP SCHEMA IF EXISTS vecten_access CASCADE"' in section
+    with_helpers = {"platform", "mcp"} <= set(params.components) and params.warehouse == "postgres"
+    assert drops_helpers is with_helpers, params
+    # Each server's roles replay as the login its paragraph names: `provisioner` on the server
+    # holding a warehouse the MCP manages roles in, the admin elsewhere.
+    managed = "platform" in params.components and params.warehouse == "postgres"
+    servers = ["state", "warehouse"] if managed and params.profile == "standard" else ["state"]
+    warehouse_server = "state" if params.profile == "minimal" else "warehouse"
+    replays = [line.strip() for line in section.splitlines() if line.strip().startswith("psql -f")]
+    expected = []
+    for server in servers:
+        mcp_manages = "mcp" in params.components and managed and server == warehouse_server
+        # `provisioner` holds CONNECT on `warehouse` alone; the setup SQL revokes `postgres`.
+        login, database = (
+            ("provisioner", "warehouse") if mcp_manages else ("vecten_admin", "postgres")
+        )
+        expected.append(
+            f'psql -f {server}-roles.sql "host=<{server} server>.postgres.database.azure.com '
+            f'dbname={database} user={login} sslmode=verify-full sslrootcert=system"'
+        )
+    assert replays == expected

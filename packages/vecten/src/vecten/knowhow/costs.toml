@@ -39,3 +39,25 @@ small = 39      # DB-PLAY2-NANO, 50 GB sbs_5k: 31.54 + 4.97 EUR
 
 [scaleway.fixed]
 storage_dns = 7  # DNS zone about 5 EUR, Object Storage and Secret Manager versions about 1 EUR each
+
+# Azure retail prices in USD from the Azure Retail Prices API (germanywestcentral, Linux,
+# pay-as-you-go, 730 hours a month); the private endpoint each server sits behind is Private
+# Link's list price of 0.01 USD an hour. Backups, egress and the final dumps are left out.
+[azure]
+gathered_on = 2026-11-30
+
+[azure.vm]
+small = 77      # Standard_D2als_v6, 2 vCPU 4 GB: 70.96, static public IP 3.65, 32 GB Standard SSD 2.40
+medium = 86     # Standard_D2as_v6, 2 vCPU 8 GB: 80.30 + 3.65 + 2.40
+large = 167     # Standard_D4as_v6, 4 vCPU 16 GB: 160.60 + 3.65 + 2.40
+minimal = 86    # one Standard_D2as_v6, the 8 GB floor
+
+# The minimal profile's one server takes the tier's warehouse class, so no postgres_minimal.
+[azure.postgres]
+state = 70      # B_Standard_B2s, 32 GB: 58.11 + 4.38, private endpoint 7.30
+small = 74      # B_Standard_B2s, 64 GB: 58.11 + 8.77 + 7.30
+medium = 197    # GP_Standard_D2ds_v5, 256 GB: 154.76 + 35.07 + 7.30
+large = 387     # GP_Standard_D4ds_v5, 512 GB: 309.52 + 70.14 + 7.30
+
+[azure.fixed]
+storage_dns = 2  # DNS zone and the servers' private DNS zone 0.50 each, storage and Key Vault about 1

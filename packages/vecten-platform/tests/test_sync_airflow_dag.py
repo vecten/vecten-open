@@ -148,6 +148,7 @@ def test_guard_runs_before_anything_else():
     assert guard.upstream_task_ids == set()
     assert dag.get_task("discover").upstream_task_ids == {"guard"}
     with pytest.raises(ValueError, match="guard"):
+        # The guard is outside the declared Literal on purpose: the runtime guard is under test.
         build_sync_dag("hubspot", "default", [], guard="halted")  # ty: ignore[invalid-argument-type]
 
 

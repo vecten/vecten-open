@@ -542,7 +542,7 @@ def test_host_keys_carry_the_cloud_contract():
     agent = load_agent()
     for key in ("cloud", "region", "project_id", "bucket", "secret_prefix", "plugin_dir"):
         assert key in agent.HOST_KEYS
-    assert agent.PLUGIN_DIRS == {
+    assert {cloud: agent.PLUGIN_DIRS[cloud] for cloud in ("aws", "scaleway")} == {
         "aws": "/usr/libexec/docker/cli-plugins",
         "scaleway": "/usr/local/lib/docker/cli-plugins",
     }
@@ -1347,6 +1347,17 @@ def test_a_privileged_request_binds_a_source_port_from_the_privileged_range(no_p
     finally:
         server.close()
     assert seen[0]["port"] == base and seen[0]["path"] == "/user_data/vecten-key"
+
+
+def test_a_privileged_request_to_a_url_without_a_host_is_refused():
+    agent = load_agent()
+    with pytest.raises(ValueError, match="needs a URL with a host"):
+        agent.http("GET", "/user_data/vecten-key", privileged=True)
+
+
+def test_agent_error_keeps_a_bare_log_line_whole():
+    agent = load_agent()
+    assert agent.AgentError("failed", "one line").log == ("one line",)
 
 
 def test_the_watcher_reports_the_volumes_its_release_agent_named(agent, tmp_path):

@@ -3,12 +3,9 @@ from __future__ import annotations
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
-
-# Typer bundles its own click and annotates TyperCommand.parse_args with that Context, which
-# typer.Context subclasses; the override must take the base class.
-from typer._click import Context as ClickContext
 from typer.core import TyperCommand
 
 from vecten.cli.context import CliContext
@@ -18,6 +15,11 @@ from vecten_platform.dbt.profile import profile_env
 from vecten_platform.dbt.runner import base_env, run_dbt
 from vecten_shared.config import VectenConfig, load_config
 from vecten_shared.output import ExitCode, Failure, Result, render
+
+if TYPE_CHECKING:
+    # TyperCommand.parse_args takes the bundled click's Context; typer._click exists only
+    # from typer 0.26, and the CLI supports older typer.
+    from typer._click import Context as ClickContext
 
 PASS_THROUGH = {"allow_extra_args": True, "ignore_unknown_options": True}
 RAW_ARGS = "vecten.dbt.raw_args"

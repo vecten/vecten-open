@@ -653,3 +653,22 @@ def test_local_mcp_issuer_uses_one_port(tmp_path):
     issuer = doc["services"]["mcp-server"]["environment"]["VECTEN_MCP_PUBLIC_URL"]
     assert urlparse(issuer).port == compose_mod.LOCAL_HTTPS_PORT
     assert issuer == f"https://{local_hostnames()['mcp']}"
+
+
+def test_azure_vm_services_sign_with_the_host_identity(monkeypatch):
+    monkeypatch.setattr(compose_mod, "_cloud", lambda config: "azure")
+    doc = _vm(["platform", "mcp"], profile="minimal")
+    for name in (*AIRFLOW_SERVICES, "mcp-server"):
+        env = doc["services"][name]["environment"]
+        assert env["AZURE_CLIENT_ID"] == "${AZURE_CLIENT_ID}", name
+        assert not set(SCALEWAY_RUNTIME) & set(env), name
+    for name in AIRFLOW_SERVICES:
+        env = doc["services"][name]["environment"]
+        assert env["AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID"] == "wasb_default"
+        assert env["AIRFLOW_CONN_WASB_DEFAULT"] == "${AIRFLOW_CONN_WASB_DEFAULT}"
+        assert (
+            env["AIRFLOW__AZURE_REMOTE_LOGGING__REMOTE_WASB_LOG_CONTAINER"]
+            == "${AIRFLOW_REMOTE_LOG_CONTAINER}"
+        )
+        assert "AIRFLOW_CONN_AWS_DEFAULT" not in env
+    assert "AIRFLOW_CONN_WASB_DEFAULT" not in doc["services"]["mcp-server"]["environment"]
