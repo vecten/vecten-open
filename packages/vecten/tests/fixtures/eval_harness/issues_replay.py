@@ -177,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         os.execv(real[0], [*real, *argv])
     from vecten_shared.output import ExitCode, Failure, render
 
+    assert fixture is not None
     issue_id, env, as_json = parsed
     doc = json.loads(Path(fixture).read_text())
     gh_dir = os.environ.get("EVAL_HARNESS_GH_DIR")

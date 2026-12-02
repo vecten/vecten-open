@@ -65,7 +65,9 @@ def test_outputs_and_secrets_survive_a_new_instance(mock_cloud, tmp_path):
     plane.store_outputs(MockCloud.OUTPUTS)
     plane.put_secret("DEMO_API_KEY", "fixture")
     again = MockCloud(root, "prod")
-    assert again.stored_outputs().hosts.keys() == {"platform", "mcp"}
+    stored = again.stored_outputs()
+    assert stored is not None
+    assert stored.hosts.keys() == {"platform", "mcp"}
     assert again.outputs().setup_host == "mcp"
     assert again.get_secret("DEMO_API_KEY") == "fixture"
     assert again.list_secrets() == ["DEMO_API_KEY"]

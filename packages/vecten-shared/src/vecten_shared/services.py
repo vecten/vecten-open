@@ -98,7 +98,7 @@ def _is_int(value: object) -> bool:
 
 
 def _is_number(value: object) -> bool:
-    return (_is_int(value) or isinstance(value, float)) and math.isfinite(value)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _strings(value: object) -> tuple[str, ...] | None:
@@ -369,7 +369,8 @@ def bound_services(config: VectenConfig, record: dict[str, Extension]) -> list[B
             )
     from vecten_shared.apps import bound_apps
 
-    found += bound_apps(config, record, {b.binding.hostname for b in found} - {None})
+    hostnames = {b.binding.hostname for b in found if b.binding.hostname is not None}
+    found += bound_apps(config, record, hostnames)
     # Compose keeps one service, and one volume, per name.
     named: dict[str, str] = {}
     for bound in found:

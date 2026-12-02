@@ -3,6 +3,7 @@
 import hashlib
 import time
 from base64 import urlsafe_b64encode
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -13,7 +14,7 @@ pytest.importorskip("airflow.api_fastapi")
 from airflow.api_fastapi.auth.managers.base_auth_manager import COOKIE_NAME_JWT_TOKEN
 from airflow.api_fastapi.auth.managers.simple.services import login as password_login
 from airflow.api_fastapi.auth.managers.simple.user import SimpleAuthManagerUser
-from authlib.integrations.starlette_client import OAuth
+from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from joserfc import jwt
@@ -23,6 +24,18 @@ from vecten_platform.airflow_oidc import OidcAuthManager
 
 ISSUER = "https://identity.example"
 BASE = "https://airflow.example"
+
+
+@dataclass
+class FakeIdentityProvider:
+    """What the mocked identity provider serves; a test changes it between requests."""
+
+    signed_by: RSAKey
+    claims: dict[str, object] = field(default_factory=lambda: {"email_verified": True})
+    metadata: dict[str, object] = field(default_factory=dict)
+    challenge: str = field(init=False)
+    nonce: str = field(init=False)
+    client: StarletteOAuth2App = field(init=False)
 
 
 @pytest.fixture
@@ -40,7 +53,7 @@ def flow(monkeypatch, tmp_path, request):
     monkeypatch.setenv("AIRFLOW__API_AUTH__JWT_SECRET", "test-airflow-signing-key-" * 4)
     key = RSAKey.generate_key(2048, parameters={"kid": "mock-issuer"})
     public = key.as_dict(private=False)
-    provider = {"claims": {"email_verified": True}, "signed_by": key, "metadata": {}}
+    provider = FakeIdentityProvider(signed_by=key)
 
     def respond(request):
         if request.url.path == "/.well-known/openid-configuration":
@@ -51,7 +64,7 @@ def flow(monkeypatch, tmp_path, request):
                     "authorization_endpoint": ISSUER + "/authorize",
                     "token_endpoint": ISSUER + "/token",
                     "jwks_uri": ISSUER + "/keys",
-                    **provider["metadata"],
+                    **provider.metadata,
                 },
             )
         if request.url.path == "/keys":
@@ -61,7 +74,7 @@ def flow(monkeypatch, tmp_path, request):
         verifier = fields["code_verifier"][0].encode()
         assert (
             urlsafe_b64encode(hashlib.sha256(verifier).digest()).rstrip(b"=").decode()
-            == provider["challenge"]
+            == provider.challenge
         )
         assert fields["redirect_uri"] == [BASE + "/auth/oidc/callback"]
         now = int(time.time())
@@ -70,12 +83,12 @@ def flow(monkeypatch, tmp_path, request):
             "sub": "subject",
             "email": "Owner@Example.org",
             "aud": "client",
-            "nonce": provider["nonce"],
+            "nonce": provider.nonce,
             "iat": now,
             "exp": now + 60,
-            **provider["claims"],
+            **provider.claims,
         }
-        signed = jwt.encode({"alg": "RS256", "kid": "mock-issuer"}, claims, provider["signed_by"])
+        signed = jwt.encode({"alg": "RS256", "kid": "mock-issuer"}, claims, provider.signed_by)
         return httpx2.Response(
             200,
             json={
@@ -90,7 +103,7 @@ def flow(monkeypatch, tmp_path, request):
     def with_provider(self, **kwargs):
         kwargs["client_kwargs"]["transport"] = httpx2.MockTransport(respond)
         client = register(self, **kwargs)
-        provider["client"] = client
+        provider.client = client
         return client
 
     monkeypatch.setattr(OAuth, "register", with_provider)
@@ -107,8 +120,8 @@ def start(browser, provider):
     assert redirect.netloc == "identity.example"
     parameters = parse_qs(redirect.query)
     assert parameters["code_challenge_method"] == ["S256"]
-    provider["challenge"] = parameters["code_challenge"][0]
-    provider["nonce"] = parameters["nonce"][0]
+    provider.challenge = parameters["code_challenge"][0]
+    provider.nonce = parameters["nonce"][0]
     return {"code": "issued-code", "state": parameters["state"][0]}
 
 
@@ -126,7 +139,7 @@ def start(browser, provider):
 )
 def test_browser_sign_in(flow, claims, status):
     browser, provider, manager = flow
-    provider["claims"].update(claims)
+    provider.claims.update(claims)
     response = browser.get(
         "/auth/oidc/callback", params=start(browser, provider), follow_redirects=False
     )
@@ -164,7 +177,7 @@ def test_browser_sign_in(flow, claims, status):
 )
 def test_entra_administrator_sign_in(flow, claims, status):
     browser, provider, _ = flow
-    provider["claims"] = claims
+    provider.claims = claims
     response = browser.get(
         "/auth/oidc/callback", params=start(browser, provider), follow_redirects=False
     )
@@ -175,7 +188,7 @@ def test_entra_administrator_sign_in(flow, claims, status):
 def test_unsigned_identity_or_unknown_state_cannot_create_session(flow):
     browser, provider, _ = flow
     assert browser.get("/auth/oidc/callback?code=x&state=unknown").status_code == 401
-    provider["signed_by"] = RSAKey.generate_key(2048)
+    provider.signed_by = RSAKey.generate_key(2048)
     params = start(browser, provider)
     assert browser.get("/auth/oidc/callback", params=params).status_code == 401
     assert COOKIE_NAME_JWT_TOKEN not in browser.cookies
@@ -183,22 +196,22 @@ def test_unsigned_identity_or_unknown_state_cannot_create_session(flow):
 
 def test_provider_must_identify_the_configured_issuer(flow):
     browser, provider, _ = flow
-    provider["metadata"] = {"issuer": "https://other.example"}
+    provider.metadata = {"issuer": "https://other.example"}
     assert browser.get("/auth/login").status_code == 503
 
 
 def test_provider_offering_only_symmetric_signatures_is_unavailable(flow):
     browser, provider, _ = flow
-    provider["metadata"]["id_token_signing_alg_values_supported"] = ["HS256"]
+    provider.metadata["id_token_signing_alg_values_supported"] = ["HS256"]
     assert browser.get("/auth/login").status_code == 503
     assert COOKIE_NAME_JWT_TOKEN not in browser.cookies
 
 
 def test_mixed_provider_metadata_offers_only_asymmetric_signatures_to_the_client(flow):
     browser, provider, _ = flow
-    provider["metadata"]["id_token_signing_alg_values_supported"] = ["HS256", "RS256"]
+    provider.metadata["id_token_signing_alg_values_supported"] = ["HS256", "RS256"]
     start(browser, provider)
-    assert provider["client"].server_metadata["id_token_signing_alg_values_supported"] == ["RS256"]
+    assert provider.client.server_metadata["id_token_signing_alg_values_supported"] == ["RS256"]
 
 
 def test_reloaded_admin_list_applies_to_existing_browser_tokens(flow):

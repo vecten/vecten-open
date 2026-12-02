@@ -131,6 +131,7 @@ def test_from_local_copies_without_printing(invoke, deployed):
     assert "loc4l" not in r.stdout and "loc4l" not in r.stderr
     assert json.loads(r.stdout)["copied"] is True
     record = read_record(deployed, "secrets-prod")
+    assert record is not None
     assert record["env"] == "prod" and record["copied"] == ["HUBSPOT_API_KEY"]
     assert "loc4l" not in json.dumps(record)
 
@@ -139,6 +140,7 @@ def test_a_cloud_write_is_recorded_by_name_as_stored(invoke, deployed):
     r = invoke("secret", "set", "DEPLOY_SNOWFLAKE_USER", "--env", "prod", input="VECTEN_DEPLOY\n")
     assert r.exit_code == 0, r.stdout + r.stderr
     record = read_record(deployed, "secrets-prod")
+    assert record is not None
     record.pop("recorded_at")
     assert record == {"env": "prod", "copied": [], "stored": ["DEPLOY_SNOWFLAKE_USER"]}
     assert "VECTEN_DEPLOY" not in json.dumps(record)
@@ -152,6 +154,7 @@ def test_stored_and_copied_names_accumulate_side_by_side(invoke, deployed):
     )
     assert invoke("secret", "set", "A_KEY", "--env", "prod", input="a\n").exit_code == 0
     record = read_record(deployed, "secrets-prod")
+    assert record is not None
     record.pop("recorded_at")
     assert record == {"env": "prod", "copied": ["HUBSPOT_API_KEY"], "stored": ["A_KEY", "B_KEY"]}
 

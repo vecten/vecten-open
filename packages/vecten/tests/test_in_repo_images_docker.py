@@ -62,6 +62,7 @@ def _record(root: Path, config: VectenConfig, kind: str, names: list[str]) -> No
     (root / locking.RECORD_FILE).write_text(locking.record_text(record))
     for component in locking.components(config):
         roots = locking.roots(config, {}, record, component)
+        assert roots is not None, component
         digest = locking.inputs_hash(component, [*roots, *locking.metadata_markers(record)])
         (root / locking.LOCK_FILES[component]).write_text(
             locking.stamp_line(component, digest) + f"\n{_base_pin(kind, 'packaging')}\n"
@@ -153,6 +154,7 @@ def test_extensions_with_conflicting_build_pins_and_a_setuptools_backend_all_ins
     config = _config(names)
     _record(root, config, kind, names)
     record = locking.read_record(root)
+    assert record is not None
     hatchling = {
         line
         for name in (NAME, OLD_HATCHLING)

@@ -350,8 +350,11 @@ def test_snowflake_role_ownership_requires_group_registry_kind():
 def test_postgres_schema_grants_fail_closed_until_owner_authority_is_configured():
     from contextlib import nullcontext
 
-    connection = SQLConnection(rows=[(None,)])
-    connection.transaction = nullcontext
+    class TransactionalConnection(SQLConnection):
+        def transaction(self):
+            return nullcontext()
+
+    connection = TransactionalConnection(rows=[(None,)])
     adapter = PostgresAdapter(lambda: connection, lambda: connection)
     with pytest.raises(ValueError, match="install schema access helpers"):
         adapter.schema_grant("analyst", "core")
@@ -377,22 +380,25 @@ class CatalogConnection(SQLConnection):
         if "to_regclass" in text:
             return Cursor([("vecten_access.helpers",)])
         if "FROM pg_namespace WHERE nspname" in text:
+            assert params is not None
             return Cursor([(1,)] if params[0] in self.schemas else [])
         if "FROM vecten_access.helpers" in text:
+            assert params is not None
             return Cursor([("grant_" + params[0], 10)])
         if "CROSS JOIN pg_roles" in text:
             return Cursor([(10,)])
         if "FROM pg_class c JOIN pg_namespace" in text:
+            assert params is not None
             return Cursor([(1,)] if tuple(params) in self.relations else [])
         return Cursor([])
 
 
 def test_missing_area_helper_names_the_provisioner_recovery():
     class MissingHelper(CatalogConnection):
-        def execute(self, query, params=None):
-            if "FROM vecten_access.helpers" in str(query):
+        def execute(self, sql, params=None):
+            if "FROM vecten_access.helpers" in str(sql):
                 return Cursor([])
-            return super().execute(query, params)
+            return super().execute(sql, params)
 
     connection = MissingHelper(schemas={"staging_finance"})
     adapter = PostgresAdapter(lambda: connection, lambda: connection)

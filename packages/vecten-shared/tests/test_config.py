@@ -219,7 +219,9 @@ connector_access_applied = ["hubspot"]
 def test_full_round_trip(tmp_path):
     (tmp_path / "vecten.toml").write_text(FULL)
     cfg = load_config(tmp_path)
-    assert cfg.connectors[0].access.groups == ["sales"] and cfg.connectors[1].access is None
+    access = cfg.connectors[0].access
+    assert access is not None
+    assert access.groups == ["sales"] and cfg.connectors[1].access is None
     assert cfg.environments["prod"].deployed_commit == "abc1234"
     save_config(tmp_path, cfg)
     assert load_config(tmp_path) == cfg
@@ -270,7 +272,7 @@ def test_connector_declaration_defaults():
 
 def test_connector_source_kind_is_closed():
     with pytest.raises(ValidationError):
-        ConnectorDecl(name="x", source="kafka")
+        ConnectorDecl.model_validate({"name": "x", "source": "kafka"})
 
 
 def test_config_connector_lookup_by_name():

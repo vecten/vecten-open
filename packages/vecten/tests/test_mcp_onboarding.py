@@ -243,7 +243,9 @@ def test_script_printing_does_not_claim_administrator_ran_it(invoke, workdir):
     assert result.exit_code == 0, result.output
     assert not read_record(workdir, "provisioner-local")
     assert invoke("mcp", "provisioner-script", "--confirm-run", "--json").exit_code == 0
-    assert read_record(workdir, "provisioner-local")["confirmed"]
+    confirmed = read_record(workdir, "provisioner-local")
+    assert confirmed is not None
+    assert confirmed["confirmed"]
 
 
 def test_postgres_script_opens_with_its_psql_and_environment_requirements():
@@ -544,6 +546,7 @@ def test_a_confirmed_snowflake_script_records_the_access_version_it_installed(
     assert facts.access_source_areas == ["finance"]
     assert facts.access_version == SOURCE_AREAS_VERSION
     record = read_record(platform_snowflake, "provisioner-prod")
+    assert record is not None
     assert record["confirmed"] and record["access_version"] == SOURCE_AREAS_VERSION
     assert record["access_source_areas"] == ["finance"]
 

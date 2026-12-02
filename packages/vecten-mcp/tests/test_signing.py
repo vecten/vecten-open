@@ -65,6 +65,8 @@ def test_empty_cloud_secret_shell_is_initialized_but_denials_are_not_swallowed()
     from vecten_shared.output import ExitCode, Failure
 
     class Shell(Secrets):
+        code = ExitCode.PREREQUISITE
+
         def list_secrets(self):
             return ["MCP_SIGNING_KEY"]
 

@@ -52,7 +52,9 @@ def test_an_error_that_is_not_the_warehouse_has_no_client_reason():
 def test_a_long_message_is_capped():
     assert len(describe_error(RuntimeError("x" * 5000))) < 1100
     long = psycopg.errors.InsufficientPrivilege("y" * 5000)
-    assert len(warehouse_reason(long)) < 400
+    reason = warehouse_reason(long)
+    assert reason is not None
+    assert len(reason) < 400
 
 
 def test_the_wrapped_cause_is_what_gets_described():
@@ -63,7 +65,9 @@ def test_the_wrapped_cause_is_what_gets_described():
             raise RuntimeError("Error executing tool query_metrics") from exc
     except RuntimeError as wrapper:
         assert describe_error(wrapper).startswith("ProgrammingError 3107")
-        assert warehouse_reason(wrapper).endswith("Current session is restricted")
+        reason = warehouse_reason(wrapper)
+        assert reason is not None
+        assert reason.endswith("Current session is restricted")
 
 
 def test_a_model_that_is_not_ready_says_so_and_points_at_issues():
@@ -110,6 +114,7 @@ def test_a_rejected_server_token_tells_the_client_where_the_cause_is():
         errno=390303,
     )
     reason = sign_in_reason(rejected)
+    assert reason is not None
     assert "did not accept" in reason and "vecten issues" in reason
     # The warehouse's own text names the host, which the caller has no part in.
     assert "snowflakecomputing" not in reason and "acct" not in reason

@@ -61,8 +61,9 @@ class Gaps:
 
     def read(self, operation, params):
         type(self).reads.append((self.env, operation, params))
-        if type(self).failure is not None:
-            raise type(self).failure
+        failure = type(self).failure
+        if failure is not None:
+            raise failure
         if operation == "model-health":
             return {"status": "ready", "errors": [], "warnings": []}
         if operation == "access-health":

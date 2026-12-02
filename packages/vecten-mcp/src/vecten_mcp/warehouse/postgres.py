@@ -14,6 +14,11 @@ from vecten_mcp.warehouse.base import (
 )
 from vecten_shared.identity_setup import SOURCE_AREAS_VERSION
 
+HELPER_INSTALL = (
+    "Run `vecten mcp provisioner-script --env <env>`, have the administrator run the SQL, "
+    "then repeat the command with `--confirm-run`."
+)
+
 READ_GRANTS = """
 WITH managed AS (SELECT oid, rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(%s))
 SELECT m.rolname, 'usage', n.nspname, NULL, 'schema'
@@ -291,7 +296,9 @@ class PostgresAdapter:
             check_account(role)
         with conn.transaction():
             if not conn.execute("SELECT to_regclass('vecten_access.helpers')").fetchone()[0]:
-                raise ValueError("administrator must install schema access helpers")
+                raise ValueError(
+                    f"administrator must install schema access helpers. {HELPER_INSTALL}"
+                )
             # pg_namespace and pg_class list every object to every role, so an object they
             # lack is gone, and a revoke on it is done.
             if not conn.execute(
@@ -305,9 +312,7 @@ class PostgresAdapter:
             ).fetchall()
             if not helpers:
                 raise ValueError(
-                    f"{schema} has no administrator-approved access helper. Generate "
-                    "vecten mcp provisioner-script --env <env>, have the administrator run "
-                    "the SQL, then repeat the command with --confirm-run."
+                    f"{schema} has no administrator-approved access helper. {HELPER_INSTALL}"
                 )
             owners = conn.execute(
                 "SELECT r.oid FROM pg_namespace n CROSS JOIN pg_roles r "
@@ -322,7 +327,8 @@ class PostgresAdapter:
             ).fetchall()
             if not {row[0] for row in owners} <= {row[1] for row in helpers}:
                 raise ValueError(
-                    "object creators changed; administrator must reinstall access helpers"
+                    "object creators changed; administrator must reinstall access helpers. "
+                    f"{HELPER_INSTALL}"
                 )
             if (
                 relation is not None

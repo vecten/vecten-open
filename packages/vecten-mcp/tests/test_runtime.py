@@ -1,9 +1,21 @@
-from types import SimpleNamespace
+import importlib.util
+import sys
+from pathlib import Path
 
 import pytest
 
 from vecten_mcp.runtime_setup import LocalMcpSecrets
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE
+
+# Every package's test directory is a package named `tests`, so a relative import resolves
+# against whichever of them pytest imported first; load the sibling helper by path instead.
+_spec = importlib.util.spec_from_file_location(
+    "runtime_test_fakes", Path(__file__).with_name("runtime_fakes.py")
+)
+assert _spec is not None and _spec.loader is not None
+fakes = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = fakes
+_spec.loader.exec_module(fakes)
 
 
 def test_rotating_secrets_are_narrowly_scoped_and_persisted(tmp_path, monkeypatch):
@@ -35,15 +47,19 @@ def test_maintenance_reconciles_every_fifteen_minutes_and_maintains_keys():
 
     calls = []
     now = [1000]
-    auth = SimpleNamespace(
+    auth = fakes.FakeAuth(
         maintain=lambda: calls.append("auth"),
         clock=lambda: now[0],
-        keys=SimpleNamespace(maintain=lambda: calls.append("keys")),
+        keys=fakes.FakeKeys(maintain=lambda: calls.append("keys")),
     )
     runtime = Runtime(
-        None, auth, None, None, SimpleNamespace(expire=lambda: calls.append("expire"))
+        fakes.FakeState(),
+        auth,
+        fakes.no_extensions(),
+        None,
+        fakes.FakePools(expire=lambda: calls.append("expire")),
     )
-    runtime.access = SimpleNamespace(reconcile=lambda: calls.append("reconcile"))
+    runtime.access = fakes.FakeAccess(reconcile=lambda: calls.append("reconcile"))
     runtime.tick()
     runtime.tick()
     assert calls.count("reconcile") == 1
@@ -57,11 +73,11 @@ def test_maintenance_reconciles_every_fifteen_minutes_and_maintains_keys():
 def _reconciling_runtime(now, calls, finished):
     from vecten_mcp.runtime import Runtime
 
-    auth = SimpleNamespace(
-        maintain=lambda: None, clock=lambda: now[0], keys=SimpleNamespace(maintain=lambda: None)
+    auth = fakes.FakeAuth(
+        maintain=lambda: None, clock=lambda: now[0], keys=fakes.FakeKeys(maintain=lambda: None)
     )
-    runtime = Runtime(None, auth, None, None, None)
-    runtime.access = SimpleNamespace(reconcile=lambda: calls.append(now[0]))
+    runtime = Runtime(fakes.FakeState(), auth, fakes.no_extensions(), None, None)
+    runtime.access = fakes.FakeAccess(reconcile=lambda: calls.append(now[0]))
     runtime.build_finished = finished
     return runtime
 
@@ -208,19 +224,19 @@ def test_failed_grant_reconciliation_does_not_skip_credential_rotation():
     def unavailable():
         raise ValueError("grant authority unavailable")
 
-    auth = SimpleNamespace(
+    auth = fakes.FakeAuth(
         maintain=lambda: None,
         clock=lambda: 30 * 86400,
-        keys=SimpleNamespace(maintain=lambda: calls.append("keys")),
+        keys=fakes.FakeKeys(maintain=lambda: calls.append("keys")),
     )
     runtime = Runtime(
-        None,
+        fakes.FakeState(),
         auth,
+        fakes.no_extensions(),
         None,
         None,
-        None,
-        access=SimpleNamespace(reconcile=unavailable),
-        password_rotation=SimpleNamespace(tick=lambda: calls.append("password")),
+        access=fakes.FakeAccess(reconcile=unavailable),
+        password_rotation=fakes.FakeRotation(tick=lambda: calls.append("password")),
     )
     runtime.tick()
     assert calls == ["password", "keys"]
@@ -230,11 +246,11 @@ def test_model_reloads_every_three_minutes_independently_of_reconciliation():
     from vecten_mcp.runtime import Runtime
 
     now, calls = [1000], []
-    auth = SimpleNamespace(
-        maintain=lambda: None, clock=lambda: now[0], keys=SimpleNamespace(maintain=lambda: None)
+    auth = fakes.FakeAuth(
+        maintain=lambda: None, clock=lambda: now[0], keys=fakes.FakeKeys(maintain=lambda: None)
     )
-    runtime = Runtime(None, auth, None, None, None)
-    runtime.model = SimpleNamespace(reload=lambda: calls.append(now[0]))
+    runtime = Runtime(fakes.FakeState(), auth, fakes.no_extensions(), None, None)
+    runtime.model = fakes.FakeModel(reload=lambda: calls.append(now[0]))
     runtime.tick()
     runtime.tick()
     now[0] += 180
@@ -246,12 +262,12 @@ def test_retention_runs_under_bounded_database_function_once_daily():
     from vecten_mcp.runtime import Runtime
 
     now, calls = [100000], []
-    auth = SimpleNamespace(
-        maintain=lambda: None, clock=lambda: now[0], keys=SimpleNamespace(maintain=lambda: None)
+    auth = fakes.FakeAuth(
+        maintain=lambda: None, clock=lambda: now[0], keys=fakes.FakeKeys(maintain=lambda: None)
     )
-    state = SimpleNamespace(get=lambda *args: None, maintain_audit=lambda days: calls.append(days))
-    runtime = Runtime(state, auth, None, None, None)
-    runtime.audit = object()
+    state = fakes.FakeState(maintain_audit=lambda days: calls.append(days))
+    runtime = Runtime(state, auth, fakes.no_extensions(), None, None)
+    runtime.audit = fakes.FakeAudit()
     runtime.tick()
     runtime.tick()
     now[0] += 86400
@@ -267,12 +283,19 @@ def test_a_failed_maintenance_step_logs_its_cause(caplog):
     def unavailable():
         raise ValueError("grant authority unavailable at postgres://u:fixture-secret@h/db")
 
-    auth = SimpleNamespace(
+    auth = fakes.FakeAuth(
         maintain=lambda: None,
         clock=lambda: 30 * 86400,
-        keys=SimpleNamespace(maintain=lambda: None),
+        keys=fakes.FakeKeys(maintain=lambda: None),
     )
-    runtime = Runtime(None, auth, None, None, None, access=SimpleNamespace(reconcile=unavailable))
+    runtime = Runtime(
+        fakes.FakeState(),
+        auth,
+        fakes.no_extensions(),
+        None,
+        None,
+        access=fakes.FakeAccess(reconcile=unavailable),
+    )
     with caplog.at_level(logging.ERROR, logger="vecten_mcp.runtime"):
         runtime.tick()
     assert "ValueError: grant authority unavailable" in caplog.text

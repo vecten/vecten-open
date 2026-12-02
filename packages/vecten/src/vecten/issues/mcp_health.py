@@ -9,7 +9,7 @@ import re
 from typing import Any
 
 from vecten.issues.context import IssueContext, SourceUnavailable, iso
-from vecten.issues.gaps import FIELD_LIMIT, TITLE_LIMIT, sanitized
+from vecten.issues.gaps import FIELD_LIMIT, TITLE_LIMIT, sanitized, sanitized_fields
 from vecten_shared.identity_setup import GRANTS_VERSION
 from vecten_shared.issues import Issue, cap, mcp_issue_id, redact, untrusted
 
@@ -23,6 +23,8 @@ MODEL_RESOLUTION = (
 
 
 def _read(ctx: IssueContext, operation: str) -> dict[str, Any]:
+    if ctx.admin is None:
+        raise SourceUnavailable("the admin API is not reachable from here")
     answer = ctx.admin(operation, {})
     if not isinstance(answer, dict):
         raise SourceUnavailable(f"the admin API returned no {operation} record")
@@ -173,7 +175,7 @@ def app_issue(ctx: IssueContext, entry: dict[str, Any], checked_at: Any) -> Issu
         occurrences=1,
         first_seen=None,
         last_seen=iso(checked_at),
-        evidence=untrusted(sanitized(ctx, entry)),
+        evidence=untrusted(sanitized_fields(ctx, entry)),
     )
 
 

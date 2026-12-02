@@ -25,6 +25,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - run: uv run ty check
       - name: lint comments introduced by this change
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

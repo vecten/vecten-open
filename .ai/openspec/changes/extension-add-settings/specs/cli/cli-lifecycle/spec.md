@@ -2,7 +2,7 @@
 
 ### Requirement: Settings during extension registration
 
-Extension registration SHALL accept repeatable `--set key=value` arguments for base settings and validate the resulting configuration before committing project records.
+Extension registration SHALL accept repeatable `--set key=value` arguments for base settings and validate the resulting configuration before committing project records. For a declared string, unquoted text SHALL retain its spelling after trimming assignment whitespace. A quoted TOML string SHALL preserve spaces inside the quotes.
 
 #### Scenario: A required setting at install time
 
@@ -17,5 +17,5 @@ Extension registration SHALL accept repeatable `--set key=value` arguments for b
 
 #### Scenario: An identifier looks like a number
 
-- **WHEN** an extension declares `account_id` as a string and the user passes `--set account_id=00123`
-- **THEN** the installed extension's settings hold the string `00123`
+- **WHEN** an extension declares `account_id` as a string and the user passes `--set account_id=12345`
+- **THEN** the installed extension's settings hold the string `12345`

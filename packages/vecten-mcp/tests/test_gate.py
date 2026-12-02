@@ -131,11 +131,15 @@ class Browser:
         )  # fmt: skip
         if done.status_code != 200 or "Continue" not in done.text:
             return done
-        return self.callback(host, unescape(re.search(r'<a href="([^"]+)"', done.text)[1]))
+        match = re.search(r'<a href="([^"]+)"', done.text)
+        assert match is not None
+        return self.callback(host, unescape(match[1]))
 
 
 def hidden(page, name):
-    return re.search(rf'name="{name}" value="([^"]+)"', page.text)[1]
+    match_2 = re.search(rf'name="{name}" value="([^"]+)"', page.text)
+    assert match_2 is not None
+    return match_2[1]
 
 
 @pytest.fixture
@@ -213,7 +217,9 @@ def test_forwarded_host_with_https_port_signs_in_and_redeems_the_code(gate):
             "password": PASSWORD,
         },
     )
-    callback = urlsplit(unescape(re.search(r'<a href="([^"]+)"', done.text)[1]))
+    callback_match = re.search(r'<a href="([^"]+)"', done.text)
+    assert callback_match is not None
+    callback = urlsplit(unescape(callback_match[1]))
     assert callback.hostname == PORTAL
     landed = browser.service(PORTAL, "/gate/callback?" + callback.query, headers=headers)
     assert landed.status_code == 303 and landed.headers["location"] == "/docs"
@@ -240,30 +246,34 @@ def test_a_second_service_in_the_same_browser_needs_no_credentials(gate):
     assert browser.verify(DASH, DASH_HOME).status_code == 200
 
 
-def test_a_sign_in_through_the_identity_provider_returns_to_the_service(gate):
-    service, browser, _ = gate
+class _Provider(OIDCBackend):
+    def metadata(self):
+        return {"authorization_endpoint": "https://idp.example/authorize"}
 
-    class Provider(OIDCBackend):
-        def metadata(self):
-            return {"authorization_endpoint": "https://idp.example/authorize"}
+    def callback(self, state, code):
+        pending = self.state.take("oidc_states", digest(state), now=self.clock())
+        assert pending and code == "provider-code"
+        return Identity("https://idp.example", "ada-sub", "ada@acme.com", "Ada"), pending["flow"]
 
-        def callback(self, state, code):
-            pending = self.state.take("oidc_states", digest(state), now=self.clock())
-            assert pending and code == "provider-code"
-            return Identity("https://idp.example", "ada-sub", "ada@acme.com", "Ada"), pending[
-                "flow"
-            ]
 
-    # The provider is simulated above, so no HTTP client is ever used.
-    service.oauth.backend = Provider(
+def _sent_to_provider(service, browser, page):
+    """The state the identity provider is sent, with the provider simulated by `_Provider`."""
+    # The provider is simulated, so no HTTP client is ever used.
+    service.oauth.backend = _Provider(
         service.state, "https://idp.example", "client", ISSUER + "/oidc/callback", client=object()
     )
-    page = browser.mcp.get(browser.start(PORTAL, "/"))
     provider = browser.mcp.post(
         "/oidc/start", data={"flow": hidden(page, "flow"), "csrf": hidden(page, "csrf")}
     )
-    target = urlsplit(unescape(re.search(r'<a href="([^"]+)"', provider.text)[1]))
-    state = parse_qs(target.query)["state"][0]
+    target_match = re.search(r'<a href="([^"]+)"', provider.text)
+    assert target_match is not None
+    return parse_qs(urlsplit(unescape(target_match[1])).query)["state"][0]
+
+
+def test_a_sign_in_through_the_identity_provider_returns_to_the_service(gate):
+    service, browser, _ = gate
+    page = browser.mcp.get(browser.start(PORTAL, "/"))
+    state = _sent_to_provider(service, browser, page)
     returned = browser.mcp.get(
         f"/oidc/callback?state={state}&code=provider-code", follow_redirects=False
     )
@@ -319,7 +329,9 @@ def _code(browser, host, email="ada@acme.com"):
         data=dict(flow=hidden(page, "flow"), csrf=hidden(page, "csrf"), email=email,
                   password=PASSWORD),
     )  # fmt: skip
-    return urlsplit(unescape(re.search(r'<a href="([^"]+)"', done.text)[1])).query
+    match_3 = re.search(r'<a href="([^"]+)"', done.text)
+    assert match_3 is not None
+    return urlsplit(unescape(match_3[1])).query
 
 
 def test_a_code_is_refused_a_second_time(gate):
@@ -838,3 +850,36 @@ def test_issuer_and_standalone_gate_serve_distinct_surfaces(gate):
             )
             assert start.status_code == 303
             assert issuer.get(start.headers["location"]).status_code == 200
+
+
+def test_a_gate_sign_in_finished_on_a_server_without_the_gate_is_refused(gate):
+    # A server restarted without its gate still holds the flows the gate began.
+    service, browser, _ = gate
+    page = browser.mcp.get(browser.start(PORTAL, "/docs"))
+    ungated = TestClient(Starlette(routes=auth_routes(service.oauth)), base_url=ISSUER)
+    ungated.cookies.update(browser.mcp.cookies)
+    done = ungated.post(
+        "/login",
+        data=dict(flow=hidden(page, "flow"), csrf=hidden(page, "csrf"), email="ada@acme.com",
+                  password=PASSWORD),
+    )  # fmt: skip
+    _refused_at_the_gate(service, page, done)
+
+
+def test_a_gate_sign_in_back_from_the_provider_on_a_server_without_the_gate_is_refused(gate):
+    service, browser, _ = gate
+    page = browser.mcp.get(browser.start(PORTAL, "/docs"))
+    state = _sent_to_provider(service, browser, page)
+    ungated = TestClient(Starlette(routes=auth_routes(service.oauth)), base_url=ISSUER)
+    ungated.cookies.update(browser.mcp.cookies)
+    done = ungated.get(f"/oidc/callback?state={state}&code=provider-code", follow_redirects=False)
+    _refused_at_the_gate(service, page, done)
+
+
+def _refused_at_the_gate(service, page, done):
+    # Every failure page reads the same; a refusal at the gate comes after the sign-in
+    # recorded its principal on the flow, and leaves that flow pending.
+    assert done.status_code == 400
+    assert "start again from your client" in done.text
+    pending = service.state.get("flows", digest(hidden(page, "flow")), now=service.oauth.clock())
+    assert pending is not None and pending["gate"] and pending["principal_id"]

@@ -310,9 +310,9 @@ def test_vecten_github_bootstrap_deploy_and_a_push_run_against_the_standin(tmp_p
     }
 
 
-def gh_calls_in_source() -> set[tuple[str, str]]:
+def gh_calls_in_source() -> set[tuple[str, str | None]]:
     """Every `gh` subcommand pair vecten's source spells out, read from its call sites."""
-    found = set()
+    found: set[tuple[str, str | None]] = set()
     for path in SRC.rglob("*.py"):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
@@ -332,9 +332,13 @@ def gh_calls_in_source() -> set[tuple[str, str]]:
                 words = listed.elts[:2] if isinstance(listed, ast.List) else []
             else:
                 continue
-            if words and all(isinstance(w, ast.Constant) for w in words[:1]):
-                first = words[0].value
-                second = words[1].value if isinstance(words[1], ast.Constant) else None
+            head = words[0] if words else None
+            if isinstance(head, ast.Constant):
+                first = head.value
+                assert isinstance(first, str), (path, first)
+                tail = words[1]
+                second = tail.value if isinstance(tail, ast.Constant) else None
+                assert second is None or isinstance(second, str), (path, second)
                 found.add((first, second if first != "api" else None))
     return found
 

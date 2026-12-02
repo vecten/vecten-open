@@ -67,7 +67,8 @@ def test_connections_point_at_the_local_postgres(tmp_path):
     assert (a.database, a.role) == ("airflow", "airflow")
     assert (m.database, m.role) == ("mcp_state", "mcp_state")
     with pytest.raises(Failure) as exc:
-        p.connection("local", "other")
+        # The name is outside the declared Literal on purpose: the runtime guard is under test.
+        p.connection("local", "other")  # ty: ignore[invalid-argument-type]
     assert "warehouse, airflow, mcp_state" in exc.value.message
 
 

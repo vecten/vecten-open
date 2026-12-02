@@ -58,7 +58,8 @@ def test_any_trigger_builds_when_one_group_has_updated():
     assert isinstance(condition, AssetAny)
     assert sorted(a.name for a in condition.objects) == ["raw_hubspot.hourly", "raw_stripe.daily"]
     with pytest.raises(ValueError, match="trigger is one of all, any"):
-        build_dbt_dag([("hubspot", "hourly")], trigger="some")
+        # The trigger is outside the declared Literal on purpose: the runtime guard is under test.
+        build_dbt_dag([("hubspot", "hourly")], trigger="some")  # ty: ignore[invalid-argument-type]
 
 
 def test_run_parameters_default_to_the_full_build():
@@ -125,16 +126,18 @@ def run_dbt_dag(monkeypatch, run_conf=None, convention=None, **options):
 
     from vecten_platform.dbt import airflow_dag
 
-    calls = {"build": [], "mark_built": 0}
+    builds = []
+    marks = 0
     monkeypatch.setattr(airflow_dag, "install_deps", lambda: None)
     monkeypatch.setattr(airflow_dag, "convention_step", convention or (lambda run_id: None))
     monkeypatch.setattr(airflow_dag, "freshness_check", lambda run_id: None)
 
     def build(run_id, select=(), exclude=(), *, full_refresh=False):
-        calls["build"].append((select, exclude, full_refresh))
+        builds.append((select, exclude, full_refresh))
 
     def mark():
-        calls["mark_built"] += 1
+        nonlocal marks
+        marks += 1
 
     monkeypatch.setattr(airflow_dag, "build_step", build)
     monkeypatch.setattr(airflow_dag, "mark_built", mark)
@@ -149,7 +152,7 @@ def run_dbt_dag(monkeypatch, run_conf=None, convention=None, **options):
                 AssetEvent.source_dag_id == run.dag_id, AssetEvent.source_run_id == run.run_id
             )
         ).all()
-    return run, states, calls, extras
+    return run, states, {"build": builds, "mark_built": marks}, extras
 
 
 @pytest.mark.docker

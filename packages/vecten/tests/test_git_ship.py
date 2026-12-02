@@ -4,6 +4,7 @@ host from `extensions/<name>/` like an in-repo extension."""
 
 from __future__ import annotations
 
+import tarfile
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from vecten.stack.images import write_project_layer
 from vecten_shared.config import VectenConfig, save_config
 from vecten_shared.extension_record import Extension, GitOrigin
 from vecten_shared.git_sources import source_sha256
-from vecten_shared.output import Failure
+from vecten_shared.output import ExitCode, Failure
 
 NAME = "acme-resolution"
 COMMIT = "3f2c" + "0" * 34 + "e1"
@@ -69,6 +70,7 @@ def git_project(
     pins = locking.read_pins(root)
     for component in locking.components(c):
         roots = locking.roots(c, pins, record, component)
+        assert roots is not None, component
         digest = locking.inputs_hash(component, [*roots, *locking.metadata_markers(record)])
         stamp = locking.stamp_line(component, digest)
         (root / locking.LOCK_FILES[component]).write_text(f"{stamp}\n{line}\n{body}")
@@ -173,6 +175,7 @@ def test_private_git_skill_checks_the_record_without_fetching_and_the_installed_
     )
     git_project(tmp_path, config_doc)
     record = locking.read_record(tmp_path)
+    assert record is not None
     record[NAME] = replace(record[NAME], consumer_skills=("orders",))
     (tmp_path / locking.RECORD_FILE).write_text(locking.record_text(record))
 
@@ -425,6 +428,12 @@ def test_a_kept_folder_that_is_a_link_is_never_written_through(served, tmp_path)
 # --- the bundle ------------------------------------------------------------------------------
 
 
+def _member_bytes(tar: tarfile.TarFile, name: str) -> bytes:
+    member = tar.extractfile(name)
+    assert member is not None, name
+    return member.read()
+
+
 def _bundle_project(tmp_path, served, digest: str | None = None):
     from vecten_shared.config import load_config
 
@@ -452,15 +461,14 @@ def _build_bundle(root, out, **kw):
 
 
 def test_the_bundle_carries_each_git_source_beside_in_repo_extensions(served, tmp_path):
-    import tarfile
 
     root = _bundle_project(tmp_path, served)
     bundle = _build_bundle(root, tmp_path / "out")
     with tarfile.open(bundle, "r:gz") as tar:
         members = {m.name: m for m in tar.getmembers()}
-        compose = yaml.safe_load(tar.extractfile(".vecten/stack/docker-compose.yml").read())
-        dockerfile = tar.extractfile(".vecten/stack/build/airflow.Dockerfile").read().decode()
-        record = tar.extractfile(".vecten/stack/build/extensions.lock.json").read()
+        compose = yaml.safe_load(_member_bytes(tar, ".vecten/stack/docker-compose.yml"))
+        dockerfile = _member_bytes(tar, ".vecten/stack/build/airflow.Dockerfile").decode()
+        record = _member_bytes(tar, ".vecten/stack/build/extensions.lock.json")
     prefix = f"extensions/{NAME}/"
     assert f"{prefix}pyproject.toml" in members
     # The executable bit is part of source_sha256, so it survives the bundle.
@@ -516,7 +524,7 @@ def test_a_ship_fetches_every_source_before_any_host_changes(tmp_path, monkeypat
 
     def write_sources(root, c, into, keep=False):
         events.append("fetch")
-        raise Failure(5, "acme-resolution at x: source_sha256 differs")
+        raise Failure(ExitCode.TOOL_FAILED, "acme-resolution at x: source_sha256 differs")
 
     monkeypatch.setattr(git_extensions, "write_sources", write_sources)
     monkeypatch.setattr(bundle, "prepare_bundle_metadata", lambda *a, **k: ({}, {}))
@@ -531,12 +539,14 @@ def test_a_ship_fetches_every_source_before_any_host_changes(tmp_path, monkeypat
         monkeypatch.setattr(provider, "ship_host", lambda *a: events.append("ship"), raising=False)
         call = lambda: provider.ship_hosts(tmp_path, config(), "prod", outputs, SHIPPED)  # noqa: E731
     else:
-        from vecten.deploy.scaleway import ship
+        from vecten.deploy.scaleway import ScalewayProvider, ship
 
         monkeypatch.setattr(ship, "prepare_bundle_metadata", lambda *a, **k: ({}, {}))
         monkeypatch.setattr(ship, "build_host_bundle", lambda *a, **k: events.append("bundle"))
         monkeypatch.setattr(ship, "ship_host", lambda *a, **k: events.append("ship"))
-        plane = SimpleNamespace(storage=lambda kind: None, orphaned_volumes={})
+        plane = ScalewayProvider.__new__(ScalewayProvider)
+        monkeypatch.setattr(plane, "storage", lambda kind: None)
+        plane.orphaned_volumes = {}
         call = lambda: ship.ship_hosts(plane, tmp_path, config(), "prod", outputs, SHIPPED)  # noqa: E731
     with pytest.raises(Failure, match="source_sha256"):
         call()
@@ -576,7 +586,6 @@ def test_up_builds_from_a_copy_fetched_under_the_stack_directory(
 
 
 def test_a_bundle_without_git_sources_fetches_nothing_and_keeps_its_modes(tmp_path, monkeypatch):
-    import tarfile
 
     from .deploy_fixtures import render_aws
 
@@ -598,7 +607,6 @@ def test_a_bundle_without_git_sources_fetches_nothing_and_keeps_its_modes(tmp_pa
 
 
 def test_only_a_git_sources_files_keep_their_executable_bit():
-    import tarfile
 
     from vecten.deploy.bundle import _normalised
 

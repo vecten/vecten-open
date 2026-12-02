@@ -214,17 +214,23 @@ def test_scaleway_bucket_name_needs_a_project_uuid(project_id):
 SHAPE_TEST = Path(__file__).resolve().parents[3] / "terraform/scaleway/tests/shape.tftest.hcl"
 
 
+def _first_group(pattern: str, text: str) -> str:
+    found = re.search(pattern, text)
+    assert found is not None, pattern
+    return found.group(1)
+
+
 def _long_name_run() -> dict[str, str]:
     """The Scaleway module test's long-name inputs and the names it asserts."""
     text = SHAPE_TEST.read_text(encoding="utf-8")
     block = text[text.index('run "long_project_name_keeps_names_legal"') :]
     block = block[: block.index("\nrun ") if "\nrun " in block else len(block)]
     found = {
-        "project_id": re.search(r'project_id\s*=\s*"([^"]+)"', text).group(1),
-        "project_name": re.search(r'project_name\s*=\s*"([^"]+)"', block).group(1),
-        "environment": re.search(r'environment\s*=\s*"([^"]+)"', block).group(1),
-        "bucket": re.search(r'output\.bucket\s*==\s*"([^"]+)"', block).group(1),
-        "warehouse": re.search(r'\.name\s*==\s*"([^"]+)"', block).group(1),
+        "project_id": _first_group(r'project_id\s*=\s*"([^"]+)"', text),
+        "project_name": _first_group(r'project_name\s*=\s*"([^"]+)"', block),
+        "environment": _first_group(r'environment\s*=\s*"([^"]+)"', block),
+        "bucket": _first_group(r'output\.bucket\s*==\s*"([^"]+)"', block),
+        "warehouse": _first_group(r'\.name\s*==\s*"([^"]+)"', block),
     }
     return found
 

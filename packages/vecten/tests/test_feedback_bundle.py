@@ -9,6 +9,7 @@ import yaml
 class Github:
     def __init__(self, pulls, reviews):
         self.pulls, self.reviews = pulls, reviews
+        self.reviews_for: dict[int, list] = {}
         self.calls = []
 
     def run(self, args, cwd):
@@ -16,7 +17,7 @@ class Github:
         endpoint = args[1]
         if "/reviews?" in endpoint:
             number = int(endpoint.split("/pulls/")[1].split("/")[0])
-            data = [getattr(self, "reviews_for", {}).get(number, self.reviews)]
+            data = [self.reviews_for.get(number, self.reviews)]
         elif endpoint.startswith("search/issues?"):
             data = [
                 {
@@ -212,7 +213,7 @@ def test_reviewed_fix_leaves_no_unreviewed_entry_for_its_gap(tmp_path, capsys):
         "merge_commit_sha": "a" * 40,
     }
     gh = Github([pull, earlier], [review])
-    gh.reviews_for = {2: []}
+    gh.reviews_for[2] = []
     result = feedback_manifest(
         tmp_path, config, "c" * 40, {"ancestors": ["b" * 40, "a" * 40]}, gh=gh
     )

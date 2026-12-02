@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 
 import pytest
 
@@ -34,10 +35,11 @@ def test_declared_resources_reach_both_stack_modes_and_the_local_seed(tmp_path):
     assert parse_record(contents) == record
     (tmp_path / "extensions.lock.json").write_text(contents)
     stack = tmp_path / ".vecten/stack"
-    for mode, hosts in [
+    modes: list[tuple[Literal["local", "vm"], dict[str, str] | None]] = [
         ("local", None),
         ("vm", {"airflow": "airflow.demo.example", "mcp": "mcp.demo.example"}),
-    ]:
+    ]
+    for mode, hosts in modes:
         doc = generate_compose(config, mode, ["platform"], stack, hosts=hosts)
         services = doc["services"]
         api = services["airflow-api-server"]

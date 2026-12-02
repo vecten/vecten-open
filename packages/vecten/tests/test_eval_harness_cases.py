@@ -186,6 +186,7 @@ def test_up_serves_the_demo_api_until_interrupted(tmp_path):
         stderr=subprocess.STDOUT,
         text=True,
     )
+    assert process.stdout is not None
     try:
         lines = []
         deadline = time.time() + 60

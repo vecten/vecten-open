@@ -11,7 +11,7 @@ import sys
 import sysconfig
 import tempfile
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -72,7 +72,7 @@ _GIT_PROJECT: ContextVar[bool] = ContextVar("git_project", default=False)
 
 
 @contextmanager
-def _git_project(active: bool) -> Iterator[None]:
+def _git_project(active: bool) -> Generator[None]:
     token = _GIT_PROJECT.set(_GIT_PROJECT.get() or active)
     try:
         yield
@@ -227,7 +227,9 @@ def site_packages() -> Path:
     return Path(sysconfig.get_paths()["purelib"])
 
 
-def install_lock(lock: str, root: Path, editable: tuple[str, ...] | list[str] = ()) -> None:
+def install_lock(
+    lock: str, root: Path, editable: tuple[str, ...] | list[str] = (), *, target: Path | None = None
+) -> None:
     """Install the CLI lock, then each in-repo extension editable, all without resolving.
 
     The lock is the full third-party closure, so `--no-deps` installs exactly its pins and never
@@ -241,18 +243,24 @@ def install_lock(lock: str, root: Path, editable: tuple[str, ...] | list[str] = 
         )
         constraints = release_constraints(Path(temp) / "constraints.txt")
         install = ["pip", "install", "--python", sys.executable, "--no-deps"]
+        if target is not None:
+            install += ["--target", str(target)]
         _uv([*install, "--constraint", str(constraints), "-r", str(path)], root)
         for relative in editable:
-            _uv([*install, "--editable", str(root / relative)], root)
+            _uv([*install, *(["--editable"] if target is None else []), str(root / relative)], root)
     # An editable install is a path file, which Python reads only at start; the manifests and
     # services this process loads next import from those paths.
-    if editable:
+    if editable and target is None:
         site.addsitedir(str(site_packages()))
     importlib.invalidate_caches()
 
 
 def install_sources(
-    directories: Mapping[str, Path], record: dict[str, locking.Extension], root: Path
+    directories: Mapping[str, Path],
+    record: dict[str, locking.Extension],
+    root: Path,
+    *,
+    target: Path | None = None,
 ) -> None:
     """Install each git-sourced extension from the directory its fetched copy was checked out
     to, not editable and without resolving, its build backend held to the record's pins."""
@@ -267,6 +275,7 @@ def install_sources(
                     "--python",
                     sys.executable,
                     "--no-deps",
+                    *(["--target", str(target)] if target is not None else []),
                     "--build-constraint",
                     str(constraints),
                     str(directory),
@@ -355,7 +364,7 @@ def resolve_lock(
         return "".join(f"{line}\n" for line in lines)
 
 
-def write_project_files(files: dict[Path, str | Path | None]) -> None:
+def write_project_files(files: Mapping[Path, str | Path | None]) -> None:
     before = {}
     for path, content in files.items():
         if path.is_symlink():
@@ -457,7 +466,7 @@ def _extension_pins(
             ):
                 found_pins[name], found_record[name] = f"{name}{extras}=={entry.version}", entry
                 continue
-            dist = inspect_package(pinned if satisfied else registration, root)
+            dist = inspect_package(pinned if pinned and satisfied else registration, root)
         found_pins[name] = f"{name}{extras}=={dist.version}"
         found_record[name] = locking.Extension(version=dist.version, extras=tuple(dist.extras))
     return found_pins, found_record, copies
@@ -587,7 +596,7 @@ def lock_project(
     upgrade: tuple[str, ...] = (),
     added: PackageMetadata | None = None,
     settings: dict[str, str] | None = None,
-) -> tuple[dict[Path, str], dict]:
+) -> tuple[dict[Path, str | Path | None], dict]:
     """Resolve every component's lock and install the CLI's; return the records to write.
 
     Nothing is written here: the caller writes these files together, so a failure in any
@@ -610,7 +619,7 @@ def _lock_project(
     added: PackageMetadata | None,
     fetched: Path,
     settings: dict[str, str] | None,
-) -> tuple[dict[Path, str], dict]:
+) -> tuple[dict[Path, str | Path | None], dict]:
     pins, record, copies = _extension_pins(root, config, added, fetched)
     sources = {name: (copy, pins[name]) for name, copy in copies.items()}
     served = git_extensions.serve_copies(copies.values(), fetched)
@@ -618,6 +627,11 @@ def _lock_project(
     for component in locking.components(config):
         lock_roots = locking.roots(config, pins, record, component)
         name = locking.LOCK_FILES[component]
+        if lock_roots is None:
+            raise Failure(
+                ExitCode.CONFIG,
+                f"{name}: an extension's pin disagrees with its registration or record",
+            )
         previous = root / name
         try:
             text = resolve_lock(
@@ -644,9 +658,30 @@ def _lock_project(
         _refuse_index_pins_of_in_repo_names(name, lines, record)
         body = "".join(f"{line}\n" for line in lines)
         locks[component] = f"{locking.stamp_line(component, digest)}\n{body}"
-    install_lock(locks["cli"], root, [e.source_path for e in record.values() if e.source_path])
+    paths = [e.source_path for e in record.values() if e.source_path]
+    directories = {name: copy.directory for name, copy in copies.items()}
+    if added and settings:
+        ambiguous = [
+            key for key, raw in settings.items() if is_toml_time(_setting_value(raw, None))
+        ]
+        if ambiguous:
+            name = normalize_name(added.name)
+            with tempfile.TemporaryDirectory(prefix="vecten-settings-") as temp:
+                target = Path(temp) / "site"
+                target.mkdir()
+                install_lock(locks["cli"], root, paths, target=target)
+                if copies:
+                    install_sources(directories, record, root, target=target)
+                strings = _staged_string_settings(target, name)
+            for key in ambiguous:
+                if key not in strings:
+                    raise Failure(
+                        ExitCode.CONFIG,
+                        f"settings.{name}.{key}: value has no JSON type; use a string",
+                    )
+    install_lock(locks["cli"], root, paths)
     if copies:
-        install_sources({name: copy.directory for name, copy in copies.items()}, record, root)
+        install_sources(directories, record, root)
     manifests = load_manifests(config)
     services = load_services(config)
     apps = load_apps(config)
@@ -667,7 +702,7 @@ def _lock_project(
         for name, entry in record.items()
     }
     for name, entry in sorted(record.items()):
-        clash = colliding_service(entry.services, entry.apps)
+        clash = colliding_service(dict(entry.services), dict(entry.apps))
         if clash:
             raise Failure(
                 ExitCode.CONFIG,
@@ -681,7 +716,9 @@ def _lock_project(
         for key, raw in settings.items():
             value = _setting_value(raw, properties.get(key, {}).get("type"))
             if is_toml_time(value):
-                raise Failure(ExitCode.CONFIG, f"settings.{name}.{key}: value has no JSON type")
+                raise Failure(
+                    ExitCode.CONFIG, f"settings.{name}.{key}: value has no JSON type; use a string"
+                )
             table[key] = value
     effective_resources(config, record)
     for env in environments_named(config):
@@ -732,7 +769,7 @@ def _secrets_report(root: Path, config: VectenConfig, record: dict) -> dict:
     from vecten_shared.provider.local import LocalProvider
 
     declared = declared_secrets(config, record)
-    delivered = [n for n in declared if config.has(component_for(n))]
+    delivered = [n for n in declared if component_for(n) in config.components]
     local = set(LocalProvider(root, inside_compose=False).list_secrets())
     return {
         "undelivered": [n for n in declared if n not in delivered],
@@ -935,11 +972,12 @@ def check_declarations(root: Path, *, project_ci: bool = False) -> list[str]:
     if not local:
         return []
     for name in sorted(local):
-        entry = record[name]
-        if not installed_from(name, root / entry.source_path):
+        # The record check above refused every local entry recorded at another path.
+        source_path = f"extensions/{name}"
+        if not installed_from(name, root / source_path):
             raise Failure(
                 ExitCode.PREREQUISITE,
-                f"install {entry.source_path} editable in Vecten's environment before checking",
+                f"install {source_path} editable in Vecten's environment before checking",
             )
     manifests = load_manifests(config, only=local)
     for name in sorted(local):
@@ -1011,10 +1049,16 @@ def sync(root: Path) -> dict:
     from vecten.extension_skills import link_extension_skills
 
     link_extension_skills(root, config)
+    sources: dict[str, str] = {}
+    for name in directories:
+        origin = record[name].git
+        # `write_sources` fetches only the extensions the record holds from git.
+        assert origin is not None
+        sources[name] = origin.commit
     return {
         "lock": locking.LOCK_FILES["cli"],
         "extensions": {name: entry.version for name, entry in sorted(record.items())},
-        "sources": {name: record[name].git.commit for name in directories},
+        "sources": sources,
     }
 
 
@@ -1081,14 +1125,55 @@ def _refuse_bare_name_of_a_git_source(root: Path, req) -> None:
     )
 
 
+def _write_string_settings(target: Path, name: str, result: Path) -> None:
+    sys.path.insert(0, str(target))
+    dist = next(
+        d for d in metadata.distributions(path=[str(target)]) if normalize_name(d.name) == name
+    )
+    points = dist.entry_points.select(group="vecten.manifest")
+    schema = {}
+    if points:
+        (point,) = points
+        schema = parse_manifest(name, point.load()).settings or {}
+    result.write_text(
+        json.dumps(
+            [
+                key
+                for key, prop in schema.get("properties", {}).items()
+                if prop.get("type") == "string"
+            ]
+        )
+    )
+
+
+def _staged_string_settings(target: Path, name: str) -> set[str]:
+    # The CLI may already have a different version imported. A fresh process imports
+    # the candidate's declarations and dependencies from the staged installation first.
+    result_file = target.parent / (target.name + "-settings.json")
+    script = (
+        "from pathlib import Path\nimport sys\n"
+        "from vecten.extensions import _write_string_settings\n"
+        "_write_string_settings(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(target), name, str(result_file)],
+        capture_output=True,
+    )
+    if result.returncode:
+        raise Failure(
+            ExitCode.CONFIG, f"extension {name}: cannot load its staged settings manifest"
+        )
+    return set(json.loads(result_file.read_text()))
+
+
 def _setting_value(raw: str, declared_type: str | None):
     text = raw.strip()
     if declared_type == "string" and not text.startswith(('"', "'")):
-        return raw
+        return text
     try:
         return tomlkit.value(text).unwrap()
     except ValueError:
-        return raw
+        return text
 
 
 def add_extension(root: Path, package: str, *, settings: list[str] | None = None) -> dict:
@@ -1161,7 +1246,10 @@ def _add_extension(root: Path, package: str, fetched: Path, settings: list[str])
             doc["settings"][name] = tomlkit.table()
         for key in overrides:
             doc["settings"][name][key] = config.settings[name][key]
-    record = locking.parse_record(files[root / locking.RECORD_FILE]) or {}
+    record_file = files[root / locking.RECORD_FILE]
+    # `lock_project` holds the record as the text it writes, never as a link or a removal.
+    assert isinstance(record_file, str)
+    record = locking.parse_record(record_file) or {}
     services = _bind_services(doc, config, name, record.get(name), record)
     apps = _bind_apps(doc, config, name, record.get(name), record)
     services["hostnames"] += apps["hostnames"]
@@ -1382,7 +1470,7 @@ def source_changes(data: dict) -> list[str]:
     return lines
 
 
-def _differs(files: dict[Path, str | Path | None]) -> bool:
+def _differs(files: Mapping[Path, str | Path | None]) -> bool:
     """Whether writing `files` would change anything under the project."""
     for path, content in files.items():
         if isinstance(content, Path):

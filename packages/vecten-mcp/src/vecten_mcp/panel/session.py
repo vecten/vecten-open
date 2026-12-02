@@ -2,6 +2,7 @@
 admin panel under /admin and for the apps page under /apps."""
 
 import secrets
+from typing import TypedDict
 from urllib.parse import urlencode
 
 from vecten_mcp.auth.identity import challenge, cookie_name, cookie_value, digest
@@ -14,6 +15,17 @@ SESSION_SECONDS = 8 * 3600
 LOGIN_SECONDS = 600
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 LOOPBACK_REDIRECTS = 4
+
+
+class SessionClient(TypedDict):
+    client_id: str
+    client_name: str
+    redirect_uris: list[str]
+    token_endpoint_auth_method: str
+    grant_types: list[str]
+    response_types: list[str]
+    created_at: float
+    used: bool
 
 
 class PanelSessions:
@@ -45,7 +57,7 @@ class PanelSessions:
 
     def client(self, redirect):
         issuer_redirect = self.oauth.issuer + self.base + "/callback"
-        client = self.state.get("clients", self.client_id) or dict(
+        client: SessionClient = self.state.get("clients", self.client_id) or SessionClient(
             client_id=self.client_id,
             client_name=self.client_name,
             redirect_uris=[],

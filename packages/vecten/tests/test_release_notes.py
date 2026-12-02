@@ -48,6 +48,7 @@ release.
 
 def release_notes():
     spec = importlib.util.spec_from_file_location("release_notes", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -3,6 +3,7 @@
 import re
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
@@ -49,7 +50,7 @@ class OAuthService:
         backend,
         *,
         admins=(),
-        clock=time.time,
+        clock: Callable[[], float] = time.time,
         revoke_session=None,
         on_sign_in=None,
     ):
@@ -508,6 +509,12 @@ class OAuthService:
                 sid, session = self._session(device["principal_id"], client_id, conn)
                 return self._tokens(sid, session, conn)
         raise ValueError(error)
+
+    def close(self) -> None:
+        """Close the sign-in backend's HTTP client, where the backend holds one."""
+        client = getattr(self.backend, "client", None)
+        if client is not None:
+            client.close()
 
     def maintain(self):
         self.state.prune(self.clock())

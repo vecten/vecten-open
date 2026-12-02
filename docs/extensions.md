@@ -372,8 +372,9 @@ checked only for having a JSON type. TOML dates and times are refused; use strin
 To install with required settings, run for example
 `vecten extension add ./extensions/acme-resolution --set daily_cap=10 --set dry_run=false`.
 Each option sets a value for all environments unless an environment overrides it. The
-extension's settings schema determines how Vecten reads it. For a string setting, `--set account_id=12345` stores the text `12345`. A quoted TOML
-string such as `--set 'version="1.0"'` also works. For an integer setting,
+extension's settings schema determines how Vecten reads it. For a string setting,
+`--set 'account_id = 12345'` stores the text `12345`. To preserve surrounding spaces, put
+them inside a quoted TOML string, as in `--set 'label="  free text  "'`. For an integer setting,
 `--set 'daily_cap = 10'` stores the number 10.
 
 **Checks.** Values are checked against the manifest's schema, which may use `properties` typed

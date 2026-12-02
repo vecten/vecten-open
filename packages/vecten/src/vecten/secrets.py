@@ -118,7 +118,7 @@ def set_secret(
         value = local.get_secret(name)
     if value is None:
         raise Failure(ExitCode.INTERNAL, "no secret value")
-    if store is None:
+    if env is None or store is None:
         local.put_secret(name, value)
         return {"name": name, "env": "local", "copied": False}
     store.call(lambda: store.provider.put_secret(name, value))

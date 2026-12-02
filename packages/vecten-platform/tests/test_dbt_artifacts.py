@@ -52,8 +52,12 @@ def test_sink_from_environ_picks_s3_for_an_s3_url(tmp_path):
     )
     assert isinstance(sink, S3Sink)
     assert (sink.bucket, sink.prefix) == ("b", "platform/")
-    assert sink_from_environ({"VECTEN_ARTIFACT_URL": "s3://b/platform"}).prefix == "platform/"
-    assert sink_from_environ({"VECTEN_ARTIFACT_URL": "s3://b"}).prefix == ""
+    without_slash = sink_from_environ({"VECTEN_ARTIFACT_URL": "s3://b/platform"})
+    assert isinstance(without_slash, S3Sink)
+    assert without_slash.prefix == "platform/"
+    bucket_only = sink_from_environ({"VECTEN_ARTIFACT_URL": "s3://b"})
+    assert isinstance(bucket_only, S3Sink)
+    assert bucket_only.prefix == ""
     assert isinstance(sink_from_environ({"VECTEN_ARTIFACT_URL": ""}), DirectorySink)
 
 
@@ -78,8 +82,12 @@ def test_directory_sink_round_trips(tmp_path):
 
 
 def test_sink_from_environ(tmp_path):
-    assert sink_from_environ({"VECTEN_ARTIFACT_DIR": str(tmp_path)}).root == tmp_path
-    assert str(sink_from_environ({}).root) == "/opt/airflow/artifacts"
+    configured = sink_from_environ({"VECTEN_ARTIFACT_DIR": str(tmp_path)})
+    assert isinstance(configured, DirectorySink)
+    assert configured.root == tmp_path
+    default = sink_from_environ({})
+    assert isinstance(default, DirectorySink)
+    assert str(default.root) == "/opt/airflow/artifacts"
 
 
 def test_run_keys_sanitise_run_id():
@@ -114,6 +122,7 @@ def _azure_fakes():
     if name not in sys.modules:
         path = Path(__file__).parents[2] / "vecten-shared" / "tests" / "azure_fakes.py"
         spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)

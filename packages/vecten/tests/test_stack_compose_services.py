@@ -247,6 +247,7 @@ def test_a_record_naming_a_stack_secret_is_refused_for_a_service(tmp_path):
     with pytest.raises(Failure, match="acme.*AIRFLOW_FERNET_KEY"):
         generate_compose(config(BOUND), "vm", ["platform"], stack_dir, hosts=VM_HOSTS)
     record = read_record(stack_dir.parent.parent)
+    assert record is not None
     with pytest.raises(Failure, match="acme.*AIRFLOW_FERNET_KEY"):
         host_services(config(BOUND), record, ["platform"])
 

@@ -175,9 +175,11 @@ def test_the_authority_vouches_only_for_the_evaluation_names(tmp_path):
     cert = x509.load_pem_x509_certificate(authority.cert_path.read_bytes())
     constraints = cert.extensions.get_extension_for_class(x509.NameConstraints)
     assert constraints.critical
-    dns = {s.value for s in constraints.value.permitted_subtrees if isinstance(s, x509.DNSName)}
+    permitted = constraints.value.permitted_subtrees
+    assert permitted is not None
+    dns = {s.value for s in permitted if isinstance(s, x509.DNSName)}
     assert dns == {"acme.test", "demo.test", "localhost"}
-    ips = {s.value for s in constraints.value.permitted_subtrees if isinstance(s, x509.IPAddress)}
+    ips = {s.value for s in permitted if isinstance(s, x509.IPAddress)}
     assert ips == {ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128")}
 
 
@@ -186,9 +188,11 @@ def test_an_unconstrained_authority_from_before_is_replaced(tmp_path):
 
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
 
     authority = ca_mod.Authority.create(tmp_path)
     key = serialization.load_pem_private_key(authority.key_path.read_bytes(), password=None)
+    assert isinstance(key, ec.EllipticCurvePrivateKey)
     subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, ca_mod.NAME)])
     now = dt.datetime.now(dt.UTC)
     unconstrained = (
