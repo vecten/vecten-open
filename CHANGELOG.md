@@ -63,8 +63,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   import that only type checking needs.
 - `vecten update` no longer depends on your own Git setup. With tag signing on it failed. With a
   global ignore matching a template file (such as `.env*`), global hooks or whitespace fixing,
-  it could drop an upstream change or alter files without reporting a conflict. It now needs
-  Git 2.31 or later.
+  it could drop an upstream change or alter files without reporting a conflict. Template merges in
+  `vecten update` and `vecten init --deploy` now require Git 2.32 or later.
 
 ## [0.1.2] - 2026-11-26
 

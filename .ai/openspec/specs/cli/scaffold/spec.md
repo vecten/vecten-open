@@ -96,6 +96,12 @@ The scaffold SHALL render only files a project owner edits or an agent reads: `v
 - **WHEN** a new `vecten` release fixes a Terraform module and a project runs `update`
 - **THEN** only the `ref` in the thin root module changes and no project file conflicts
 
+#### Scenario: Git unavailable for a template merge
+
+- **WHEN** an update or deploy setup needs to merge a template and Git is missing, cannot
+  report its version, or is older than 2.32
+- **THEN** the CLI exits 3 before modifying any project files and names the required Git version
+
 #### Scenario: Edited project survives update
 
 - **WHEN** a project owner has edited a DAG and a mart and runs `update`

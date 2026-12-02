@@ -25,6 +25,7 @@ MERGE_ANSWERS = ".vecten-merge-answers.yml"
 ISOLATED_GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_ATTR_NOSYSTEM": "1",
     "GIT_CONFIG_COUNT": "3",
     "GIT_CONFIG_KEY_0": "core.excludesFile",
     "GIT_CONFIG_VALUE_0": os.devnull,
@@ -33,8 +34,8 @@ ISOLATED_GIT_ENV = {
     "GIT_CONFIG_KEY_2": "core.hooksPath",
     "GIT_CONFIG_VALUE_2": os.devnull,
 }
-# GIT_CONFIG_COUNT arrived in Git 2.31; older Git ignores it silently.
-MIN_GIT_VERSION = (2, 31)
+# Git first honors GIT_CONFIG_GLOBAL in 2.32.
+MIN_GIT_VERSION = (2, 32)
 
 
 def isolated_git_env(environ: Mapping[str, str]) -> dict[str, str]:
@@ -45,28 +46,38 @@ def isolated_git_env(environ: Mapping[str, str]) -> dict[str, str]:
 
 @contextmanager
 def isolated_copier_git() -> Generator[None]:
-    # Copier runs Git through plumbum, which copied os.environ at import; its own environment
-    # is the one to isolate, and `local.env()` restores it on exit.
+    # Copier uses plumbum for Git, but its version discovery also starts subprocesses
+    # directly. Both environments must describe the same temporary repository.
+    inherited = {key: value for key, value in os.environ.items() if key.startswith("GIT_")}
     with local.env():
         for name in [name for name in local.env.keys() if name.startswith("GIT_")]:
             del local.env[name]
         local.env.update(ISOLATED_GIT_ENV)
-        yield
+        try:
+            for name in inherited:
+                del os.environ[name]
+            os.environ.update(ISOLATED_GIT_ENV)
+            yield
+        finally:
+            for name in ISOLATED_GIT_ENV:
+                os.environ.pop(name, None)
+            os.environ.update(inherited)
 
 
 def require_git() -> None:
-    if shutil.which("git") is None:
-        raise Failure(ExitCode.PREREQUISITE, "git is required for vecten update")
-    found = subprocess.run(
-        ["git", "--version"], capture_output=True, text=True, timeout=30
-    ).stdout.strip()
+    need = ".".join(map(str, MIN_GIT_VERSION))
+    message = f"Merging the template needs Git {need} or later"
+    try:
+        result = subprocess.run(
+            ["git", "--version"], capture_output=True, text=True, timeout=30, check=True
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Failure(ExitCode.PREREQUISITE, f"{message}: {exc}") from None
+    found = result.stdout.strip()
     match = re.search(r"(\d+)\.(\d+)", found)
     version = (int(match[1]), int(match[2])) if match else (0, 0)
     if version < MIN_GIT_VERSION:
-        need = ".".join(map(str, MIN_GIT_VERSION))
-        raise Failure(
-            ExitCode.PREREQUISITE, f"vecten update needs Git {need} or later, found {found!r}"
-        )
+        raise Failure(ExitCode.PREREQUISITE, f"{message}, found {found!r}")
 
 
 def git(root: Path, *args: str) -> None:

@@ -292,6 +292,16 @@ def test_an_owner_edit_of_a_globally_ignored_file_is_a_conflict_not_overwritten(
     assert "A=3" in merged[".env.example"]
 
 
+def test_xdg_attributes_preserve_disjoint_owner_and_upstream_edits(tmp_path):
+    home = hostile_home(tmp_path)
+    (home / ".config/git/attributes").write_text("*.txt -diff\n")
+    old = {"a.txt": "first\n" + MIDDLE + "last\n"}
+    new = {"a.txt": "new first\n" + MIDDLE + "last\n"}
+    current = {"a.txt": "first\n" + MIDDLE + "my last\n"}
+    merged, conflicts = merge_in_fresh_process(tmp_path, home, old, new, current)
+    assert (merged, conflicts) == ({"a.txt": "new first\n" + MIDDLE + "my last\n"}, [])
+
+
 def test_a_global_hook_does_not_reach_the_merge(tmp_path):
     hooks = tmp_path / "hooks"
     hooks.mkdir()
@@ -319,12 +329,7 @@ def test_global_whitespace_fixing_keeps_the_owners_trailing_spaces(tmp_path):
 
 def test_git_variables_in_the_callers_environment_do_not_reach_the_merge(tmp_path):
     home = hostile_home(tmp_path)
-    (tmp_path / "excluded").write_text(".env*\n")
-    leaked = {
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "core.excludesFile",
-        "GIT_CONFIG_VALUE_0": str(tmp_path / "excluded"),
-    }
+    leaked = {"GIT_DIR": str(tmp_path / "absent.git")}
     merged, conflicts = merge_in_fresh_process(
         tmp_path, home, ENV_FILE_OLD, ENV_FILE_NEW, ENV_FILE_OLD.copy(), leaked
     )
@@ -345,12 +350,15 @@ def test_copiers_git_environment_is_isolated_then_restored():
 
     # plumbum's own context: on exit it swaps in its saved copy, which a monkeypatch of the
     # dict it replaced would never restore.
+    before = local.env.getdict().copy()
     with local.env(GIT_DIR="/elsewhere"):
+        caller = local.env.getdict().copy()
         with isolated_copier_git():
             assert "GIT_DIR" not in local.env
             assert local.env["GIT_CONFIG_KEY_0"] == "core.excludesFile"
-        assert local.env["GIT_DIR"] == "/elsewhere" and "GIT_CONFIG_KEY_0" not in local.env
-    assert "GIT_DIR" not in local.env
+            assert local.env["GIT_ATTR_NOSYSTEM"] == "1"
+        assert local.env.getdict() == caller
+    assert local.env.getdict() == before
 
 
 def test_a_git_too_old_to_isolate_the_merge_is_refused_by_name(tmp_path, monkeypatch):
@@ -359,11 +367,27 @@ def test_a_git_too_old_to_isolate_the_merge_is_refused_by_name(tmp_path, monkeyp
 
     fake = tmp_path / "bin" / "git"
     fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\necho 'git version 2.30.9'\n")
+    fake.write_text("#!/bin/sh\necho 'git version 2.31.9'\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
-    with pytest.raises(Failure, match=r"needs Git 2\.31 or later, found 'git version 2\.30\.9'"):
+    with pytest.raises(Failure, match=r"needs Git 2\.32 or later, found 'git version 2\.31\.9'"):
         merge_snapshots(tmp_path, {}, {}, {})
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("cannot execute git"), subprocess.TimeoutExpired("git", 30)]
+)
+def test_unavailable_git_is_a_prerequisite_failure(monkeypatch, error):
+    from vecten.scaffold.merge import require_git
+    from vecten_shared.output import ExitCode, Failure
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(Failure, match="Merging the template needs Git") as caught:
+        require_git()
+    assert caught.value.code == ExitCode.PREREQUISITE
 
 
 def test_the_template_snapshot_keeps_files_its_own_gitignore_names(tmp_path):
