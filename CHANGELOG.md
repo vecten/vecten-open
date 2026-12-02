@@ -65,8 +65,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   global ignore matching a template file (such as `.env*`), global hooks or whitespace fixing,
   it could drop an upstream change or alter files without reporting a conflict. It now needs
   Git 2.31 or later.
-
-- Snowflake group binding allows five minutes for the grant check. Confirming a pending role checks it once.
+- Snowflake group binding allows five minutes for the grant check. Confirming a pending role
+  checks it once.
 
 ## [0.1.2] - 2026-11-26
 

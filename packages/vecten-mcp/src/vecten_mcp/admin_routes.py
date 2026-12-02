@@ -48,8 +48,11 @@ def admin_routes(runtime):
                 return failure("invalid operation or request", 400)
             recorded = True
             call = partial(service.call, caller, operation, data, surface="api", write=write)
-            # A live app listing can wait for remote health endpoints.
-            result = await run_in_threadpool(call) if operation == "apps" else call()
+            # App health requests and warehouse binding checks can each take seconds.
+            if operation in {"apps", "groups/bind", "groups/confirm", "groups/confirm-role"}:
+                result = await run_in_threadpool(call)
+            else:
+                result = call()
             return JSONResponse({"ok": True, "data": result}, headers={"Cache-Control": "no-store"})
         except AdminRefused as exc:
             return failure(str(exc), 403)

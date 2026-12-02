@@ -396,16 +396,21 @@ class AccessService:
             "review": self.adapter.review_statement(bound),
         }
 
-    def _bound(self, group):
+    def _bound(self, group, expected_role=None):
         binding = self.state.get("bindings", group)
         if not binding:
-            raise ValueError(f"group {group} has no bound role")
+            hint = (
+                f". Run `vecten group bind {group} {expected_role}` in this environment first."
+                if expected_role
+                else ""
+            )
+            raise ValueError(f"group {group} has no bound role{hint}")
         return binding
 
     def confirm_binding(self, group, *, expected_role=None):
         role = self.require_group(group)["warehouse_role"]
         with self.lock:
-            bound = self._bound(group)["bound_role"]
+            bound = self._bound(group, expected_role)["bound_role"]
             if expected_role is not None and bound != expected_role:
                 raise ValueError(f"group {group} binds {bound}, not {expected_role}")
             self._check_bound(bound)

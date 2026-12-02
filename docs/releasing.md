@@ -1569,11 +1569,9 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 5. When the answer comes: `vecten login --env prod --complete --json` prints
    `authenticated: true`. If the device code lapsed first, run step 2 again and send only the
    new code. Record each step's answer in its row.
-6. On a shared Snowflake account, binding a role (`vecten group bind`) cannot finish from the
-   CLI: the binding check takes about 50 s and the CLI gives up at 30 s (#202). Run the bind
-   (it is recorded although the CLI reports a failure; `vecten group list` shows it pending),
-   run its grant as an administrator, and have the maintainer confirm it in the admin panel
-   (Users and groups, the group, Confirm) as a step of the second part.
+6. On a shared Snowflake account, run `vecten group bind <group> <role> --env <env>`.
+   Have the administrator run the grant, then repeat the bind command with `--confirm`.
+   If a read times out, check `vecten group list --env <env>` for the recorded binding.
 
 ### A shell on a host
 

@@ -340,11 +340,17 @@ def test_a_group_role_is_named_and_an_existing_role_bound_over_the_admin_api(adm
 
     with client:
         created = call("groups/create", {"name": "finance", "role": "fin_readers"})
+        missing = call("groups/confirm-role", {"group": "finance", "role": "finance_analyst"})
+        assert missing.status_code == 400
+        assert "vecten group bind finance finance_analyst" in missing.json()["error"]
         bound = call("groups/bind", {"group": "finance", "role": "finance_analyst"})
         early = call("groups/confirm", {"group": "finance"})
         held.add(("fin_readers", "finance_analyst"))
         wrong = call("groups/confirm-role", {"group": "finance", "role": "other"})
         assert wrong.status_code == 400
+        groups = client.get("/api/admin/groups", headers=headers).json()["data"]
+        finance = next(group for group in groups if group["name"] == "finance")
+        assert (finance["bound_role"], finance["binding"]) == ("finance_analyst", "pending")
         confirmed = call("groups/confirm-role", {"group": "finance", "role": "finance_analyst"})
         listed = client.get("/api/admin/groups", headers=headers)
         unbound = call("groups/unbind", {"group": "finance"})

@@ -94,7 +94,15 @@ def test_admin_requests_carry_token_and_refresh_privately(tmp_path):
 
 
 @pytest.mark.parametrize("operation", ["groups/bind", "groups/confirm-role"])
-def test_slow_binding_has_its_own_timeout_and_recovery_hint(tmp_path, operation):
+@pytest.mark.parametrize(
+    ("timeout", "hint"),
+    [
+        (httpx.ReadTimeout, r"may still be working.*vecten group list --env staging"),
+        (httpx.ConnectTimeout, "verify the endpoint"),
+        (httpx.PoolTimeout, "verify the endpoint"),
+    ],
+)
+def test_slow_binding_has_its_own_timeout_and_recovery_hint(tmp_path, operation, timeout, hint):
     from vecten.mcp_client import request_admin
 
     cache = TokenCache(tmp_path / "tokens.json")
@@ -103,11 +111,13 @@ def test_slow_binding_has_its_own_timeout_and_recovery_hint(tmp_path, operation)
     def handle(req):
         assert req.extensions["timeout"]["read"] == 300
         assert req.extensions["timeout"]["connect"] == 30
-        raise httpx.ReadTimeout("no response", request=req)
+        raise timeout("no response", request=req)
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http:
-        with pytest.raises(Failure, match=r"may still be working.*vecten group list"):
-            request_admin("https://mcp.example", operation, {}, cache=cache, http=http)
+        with pytest.raises(Failure, match=hint):
+            request_admin(
+                "https://mcp.example", operation, {}, cache=cache, http=http, env="staging"
+            )
 
 
 def test_older_server_checks_the_named_role_before_confirming(tmp_path):

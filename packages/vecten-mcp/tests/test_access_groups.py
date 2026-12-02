@@ -212,6 +212,17 @@ def test_a_confirmed_binding_whose_grant_is_gone_is_listed_in_access_health():
     assert result["complete"]
 
 
+def test_confirm_binding_verifies_the_expected_role():
+    adapter = Adapter()
+    access = service(adapter)
+    access.create_group("finance")
+    access.bind("finance", "finance_analyst")
+    adapter.granted["finance"] = {"finance_analyst"}
+    with pytest.raises(ValueError, match="binds finance_analyst"):
+        access.confirm_binding("finance", expected_role="other")
+    assert access.confirm_binding("finance", expected_role="finance_analyst")["confirmed"]
+
+
 def test_a_pending_binding_is_not_reported_missing():
     access = service()
     access.create_group("finance")
