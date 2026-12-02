@@ -53,15 +53,15 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
+- `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
+  cloud's module deploys for it, rather than at that component's standard VM.
+- A sign-in the MCP gate began, finished after the server restarted without the gate, answers
+  the usual "start again from your client" page instead of a server error.
 - Extension installation preserves numeric-looking and date-like string identifiers. Quoting
   a string preserves spaces around the value.
 - Non-finite numeric settings produce a configuration error. Missing Postgres schema helpers
   name the provisioner command to rerun.
 - Connector recording help distinguishes the output limit from the 200-record upstream sample.
-- `vecten estimate` prices a `minimal` project with one component at the minimal VM, which every
-  cloud's module deploys for it, rather than at that component's standard VM.
-- A sign-in the MCP gate began, finished after the server restarted without the gate, answers
-  the usual "start again from your client" page instead of a server error.
 - An extension tool that asks the client for input keeps its request; definition notices wait
   for an ordinary result instead of being marked delivered and lost.
 - The CLI starts with typer older than 0.26, which `pyproject.toml` allows; it failed on an
