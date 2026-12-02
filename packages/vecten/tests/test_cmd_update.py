@@ -344,15 +344,15 @@ def test_copiers_git_environment_is_isolated_then_restored():
     from vecten.scaffold.merge import isolated_copier_git
 
     # plumbum's own context: on exit it swaps in its saved copy, which a monkeypatch of the
-    # dict it replaced would never restore. The suite sets its own GIT_CONFIG_* for every
-    # test, so the caller's value here is one of the test's.
+    # dict it replaced would never restore.
+    before = local.env.getdict().copy()
     with local.env(GIT_DIR="/elsewhere", GIT_CONFIG_KEY_0="user.caller"):
+        caller = local.env.getdict().copy()
         with isolated_copier_git():
             assert "GIT_DIR" not in local.env
             assert local.env["GIT_CONFIG_KEY_0"] == "core.excludesFile"
-        assert local.env["GIT_DIR"] == "/elsewhere"
-        assert local.env["GIT_CONFIG_KEY_0"] == "user.caller"
-    assert "GIT_DIR" not in local.env
+        assert local.env.getdict() == caller
+    assert local.env.getdict() == before
 
 
 def test_a_git_too_old_to_isolate_the_merge_is_refused_by_name(tmp_path, monkeypatch):
