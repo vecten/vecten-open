@@ -13,7 +13,7 @@ import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -103,14 +103,14 @@ class AzureControlPlane(AzureRuntimeProvider):
     # an error to report, not a scope to skip.
     skips_refused_vaults = False
 
-    cloud = CLOUD_ROOT
+    cloud: str = CLOUD_ROOT
     # The plan identity cannot read Key Vault secret values, which a refresh of a secret
     # reads, and the role that could reads every secret.
-    cloud_only_plans_refresh = False
-    admin_grants = ("azure_pg_admin",)
+    cloud_only_plans_refresh: bool = False
+    admin_grants: tuple[str, ...] = ("azure_pg_admin",)
     # Flexible Server has no deletion protection, and a lock would need rights that let CI
     # lift it, so the apply refuses instead.
-    guarded_resources = ("azurerm_postgresql_flexible_server",)
+    guarded_resources: tuple[str, ...] = ("azurerm_postgresql_flexible_server",)
 
     def __init__(self, project_root: Path, env: str):
         # `<prefix>-state` names an environment's state group, so an environment whose name
@@ -525,7 +525,7 @@ class AzureControlPlane(AzureRuntimeProvider):
     @contextmanager
     def admin_connection(
         self, outputs: EnvironmentOutputs, instance: PostgresOutput
-    ) -> Iterator[dict[str, Any]]:
+    ) -> Generator[dict[str, Any]]:
         """The server's own name, which resolves to its public endpoint outside the network,
         verified with its name and chain against public roots: Azure's server certificates
         chain to DigiCert Global Root G2 (spike S1), which certifi carries."""

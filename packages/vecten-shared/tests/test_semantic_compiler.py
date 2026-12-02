@@ -218,6 +218,7 @@ def test_semiadditive_last_and_average_execute_correctly(model_dir, tmp_path):
     spec = importlib.util.spec_from_file_location(
         "semantic_docker_util", Path(__file__).with_name("docker_util.py")
     )
+    assert spec is not None and spec.loader is not None
     util = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(util)
     docker_available, pg_container = util.docker_available, util.pg_container

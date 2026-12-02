@@ -30,6 +30,10 @@ def load_dags(config: VectenConfig) -> dict[str, object]:
     for path in paths:
         module_name = "vecten_dag_" + hashlib.sha256(str(path).encode()).hexdigest()
         spec = importlib.util.spec_from_file_location(module_name, path)
+        # A `.py` path always gets a source loader, so a missing one means a broken importlib.
+        if spec is None or spec.loader is None:
+            raise ImportError(f"no module loader for extension DAG {path}")
+        loader = spec.loader
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
         # The outer DagBag must attribute these DAGs to the generated loader in its bundle,
@@ -39,7 +43,7 @@ def load_dags(config: VectenConfig) -> dict[str, object]:
         DagContext.autoregistered_dags.clear()
         DagContext.current_autoregister_module_name = module_name
         try:
-            spec.loader.exec_module(module)
+            loader.exec_module(module)
             found = {v for v in vars(module).values() if isinstance(v, DAG)}
             found.update(dag for dag, _ in DagContext.autoregistered_dags)
         except Exception as exc:

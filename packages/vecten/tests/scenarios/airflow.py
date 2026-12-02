@@ -23,7 +23,9 @@ TOKEN = "fake-airflow-jwt"
 def failure_log(exc_type: str, exc_value: str, lines: tuple[str, ...] = ()) -> str:
     """A failed task's log: its own lines, then the line carrying the raised exception."""
     stamp = "2026-10-20T02:00:00.000000Z"
-    events = [{"timestamp": stamp, "level": "info", "event": line} for line in lines]
+    events: list[dict[str, object]] = [
+        {"timestamp": stamp, "level": "info", "event": line} for line in lines
+    ]
     events.append(
         {
             "timestamp": stamp,

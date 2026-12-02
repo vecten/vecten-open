@@ -62,7 +62,9 @@ def test_validate_refuses_yaml_document(osi):
     (osi / "extra.yml").write_text("metrics: []")
     report = validate_osi(osi, warehouse_kind="postgres")
     assert [e.code for e in report.errors] == ["not_json_document"]
-    assert "extra.yml" in report.errors[0].document
+    document = report.errors[0].document
+    assert document is not None
+    assert "extra.yml" in document
 
 
 def test_documents_are_named_relative_to_the_osi_directory(osi):
@@ -76,7 +78,8 @@ def test_schema_violation_names_document_and_path(osi):
     _edit(osi / "datasets.json", lambda d: d["semantic_model"][0]["datasets"][0].pop("source"))
     report = validate_osi(osi, warehouse_kind="postgres")
     err = report.errors[0]
-    assert err.code == "schema" and err.document.endswith("datasets.json")
+    assert err.code == "schema" and err.document is not None
+    assert err.document.endswith("datasets.json")
     assert "source" in err.message
     assert "semantic_model/0/datasets/0" in err.path
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from dlt.common.normalizers.json.helpers import normalize_table_identifier
 from dlt.common.schema import Schema
+from dlt.common.schema.typing import TTableSchema
 from dlt.common.schema.utils import get_nested_tables, remove_processing_hints
 
 
@@ -25,11 +26,14 @@ def recorded_schema(
     roots = dict.fromkeys(routes)
     for root in roots:
         schema.get_table(root)
-    tables = {
-        table["name"]: deepcopy(table)
-        for root in roots
-        for table in get_nested_tables(schema.tables, root)
-    }
+    tables: dict[str, TTableSchema] = {}
+    for root in roots:
+        for table in get_nested_tables(schema.tables, root):
+            # dlt marks `name` optional on the TypedDict, but a schema's stored tables carry it.
+            name = table.get("name")
+            if name is None:
+                raise ValueError(f"dlt schema table nested under {root!r} has no name: {table}")
+            tables[name] = deepcopy(table)
     remove_processing_hints(tables)
     for table in tables.values():
         # The local warehouse chooses its own destination and file formats.

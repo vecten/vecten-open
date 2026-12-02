@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from typing import Protocol
 
@@ -111,7 +111,7 @@ class SessionManagerTunnel:
     @contextmanager
     def open(
         self, instance_id: str, remote_host: str, remote_port: int, local_port: int, region: str
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         if shutil.which("aws") is None:
             raise Failure(
                 ExitCode.PREREQUISITE,

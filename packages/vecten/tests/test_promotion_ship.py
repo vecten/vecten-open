@@ -110,6 +110,12 @@ def released(cloud: Path, host: str) -> Path | None:
     return MockCloud.release(cloud, host)
 
 
+def current_release(cloud: Path, host: str) -> Path:
+    release = released(cloud, host)
+    assert release is not None, host
+    return release
+
+
 # Inside Actions: `ship --env <env> --commit <sha>`
 
 
@@ -119,7 +125,7 @@ def test_a_promoted_commit_ships_its_content_with_the_heads_facts(invoke, repo, 
     assert r.exit_code == 0, r.stdout
     assert doc(r)["commit"] == repo.a
     for host in ("mcp", "platform"):
-        release = released(repo.cloud, host)
+        release = current_release(repo.cloud, host)
         assert release.name == repo.a
         assert (release / MARKER).read_text() == "a\n"
         # Commit a predates prod's deploy; the head's facts say prod is deployed.
@@ -137,7 +143,7 @@ def test_an_abbreviated_commit_ships_the_full_one(invoke, repo, monkeypatch):
     use_gh(monkeypatch, FakeGh(statuses={repo.a: [DEV_OK]}))
     r = invoke("ship", "--env", "prod", "--commit", repo.a[:10], "--json")
     assert r.exit_code == 0, r.stdout
-    assert released(repo.cloud, "mcp").name == repo.a
+    assert current_release(repo.cloud, "mcp").name == repo.a
 
 
 @pytest.mark.parametrize("dev_status", [None, "failure", "pending"])
@@ -213,7 +219,7 @@ def test_the_first_environment_ships_a_given_commit_without_a_status_check(
     gh = use_gh(monkeypatch, FakeGh())
     r = invoke("ship", "--env", "dev", "--commit", repo.a, "--json")
     assert r.exit_code == 0, r.stdout
-    assert (released(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
+    assert (current_release(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
     assert gh.named("api", f"repos/acme/data/commits/{repo.a}/status") == []
     assert gh.posted_statuses()[-1] == (repo.a, "vecten/ship/dev", "success")
 
@@ -239,7 +245,7 @@ def test_the_checked_out_commit_ships_from_the_checkout_itself(invoke, repo, mon
     gh = use_gh(monkeypatch, FakeGh(statuses={repo.b: [DEV_OK]}))
     r = invoke("ship", "--env", "prod", "--commit", repo.b, "--json")
     assert r.exit_code == 0, r.stdout
-    assert (released(repo.cloud, "mcp") / MARKER).read_text() == "b\n"
+    assert (current_release(repo.cloud, "mcp") / MARKER).read_text() == "b\n"
     assert gh.posted_statuses()[-1] == (repo.b, "vecten/ship/prod", "success")
 
 
@@ -379,7 +385,7 @@ def test_a_commit_dev_shipped_from_before_the_order_ships_to_prod(invoke, adopte
     gh = use_gh(monkeypatch, FakeGh(statuses={adopted.old: [DEV_OK]}))
     r = invoke("ship", "--env", "prod", "--commit", adopted.old, "--json")
     assert r.exit_code == 0, r.stdout
-    release = released(adopted.cloud, "mcp")
+    release = current_release(adopted.cloud, "mcp")
     assert (release / MARKER).read_text() == "old\n"
     # The old commit records prod's first deploy; the head records its latest.
     assert load_config(release).environments["prod"].deployed_commit == REDEPLOYED
@@ -429,7 +435,7 @@ def test_a_deploy_ships_the_git_sources_it_fetched_before_terraform(invoke, repo
     r = invoke("deploy", "--env", "prod", "--commit", repo.a, "--json")
     assert r.exit_code == 0, r.stdout
     assert events == ["sources", "terraform"]
-    assert (released(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
+    assert (current_release(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
 
 
 def test_a_commit_that_is_no_commit_id_is_usage(invoke, repo, monkeypatch):
@@ -459,7 +465,7 @@ def test_a_promoted_deploy_applies_the_commits_roots_and_ships_it(invoke, repo, 
     [(env, tfvars)] = applied
     assert env == "prod" and "# written after a" not in tfvars
     assert doc(r)["commit"] == repo.a
-    assert (released(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
+    assert (current_release(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
     assert gh.posted_statuses()[-1] == (repo.a, "vecten/ship/prod", "success")
 
 
@@ -702,7 +708,7 @@ def test_an_unknown_fact_on_the_head_is_named_and_the_promotion_ships(invoke, re
     assert r.exit_code == 0, r.stdout
     [warning] = doc(r)["warnings"]
     assert "fact_from_a_newer_vecten" in warning and "environments.prod" in warning
-    shipped = load_config(released(repo.cloud, "mcp"))
+    shipped = load_config(current_release(repo.cloud, "mcp"))
     assert shipped.environments["prod"].deployed_commit == COMMIT
     assert gh.posted_statuses()[-1] == (repo.a, "vecten/ship/prod", "success")
 
@@ -751,4 +757,4 @@ def test_a_promoted_deploy_also_reads_the_heads_facts_leniently(invoke, repo, mo
     r = invoke("deploy", "--env", "prod", "--commit", repo.a, "--json")
     assert r.exit_code == 0, r.stdout
     assert any("fact_from_a_newer_vecten" in w for w in doc(r)["warnings"])
-    assert (released(repo.cloud, "mcp") / MARKER).read_text() == "a\n"
+    assert (current_release(repo.cloud, "mcp") / MARKER).read_text() == "a\n"

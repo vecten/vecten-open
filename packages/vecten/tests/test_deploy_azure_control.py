@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from vecten.deploy import azure as azure_pkg
 from vecten.deploy.azure import bootstrap
+from vecten.deploy.azure import control as azure_control
 from vecten.deploy.azure.control import AzureControlPlane
 from vecten.deploy.control import SUPPORTED_CLOUDS, ControlPlane, get_control_plane
 from vecten_shared.output import ExitCode, Failure
@@ -17,6 +17,7 @@ def _fake_module():
         spec = importlib.util.spec_from_file_location(
             name, Path(__file__).with_name("azure_arm_fake.py")
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -41,16 +42,14 @@ def test_azure_is_a_supported_cloud_with_its_control_plane(tmp_path):
 def test_check_login_takes_the_subscription_from_the_environment(tmp_path, monkeypatch):
     fakes.FakeArm().install(monkeypatch)
     monkeypatch.setenv("AZURE_SUBSCRIPTION_ID", SUB)
-    monkeypatch.setattr(
-        azure_pkg.control, "az_account", lambda: pytest.fail("az must not run in CI")
-    )
+    monkeypatch.setattr(azure_control, "az_account", lambda: pytest.fail("az must not run in CI"))
     assert AzureControlPlane(tmp_path, "prod").check_login() == SUB
 
 
 def test_check_login_asks_az_on_the_laptop(tmp_path, monkeypatch):
     fakes.FakeArm().install(monkeypatch)
     monkeypatch.delenv("AZURE_SUBSCRIPTION_ID", raising=False)
-    monkeypatch.setattr(azure_pkg.control, "az_account", lambda: {"id": SUB, "tenantId": "t"})
+    monkeypatch.setattr(azure_control, "az_account", lambda: {"id": SUB, "tenantId": "t"})
     assert AzureControlPlane(tmp_path, "prod").check_login() == SUB
 
 
@@ -60,7 +59,7 @@ def test_no_login_exits_3(tmp_path, monkeypatch):
     def no_login():
         raise Failure(ExitCode.PREREQUISITE, "not signed in to Azure; run `az login`")
 
-    monkeypatch.setattr(azure_pkg.control, "az_account", no_login)
+    monkeypatch.setattr(azure_control, "az_account", no_login)
     with pytest.raises(Failure) as exc:
         AzureControlPlane(tmp_path, "prod").check_login()
     assert exc.value.code == ExitCode.PREREQUISITE and "az login" in exc.value.message
@@ -71,7 +70,7 @@ def test_bootstrap_env_hands_bootstrap_the_target(tmp_path, monkeypatch):
     arm.credential.claims = {"oid": "operator-oid", "idtyp": "user", "tid": "tenant-x"}
     monkeypatch.setenv("AZURE_SUBSCRIPTION_ID", SUB)
     monkeypatch.setattr(
-        azure_pkg.control,
+        azure_control,
         "check_tfvars",
         lambda root, config, env: {"region": "polandcentral", "dns_zone": "acme.example"},
     )
@@ -87,7 +86,7 @@ def test_bootstrap_env_hands_bootstrap_the_target(tmp_path, monkeypatch):
             report={"created": ["x"]},
         )
 
-    monkeypatch.setattr(azure_pkg.control.bootstrap, "prepare", prepare)
+    monkeypatch.setattr(azure_control.bootstrap, "prepare", prepare)
     plane = AzureControlPlane(tmp_path, "prod")
     config = type("C", (), {"project": type("P", (), {"name": "acme"})()})()
     monkeypatch.setattr(plane, "config", lambda: config)
@@ -143,6 +142,7 @@ def test_secret_set_before_deploy_uses_the_recorded_vault_prefix(tmp_path, monke
     spec = importlib.util.spec_from_file_location("vecten_shared_tests_azure_fakes", shared)
     fakes_kv = sys.modules.get("vecten_shared_tests_azure_fakes")
     if fakes_kv is None:
+        assert spec is not None and spec.loader is not None
         fakes_kv = importlib.util.module_from_spec(spec)
         sys.modules["vecten_shared_tests_azure_fakes"] = fakes_kv
         spec.loader.exec_module(fakes_kv)
@@ -280,6 +280,7 @@ def _blob_fake(monkeypatch):
     name = "vecten_shared_tests_azure_fakes"
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, shared)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -373,7 +374,9 @@ def test_a_leased_state_blob_is_a_held_lock(tmp_path, monkeypatch):
     fake.metadata[("vtsstate", "tfstate", "prod/azure.tfstate")] = {
         "terraformlockid": base64.b64encode(json.dumps(info).encode()).decode()
     }
-    record, lock, remedy = plane.state_lock(root)
+    held = plane.state_lock(root)
+    assert held is not None
+    record, lock, remedy = held
     assert record == info
     assert lock == "az://vtsstate/tfstate/prod/azure.tfstate"
     assert "lease" in remedy and "prod/azure.tfstate" in remedy
@@ -451,7 +454,7 @@ def applied(tmp_path, monkeypatch):
             {"properties": {"network": {"publicNetworkAccess": "Disabled"}}},
         )
     monkeypatch.setattr(
-        azure_pkg.control, "check_tfvars", lambda root, config, env: {"region": "polandcentral"}
+        azure_control, "check_tfvars", lambda root, config, env: {"region": "polandcentral"}
     )
     plane = _project_with_root(tmp_path)
     outputs = plane.store_outputs(STANDARD)
@@ -505,7 +508,7 @@ def test_public_access_left_open_without_the_opt_in_refuses(applied):
 def test_public_access_with_the_opt_in_is_left_open(applied, monkeypatch):
     plane, outputs, arm, _ = applied
     monkeypatch.setattr(
-        azure_pkg.control,
+        azure_control,
         "check_tfvars",
         lambda root, config, env: {"database_public_cidrs": ["203.0.113.7/32"]},
     )
@@ -531,7 +534,7 @@ def test_admin_access_needs_the_public_opt_in(applied, monkeypatch):
         plane.require_admin_access()
     assert exc.value.code == ExitCode.REFUSED and "database_public_cidrs" in exc.value.message
     monkeypatch.setattr(
-        azure_pkg.control,
+        azure_control,
         "check_tfvars",
         lambda root, config, env: {"database_public_cidrs": ["203.0.113.7/32"]},
     )
@@ -605,8 +608,8 @@ def test_ship_hosts_records_each_hosts_identity_in_its_bundle(applied, monkeypat
         path.write_bytes(b"b")
         return path
 
-    monkeypatch.setattr(azure_pkg.control, "build_host_bundle", build)
-    monkeypatch.setattr(azure_pkg.control, "prepare_bundle_metadata", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(azure_control, "build_host_bundle", build)
+    monkeypatch.setattr(azure_control, "prepare_bundle_metadata", lambda *a, **k: ({}, {}))
     monkeypatch.setattr(
         ship_mod,
         "ship_host",
@@ -662,6 +665,7 @@ def test_the_operators_listing_reports_a_vault_that_refuses_it(tmp_path, monkeyp
     spec = importlib.util.spec_from_file_location("vecten_shared_tests_azure_fakes", shared)
     fakes_kv = sys.modules.get("vecten_shared_tests_azure_fakes")
     if fakes_kv is None:
+        assert spec is not None and spec.loader is not None
         fakes_kv = importlib.util.module_from_spec(spec)
         sys.modules["vecten_shared_tests_azure_fakes"] = fakes_kv
         spec.loader.exec_module(fakes_kv)

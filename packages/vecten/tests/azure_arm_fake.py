@@ -111,7 +111,7 @@ class FakeArm(BaseAdapter):
     def close(self) -> None:
         pass
 
-    def send(self, request, **kwargs):
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         url = urlsplit(request.url)
         path = url.path.rstrip("/")
         key = path.lower()

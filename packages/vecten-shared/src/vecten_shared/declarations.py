@@ -28,6 +28,8 @@ from vecten_shared.stack_secrets import (
 )
 
 if TYPE_CHECKING:
+    from jsonschema.protocols import Validator
+
     from vecten_shared.config import VectenConfig
     from vecten_shared.extension_record import Extension
 
@@ -97,7 +99,7 @@ def _manifest_failure(extension: str, key: str, problem: str) -> Failure:
 
 
 @cache
-def _settings_validator_class():
+def _settings_validator_class() -> type[Validator]:
     from jsonschema import Draft202012Validator, ValidationError, validators
 
     def multiple_of(validator, divisor, value, schema):
@@ -267,10 +269,10 @@ def check_settings(config: VectenConfig, record: dict[str, Extension], env: str)
                 )
             continue
         schema = {**entry.settings, "type": "object", "additionalProperties": False}
-        properties = schema.get("properties", {})
+        properties = entry.settings.get("properties", {})
         for key in sorted(set(values) - set(properties)):
             raise _settings_failure(namespace, key, env, "unknown setting")
-        for key in schema.get("required", []):
+        for key in entry.settings.get("required", []):
             if key not in values:
                 raise _settings_failure(namespace, key, env, "required and not set")
         validator = _settings_validator_class()(schema)

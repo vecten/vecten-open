@@ -13,7 +13,7 @@ import json
 import re
 import tempfile
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -194,7 +194,9 @@ def _head_facts(text: str, path: str) -> HeadFacts:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise Failure(ExitCode.CONFIG, f"{path}: {exc}") from None
-    deploy = raw.get("deploy") if isinstance(raw.get("deploy"), dict) else {}
+    deploy = raw.get("deploy")
+    if not isinstance(deploy, dict):
+        deploy = {}
     declared = deploy.get("promotion")
     order = DEFAULT_PROMOTION
     if declared is not None:
@@ -205,7 +207,9 @@ def _head_facts(text: str, path: str) -> HeadFacts:
             raise Failure(ExitCode.CONFIG, f"{path}: deploy.promotion: {problem}")
         order = tuple(declared)
     known = set(EnvironmentFacts.model_fields)
-    tables = raw.get("environments") if isinstance(raw.get("environments"), dict) else {}
+    tables = raw.get("environments")
+    if not isinstance(tables, dict):
+        tables = {}
     environments: dict[str, EnvironmentFacts] = {}
     warnings: list[str] = []
     for env, table in tables.items():
@@ -233,7 +237,7 @@ def _head_facts(text: str, path: str) -> HeadFacts:
 @contextmanager
 def promoted_tree(
     git: ToolRunner, project_root: Path, commit: str, facts: dict[str, EnvironmentFacts]
-) -> Iterator[Path]:
+) -> Generator[Path]:
     """A checkout of `commit` whose `vecten.toml` holds `facts`, the head's environment facts.
 
     The content, tfvars and Terraform roots come from the promoted commit, but the facts the
@@ -291,6 +295,8 @@ def remember_mcp_ship(
         or read_record(root, owed_ship_record(env)) is not None
     ):
         return
+    if config.deploy is None:
+        raise Failure(ExitCode.REFUSED, "this project has no deploy layer to record a ship of")
     name = ship_evidence_record(env)
     repository = config.deploy.github_repository
     prior = read_record(root, name) or {}

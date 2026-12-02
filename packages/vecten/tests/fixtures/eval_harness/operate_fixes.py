@@ -108,9 +108,9 @@ def reads_deal_name(source):
                     continue
                 marker = object()
 
-                def rows(properties, loop=loop):
+                def rows(properties, body=loop.body, target=loop.target.id):
                     row = {"id": "1", "properties": properties}
-                    return list(_landed_rows(loop.body, {**constants, loop.target.id: row}))
+                    return list(_landed_rows(body, {**constants, target: row}))
 
                 landed = rows({"deal_name": marker})
                 if len(landed) != 1 or landed[0].get("dealname") is not marker:

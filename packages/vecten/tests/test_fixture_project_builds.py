@@ -55,7 +55,9 @@ def _mart_rows(target) -> dict[str, tuple]:
             database=target.spec.database,
             schema="MARTS",
         )
-        rows = conn.cursor().execute(sql).fetchall()
+        executed = conn.cursor().execute(sql)
+        assert executed is not None
+        rows = executed.fetchall()
     else:
         import psycopg
 

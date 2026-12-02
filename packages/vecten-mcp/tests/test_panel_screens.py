@@ -14,6 +14,7 @@ from vecten_mcp.warehouse.base import Account
 
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -122,7 +123,9 @@ def test_service_principal_credentials_are_shown_once(panel):
     assert response.status_code == 200
     page = text(response)
     assert "svc_reporting" in page
-    secret = re.search(r"Client secret\s+(\S+)", page)[1]
+    secret_match = re.search(r"Client secret\s+(\S+)", page)
+    assert secret_match is not None
+    secret = secret_match[1]
     assert secret
     assert secret not in panel.http.get("/admin/users").text
 

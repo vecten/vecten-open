@@ -70,7 +70,9 @@ def _built_requirements(release: Path, project: str) -> str:
             check=True,
         ).stdout
         with tarfile.open(fileobj=io.BytesIO(stream)) as tar:
-            return tar.extractfile("requirements.txt").read().decode()
+            member = tar.extractfile("requirements.txt")
+            assert member is not None
+            return member.read().decode()
     finally:
         subprocess.run(["docker", "rm", "-f", container], capture_output=True)
 

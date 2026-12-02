@@ -21,6 +21,7 @@ SECRET = "correct-horse-battery-staple-9"
 
 def mod():
     spec = importlib.util.spec_from_file_location("sandbox_project", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

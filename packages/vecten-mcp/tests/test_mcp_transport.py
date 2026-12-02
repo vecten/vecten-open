@@ -312,8 +312,12 @@ def test_registered_human_consents_then_calls_with_official_sdk(client):
             "state": "state",
         },
     )
-    flow = re.search(r'name="flow" value="([^"]+)"', page.text)[1]
-    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+    flow_match = re.search(r'name="flow" value="([^"]+)"', page.text)
+    assert flow_match is not None
+    flow = flow_match[1]
+    csrf_match = re.search(r'name="csrf" value="([^"]+)"', page.text)
+    assert csrf_match is not None
+    csrf = csrf_match[1]
     consent = http.post(
         "/login",
         data={
@@ -333,7 +337,9 @@ def test_registered_human_consents_then_calls_with_official_sdk(client):
         },
         follow_redirects=False,
     )
-    target = unescape(re.search(r'<a href="([^"]+)"', redirect.text)[1])
+    target_match = re.search(r'<a href="([^"]+)"', redirect.text)
+    assert target_match is not None
+    target = unescape(target_match[1])
     code = parse_qs(urlparse(target).query)["code"][0]
     response = http.post(
         "/token",

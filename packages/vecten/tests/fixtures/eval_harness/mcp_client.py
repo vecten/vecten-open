@@ -57,8 +57,8 @@ class FileStorage(TokenStorage):
     async def get_client_info(self):
         return self._read("client.json", OAuthClientInformationFull)
 
-    async def set_client_info(self, info):
-        self._write("client.json", info)
+    async def set_client_info(self, client_info):
+        self._write("client.json", client_info)
 
 
 def client_metadata() -> OAuthClientMetadata:
@@ -82,7 +82,7 @@ def wait_for_callback() -> dict[str, str]:
             self.end_headers()
             self.wfile.write(b"Signed in. You can close this tab.")
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     server = HTTPServer(("127.0.0.1", PORT), Handler)

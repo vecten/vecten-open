@@ -204,8 +204,12 @@ def test_http_flow_requires_cookie_csrf_and_consent(auth, metadata, monkeypatch)
             ),
         )
         assert page.status_code == 200
-        flow = re.search(r'name="flow" value="([^"]+)"', page.text)[1]
-        csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        flow_match = re.search(r'name="flow" value="([^"]+)"', page.text)
+        assert flow_match is not None
+        flow = flow_match[1]
+        csrf_match = re.search(r'name="csrf" value="([^"]+)"', page.text)
+        assert csrf_match is not None
+        csrf = csrf_match[1]
         bad = client.post(
             "/login",
             data=dict(flow=flow, csrf="wrong", email=p["email"], password="long-fixture-password"),
@@ -223,7 +227,9 @@ def test_http_flow_requires_cookie_csrf_and_consent(auth, metadata, monkeypatch)
             "/consent", data=dict(flow=flow, csrf=csrf, decision="approve"), follow_redirects=False
         )
         assert redir.status_code == 200
-        target = unescape(re.search(r'<a href="([^"]+)"', redir.text)[1])
+        target_match = re.search(r'<a href="([^"]+)"', redir.text)
+        assert target_match is not None
+        target = unescape(target_match[1])
         code = parse_qs(urlparse(target).query)["code"][0]
         payload = dict(
             grant_type="authorization_code",
@@ -420,7 +426,9 @@ def test_client_endpoints_keep_their_json_errors(auth):
 
 def _set_password_through_the_page(http, token):
     page = http.get("/set-password")
-    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    found = re.search(r'name="csrf" value="([^"]+)"', page.text)
+    assert found is not None
+    csrf = found.group(1)
     return http.post(
         "/set-password", data={"csrf": csrf, "token": token, "password": "another-long-password"}
     )
@@ -492,8 +500,12 @@ def browser_password_login(service, person):
                 "resource": service.resource,
             },
         )
-        flow = re.search(r'name="flow" value="([^"]+)"', page.text)[1]
-        csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        flow_match_2 = re.search(r'name="flow" value="([^"]+)"', page.text)
+        assert flow_match_2 is not None
+        flow = flow_match_2[1]
+        csrf_match_2 = re.search(r'name="csrf" value="([^"]+)"', page.text)
+        assert csrf_match_2 is not None
+        csrf = csrf_match_2[1]
         response = browser.post(
             "/login",
             data={

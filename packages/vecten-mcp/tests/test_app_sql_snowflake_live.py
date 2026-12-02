@@ -30,13 +30,15 @@ def _connect():
 
     from vecten_shared.keypair import load_private_key
 
+    private_key = PRIVATE_KEY
+    assert private_key is not None, "VECTEN_SF_CI_PRIVATE_KEY is not set"
     return snowflake.connector.connect(
         account=ACCOUNT,
         login_timeout=30,
         user="VECTEN_CI",
         role="VECTEN_CI_ADMIN",
         warehouse="VECTEN_CI_WH",
-        private_key=load_private_key(PRIVATE_KEY, "VECTEN_SF_CI_PRIVATE_KEY"),
+        private_key=load_private_key(private_key, "VECTEN_SF_CI_PRIVATE_KEY"),
     )
 
 

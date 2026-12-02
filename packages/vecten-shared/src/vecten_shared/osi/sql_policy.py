@@ -138,7 +138,12 @@ def source_sql(text, kind):
         if len(parsed) != 1:
             raise ValueError("dataset source must contain one relation")
         tree = parsed[0]
-        table = tree.args.get("from_").this
+        if tree is None:
+            raise ValueError("invalid dataset source")
+        from_clause = tree.args.get("from_")
+        if from_clause is None:
+            raise ValueError("invalid dataset source")
+        table = from_clause.this
         extras = set(tree.args) - {
             "kind",
             "hint",

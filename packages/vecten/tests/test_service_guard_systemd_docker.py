@@ -54,7 +54,7 @@ def write(vm: str, path: str, text: str, mode: str = "0644") -> None:
 
 
 def host_json() -> str:
-    doc = {key: "" for key in agent.HOST_KEYS}
+    doc: dict[str, str | list[str]] = {key: "" for key in agent.HOST_KEYS}
     doc.update(
         {
             "host": "platform",

@@ -106,7 +106,7 @@ class FakeAzure(BaseAdapter):
     def close(self) -> None:
         pass
 
-    def send(self, request, **kwargs):
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
         url = urlsplit(request.url)
         auth = request.headers.get("Authorization")
         self.calls.append((request.method, f"{url.scheme}://{url.netloc}{url.path}", auth))

@@ -14,6 +14,7 @@ from vecten_shared.identity_setup import ACCESS_VERSION
 spec = importlib.util.spec_from_file_location(
     "apps_page_session_fixture", Path(__file__).with_name("test_panel_session.py")
 )
+assert spec is not None and spec.loader is not None
 session = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(session)
 builtins = session.builtins

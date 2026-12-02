@@ -107,7 +107,9 @@ class Deployment:
 
 
 def hidden(page, name):
-    return unescape(re.search(rf'name="{name}" value="([^"]+)"', page.text)[1])
+    match = re.search(rf'name="{name}" value="([^"]+)"', page.text)
+    assert match is not None
+    return unescape(match[1])
 
 
 def set_cookies(response):
@@ -134,7 +136,9 @@ def started_with_the_provider(deployment, attacker):
     flow, csrf = hidden(page, "flow"), hidden(page, "csrf")
     provider = attacker.post("/oidc/start", data={"flow": flow, "csrf": csrf})
     assert provider.status_code == 200, provider.text
-    target = urlsplit(unescape(re.search(r'<a href="([^"]+)"', provider.text)[1]))
+    target_match = re.search(r'<a href="([^"]+)"', provider.text)
+    assert target_match is not None
+    target = urlsplit(unescape(target_match[1]))
     return flow, csrf, parse_qs(target.query)["state"][0]
 
 

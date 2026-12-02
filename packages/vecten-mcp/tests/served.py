@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlparse
 
 with warnings.catch_warnings():
@@ -26,10 +27,17 @@ with warnings.catch_warnings():
     )
     from starlette.testclient import TestClient
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from psycopg import Connection
+    from psycopg.rows import TupleRow
+
 SHARED_TESTS = Path(__file__).parents[2] / "vecten-shared/tests"
 _spec = importlib.util.spec_from_file_location(
     "served_docker_util", SHARED_TESTS / "docker_util.py"
 )
+assert _spec is not None and _spec.loader is not None
 docker_util = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = docker_util
 _spec.loader.exec_module(docker_util)
@@ -52,7 +60,7 @@ LAPTOP_PASSWORDS = {
 
 @dataclass
 class LaptopPg:
-    connect: object
+    connect: Callable[[str, str, str], Connection[TupleRow]]
     container: str
     host: str
     port: int
@@ -146,8 +154,12 @@ def register(http, name="Scripted client", redirect="http://127.0.0.1:9000/cb"):
 
 def browser_consent(http, flow_page, email, password):
     """Sign in on a flow page and approve; returns the consent response."""
-    flow = re.search(r'name="flow" value="([^"]+)"', flow_page.text)[1]
-    csrf = re.search(r'name="csrf" value="([^"]+)"', flow_page.text)[1]
+    flow_match = re.search(r'name="flow" value="([^"]+)"', flow_page.text)
+    assert flow_match is not None
+    flow = flow_match[1]
+    csrf_match = re.search(r'name="csrf" value="([^"]+)"', flow_page.text)
+    assert csrf_match is not None
+    csrf = csrf_match[1]
     consent = http.post(
         "/login", data={"flow": flow, "csrf": csrf, "email": email, "password": password}
     )
@@ -177,7 +189,9 @@ def human_token(http, resource, email, password, *, client=None):
     )
     assert page.status_code == 200, page.text[:500]
     redirect = browser_consent(http, page, email, password)
-    target = unescape(re.search(r'<a href="([^"]+)"', redirect.text)[1])
+    target_match = re.search(r'<a href="([^"]+)"', redirect.text)
+    assert target_match is not None
+    target = unescape(target_match[1])
     code = parse_qs(urlparse(target).query)["code"][0]
     response = http.post(
         "/token",

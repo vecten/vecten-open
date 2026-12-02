@@ -119,7 +119,10 @@ class Authority:
     def issue(self, names: list[str], directory: Path) -> tuple[Path, Path]:
         """A server certificate for `names` signed by this authority: (cert, key) paths."""
         ca_key = serialization.load_pem_private_key(self.key_path.read_bytes(), password=None)
+        assert isinstance(ca_key, ec.EllipticCurvePrivateKey), self.key_path
         ca_cert = x509.load_pem_x509_certificate(self.cert_path.read_bytes())
+        ca_public_key = ca_cert.public_key()
+        assert isinstance(ca_public_key, ec.EllipticCurvePublicKey), self.cert_path
         key = _key()
         alt: list[x509.GeneralName] = []
         for name in names:
@@ -139,9 +142,7 @@ class Authority:
             .add_extension(x509.SubjectAlternativeName(alt), critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-            .add_extension(
-                x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_cert.public_key()), False
-            )
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_public_key), False)
             .sign(ca_key, hashes.SHA256())
         )
         directory = Path(directory)

@@ -53,7 +53,9 @@ def test_settings_are_the_effective_values_for_the_environment(project, monkeypa
 
 def test_settings_are_read_only(project):
     with pytest.raises(TypeError):
-        context.extension("acme-resolution").settings["daily_cap"] = 5
+        settings = context.extension("acme-resolution").settings
+        # The settings are typed read-only, and the runtime refusal of a write is under test.
+        settings["daily_cap"] = 5  # ty: ignore[invalid-assignment]
 
 
 def test_outside_compose_a_declared_secret_comes_from_dotenv(project):
