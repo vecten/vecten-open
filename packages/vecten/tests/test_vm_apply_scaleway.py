@@ -1349,6 +1349,17 @@ def test_a_privileged_request_binds_a_source_port_from_the_privileged_range(no_p
     assert seen[0]["port"] == base and seen[0]["path"] == "/user_data/vecten-key"
 
 
+def test_a_privileged_request_to_a_url_without_a_host_is_refused():
+    agent = load_agent()
+    with pytest.raises(ValueError, match="needs a URL with a host"):
+        agent.http("GET", "/user_data/vecten-key", privileged=True)
+
+
+def test_agent_error_keeps_a_bare_log_line_whole():
+    agent = load_agent()
+    assert agent.AgentError("failed", "one line").log == ("one line",)
+
+
 def test_the_watcher_reports_the_volumes_its_release_agent_named(agent, tmp_path):
     watch_config(agent)
     write_key(agent)

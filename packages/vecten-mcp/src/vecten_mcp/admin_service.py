@@ -5,7 +5,7 @@ from typing import NotRequired, TypedDict
 from sqlalchemy import select
 
 from vecten_mcp.analytics import Analytics
-from vecten_mcp.audit import masked
+from vecten_mcp.audit import DEFAULT_AUDIT_RETENTION_DAYS, masked
 from vecten_mcp.auth.service import is_admin
 from vecten_mcp.state import memberships
 
@@ -92,7 +92,7 @@ class SettingSpec(TypedDict):
 
 SETTINGS: dict[str, SettingSpec] = {
     "audit_retention_days": {
-        "default": 90,
+        "default": DEFAULT_AUDIT_RETENTION_DAYS,
         "minimum": 1,
         "maximum": 3650,
         "description": "Days an audit row and its access events are kept.",

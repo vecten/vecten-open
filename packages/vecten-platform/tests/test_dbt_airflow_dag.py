@@ -58,6 +58,7 @@ def test_any_trigger_builds_when_one_group_has_updated():
     assert isinstance(condition, AssetAny)
     assert sorted(a.name for a in condition.objects) == ["raw_hubspot.hourly", "raw_stripe.daily"]
     with pytest.raises(ValueError, match="trigger is one of all, any"):
+        # The trigger is outside the declared Literal on purpose: the runtime guard is under test.
         build_dbt_dag([("hubspot", "hourly")], trigger="some")  # ty: ignore[invalid-argument-type]
 
 

@@ -16,6 +16,7 @@ def _fake_module():
         spec = importlib.util.spec_from_file_location(
             name, Path(__file__).with_name("azure_arm_fake.py")
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -38,7 +39,9 @@ def client() -> Arm:
 def test_get_reads_none_for_a_missing_resource(arm):
     assert client().get(GROUP, "2024-03-01") is None
     arm.add(GROUP, {"location": "polandcentral"})
-    assert client().get(GROUP, "2024-03-01")["location"] == "polandcentral"
+    found = client().get(GROUP, "2024-03-01")
+    assert found is not None
+    assert found["location"] == "polandcentral"
 
 
 def test_requests_carry_an_arm_token(arm):

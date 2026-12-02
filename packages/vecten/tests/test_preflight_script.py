@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -110,6 +111,11 @@ def test_a_timed_out_step_takes_its_whole_process_tree_down(preflight, tmp_path,
     fake_make.write_text('#!/bin/sh\nsleep 60 &\necho $! > "$PIDFILE"\nwait\n')
     fake_make.chmod(0o755)
     monkeypatch.setenv("PIDFILE", str(pidfile))
+    # Advance the runner's clock past its deadline only once the real child is observable.
+    def elapsed():
+        return 2.0 if pidfile.exists() and pidfile.read_text().strip() else 0.0
+
+    monkeypatch.setattr(preflight, "time", SimpleNamespace(monotonic=elapsed, sleep=time.sleep))
     runner = preflight.MakeTargetRunner(make=str(fake_make), timeout_seconds=1.0)
     run = runner(preflight.STEPS[0], tmp_path / "sync.log", lambda elapsed: None)
     assert run.exit_code == preflight.TIMED_OUT_EXIT

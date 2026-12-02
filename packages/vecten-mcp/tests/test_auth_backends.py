@@ -316,3 +316,12 @@ def test_sign_in_hook_loader_rejects_ambiguous_or_invalid_owners(declarations, m
                 {"project": {"name": "fixture", "scaffold_version": "0.1.0"}, "users": 2}
             )
         )
+
+
+def test_closing_the_service_closes_the_identity_providers_client():
+    from vecten_mcp.auth.service import OAuthService
+
+    backend = oidc_fixture({})
+    service = OAuthService(backend.state, None, "https://mcp.example", backend)
+    service.close()
+    assert backend.client.is_closed

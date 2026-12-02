@@ -40,7 +40,7 @@ def dataset_name(connector: str) -> str:
 
 @contextmanager
 def _connected[ClientT: SqlClientBase](client: ClientT) -> Generator[ClientT]:
-    """What `with client:` does; dlt's `__exit__` rejects the Nones a clean exit passes it."""
+    """What `with client:` does; dlt annotates `__exit__` without the Nones a clean exit passes."""
     if client.owns_connection:
         client.open_connection()
     try:

@@ -76,3 +76,5 @@ exclude = ["packages/vecten/src/vecten/extension_skeleton/"]
 # Playwright only with the optional `browser` group; Streamlit only in the analytics-app image
 # the test extension's dashboard runs in. The workspace never resolves them.
 allowed-unresolved-imports = ["airflow.**", "fastapi.**", "playwright.**", "streamlit.**"]
+# ty honours only its own `ty: ignore` comments, which name their rule by convention.
+respect-type-ignore-comments = false

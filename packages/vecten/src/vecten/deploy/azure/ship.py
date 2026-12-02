@@ -14,7 +14,7 @@ import os
 import secrets
 import shlex
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -317,7 +317,7 @@ def _caller() -> str:
 
 
 @contextmanager
-def host_lock(store: AzureBlobStore, host: str, purpose: str) -> Iterator[BlobLock]:
+def host_lock(store: AzureBlobStore, host: str, purpose: str) -> Generator[BlobLock]:
     """Hold `locks/<host>` in the environment's container for one whole ship or dump, its
     health poll and any rollback included. Azure runs several commands on one VM at once
     (S4), and listing a VM's commands before creating one leaves a gap two callers share. No

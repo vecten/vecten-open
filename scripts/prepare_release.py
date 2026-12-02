@@ -29,7 +29,6 @@ ROOT_FILES = {
     ".gitignore",
     ".dockerignore",
     "conftest.py",
-    ".ty-baseline.json",
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
     "scripts/check_tools.py",
@@ -84,8 +83,8 @@ PUBLIC_AGENTS = (
     "- Setup: `make setup` (packages, the pre-commit hook, a tool check), or\n"
     "  `uv sync --locked --all-packages`\n"
     "- Lint: `uv run ruff check .` and `uv run ruff format --check .`\n"
-    "- Types: `uv run ty check --baseline .ty-baseline.json`. New code adds no entries to the\n"
-    "  baseline; after fixing a baselined error, rerun with `--update-baseline` and commit it.\n"
+    "- Types: `uv run ty check` must report nothing. A `ty: ignore[rule]` is only for a library's\n"
+    "  wrong annotations or a test's deliberate invalid input, with a comment saying which.\n"
     '- Unit tests: `uv run pytest -m "not docker and not network and not terraform and not '
     'browser and not snowflake_live" -n auto --dist loadgroup`\n'
     "- Docker, network, Terraform and browser tiers run in CI; run one locally with its marker.\n"

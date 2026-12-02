@@ -79,6 +79,7 @@ def _load_fakes():
         spec = importlib.util.spec_from_file_location(
             name, Path(__file__).with_name("azure_fakes.py")
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -118,7 +119,7 @@ def test_a_missing_container_raises(azure):
 
     with pytest.raises(ResourceNotFoundError) as exc:
         open_store("az://acct/elsewhere/platform/").get("k")
-    assert exc.value.error_code == "ContainerNotFound"
+    assert getattr(exc.value, "error_code", None) == "ContainerNotFound"
 
 
 def test_any_other_blob_error_raises(azure):
@@ -143,9 +144,10 @@ def test_azure_reason_names_type_and_code_only():
     from vecten_shared.azure_clients import azure_reason
 
     exc = HttpResponseError(message="value s3cr3t was refused")
-    exc.error_code = "BadParameter"
+    # The storage SDK sets `error_code` at raise time; azure-core does not declare it.
+    exc.error_code = "BadParameter"  # ty: ignore[missing-attribute]
     assert azure_reason(exc) == "HttpResponseError BadParameter"
-    exc.error_code = "not a code: s3cr3t"
+    exc.error_code = "not a code: s3cr3t"  # ty: ignore[missing-attribute]
     assert azure_reason(exc) == "HttpResponseError"
 
 

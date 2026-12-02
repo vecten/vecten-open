@@ -25,14 +25,7 @@ jobs:
       - run: uv sync --locked --all-packages
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      # The baseline holds the diagnostics the code had when type checking started, so only new
-      # ones fail. Regenerating it and finding a difference means an entry was fixed and not
-      # removed, which would let the same error come back unnoticed.
-      - name: ty type check against the baseline
-        run: |
-          uv run ty check --baseline .ty-baseline.json
-          uv run ty check --baseline .ty-baseline.json --update-baseline
-          git diff --exit-code .ty-baseline.json
+      - run: uv run ty check
       - name: lint comments introduced by this change
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

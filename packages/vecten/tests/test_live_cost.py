@@ -400,6 +400,28 @@ def test_unparseable_cloud_output_is_a_failed_listing(monkeypatch):
         m.run_json(["aws", "x"])
 
 
+@pytest.mark.parametrize(
+    ("stdout", "key", "match"),
+    [
+        ("[1]", None, "an item of the output of aws is not a JSON object"),
+        ("[]", "Regions", "the output of aws is not a JSON object"),
+        ('{"Regions": {}}', "Regions", "aws Regions is not a JSON list"),
+    ],
+)
+def test_a_listing_of_another_shape_is_a_failed_listing(monkeypatch, stdout, key, match):
+    m = mod()
+    monkeypatch.setattr(m.subprocess, "run", lambda cmd, **kw: Run(stdout=stdout))
+    with pytest.raises(m.ListingError, match=match):
+        m.run_records(["aws", "x"], key)
+
+
+@pytest.mark.parametrize("item", [{}, {"RegionName": 1}])
+def test_a_listed_item_without_a_text_field_is_a_failed_listing(item):
+    m = mod()
+    with pytest.raises(m.ListingError, match="no text RegionName"):
+        m._text(item, "RegionName")
+
+
 def test_a_missing_cloud_tool_is_a_failed_listing(monkeypatch):
     m = mod()
 
