@@ -45,7 +45,7 @@ class AnswerKey:
     kind: Literal["choice", "text", "int", "list", "url"]
     question: str
     scope: Literal["local", "deploy"]
-    choices: tuple[str, ...] | None = None
+    choices: tuple[str, ...] = ()
 
 
 ANSWER_KEYS: dict[str, AnswerKey] = {

@@ -11,7 +11,7 @@ import sys
 import sysconfig
 import tempfile
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -71,7 +71,7 @@ _GIT_PROJECT: ContextVar[bool] = ContextVar("git_project", default=False)
 
 
 @contextmanager
-def _git_project(active: bool) -> Iterator[None]:
+def _git_project(active: bool) -> Generator[None]:
     token = _GIT_PROJECT.set(_GIT_PROJECT.get() or active)
     try:
         yield
@@ -354,7 +354,7 @@ def resolve_lock(
         return "".join(f"{line}\n" for line in lines)
 
 
-def write_project_files(files: dict[Path, str | Path | None]) -> None:
+def write_project_files(files: Mapping[Path, str | Path | None]) -> None:
     before = {}
     for path, content in files.items():
         if path.is_symlink():
@@ -456,7 +456,7 @@ def _extension_pins(
             ):
                 found_pins[name], found_record[name] = f"{name}{extras}=={entry.version}", entry
                 continue
-            dist = inspect_package(pinned if satisfied else registration, root)
+            dist = inspect_package(pinned if pinned and satisfied else registration, root)
         found_pins[name] = f"{name}{extras}=={dist.version}"
         found_record[name] = locking.Extension(version=dist.version, extras=tuple(dist.extras))
     return found_pins, found_record, copies
@@ -585,7 +585,7 @@ def lock_project(
     *,
     upgrade: tuple[str, ...] = (),
     added: PackageMetadata | None = None,
-) -> tuple[dict[Path, str], dict]:
+) -> tuple[dict[Path, str | Path | None], dict]:
     """Resolve every component's lock and install the CLI's; return the records to write.
 
     Nothing is written here: the caller writes these files together, so a failure in any
@@ -607,7 +607,7 @@ def _lock_project(
     upgrade: tuple[str, ...],
     added: PackageMetadata | None,
     fetched: Path,
-) -> tuple[dict[Path, str], dict]:
+) -> tuple[dict[Path, str | Path | None], dict]:
     pins, record, copies = _extension_pins(root, config, added, fetched)
     sources = {name: (copy, pins[name]) for name, copy in copies.items()}
     served = git_extensions.serve_copies(copies.values(), fetched)
@@ -615,6 +615,11 @@ def _lock_project(
     for component in locking.components(config):
         lock_roots = locking.roots(config, pins, record, component)
         name = locking.LOCK_FILES[component]
+        if lock_roots is None:
+            raise Failure(
+                ExitCode.CONFIG,
+                f"{name}: an extension's pin disagrees with its registration or record",
+            )
         previous = root / name
         try:
             text = resolve_lock(
@@ -664,7 +669,7 @@ def _lock_project(
         for name, entry in record.items()
     }
     for name, entry in sorted(record.items()):
-        clash = colliding_service(entry.services, entry.apps)
+        clash = colliding_service(dict(entry.services), dict(entry.apps))
         if clash:
             raise Failure(
                 ExitCode.CONFIG,
@@ -720,7 +725,7 @@ def _secrets_report(root: Path, config: VectenConfig, record: dict) -> dict:
     from vecten_shared.provider.local import LocalProvider
 
     declared = declared_secrets(config, record)
-    delivered = [n for n in declared if config.has(component_for(n))]
+    delivered = [n for n in declared if component_for(n) in config.components]
     local = set(LocalProvider(root, inside_compose=False).list_secrets())
     return {
         "undelivered": [n for n in declared if n not in delivered],
@@ -904,11 +909,12 @@ def check_declarations(root: Path, *, project_ci: bool = False) -> list[str]:
     if not local:
         return []
     for name in sorted(local):
-        entry = record[name]
-        if not installed_from(name, root / entry.source_path):
+        # The record check above refused every local entry recorded at another path.
+        source_path = f"extensions/{name}"
+        if not installed_from(name, root / source_path):
             raise Failure(
                 ExitCode.PREREQUISITE,
-                f"install {entry.source_path} editable in Vecten's environment before checking",
+                f"install {source_path} editable in Vecten's environment before checking",
             )
     manifests = load_manifests(config, only=local)
     for name in sorted(local):
@@ -980,10 +986,16 @@ def sync(root: Path) -> dict:
     from vecten.extension_skills import link_extension_skills
 
     link_extension_skills(root, config)
+    sources: dict[str, str] = {}
+    for name in directories:
+        origin = record[name].git
+        # `write_sources` fetches only the extensions the record holds from git.
+        assert origin is not None
+        sources[name] = origin.commit
     return {
         "lock": locking.LOCK_FILES["cli"],
         "extensions": {name: entry.version for name, entry in sorted(record.items())},
-        "sources": {name: record[name].git.commit for name in directories},
+        "sources": sources,
     }
 
 
@@ -1127,7 +1139,10 @@ def _add_extension(root: Path, package: str, fetched: Path, settings: list[str])
             where = f"{loc}: " if loc else ""
             raise Failure(ExitCode.CONFIG, f"settings for {name}: {where}{first['msg']}") from None
     files, report = lock_project(root, config, added=dist)
-    record = locking.parse_record(files[root / locking.RECORD_FILE]) or {}
+    record_file = files[root / locking.RECORD_FILE]
+    # `lock_project` holds the record as the text it writes, never as a link or a removal.
+    assert isinstance(record_file, str)
+    record = locking.parse_record(record_file) or {}
     services = _bind_services(doc, config, name, record.get(name), record)
     apps = _bind_apps(doc, config, name, record.get(name), record)
     services["hostnames"] += apps["hostnames"]
@@ -1348,7 +1363,7 @@ def source_changes(data: dict) -> list[str]:
     return lines
 
 
-def _differs(files: dict[Path, str | Path | None]) -> bool:
+def _differs(files: Mapping[Path, str | Path | None]) -> bool:
     """Whether writing `files` would change anything under the project."""
     for path, content in files.items():
         if isinstance(content, Path):

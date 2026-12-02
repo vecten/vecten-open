@@ -2,6 +2,7 @@
 
 import json
 import tomllib
+from pathlib import Path
 
 import pytest
 import tomli_w
@@ -54,6 +55,12 @@ def config(apps=None, **extra):
             **extra,
         }
     )
+
+
+def locked_record(root: Path) -> dict[str, Extension]:
+    record = read_record(root)
+    assert record is not None
+    return record
 
 
 def stack(tmp_path, declared=None, secrets=SECRETS):
@@ -176,7 +183,7 @@ def test_the_agent_reads_the_app_credentials_from_the_hosts_scope(tmp_path):
     from vecten.stack.compose import host_services
 
     stack(tmp_path)
-    record = read_record(tmp_path / "proj")
+    record = locked_record(tmp_path / "proj")
     names, bridge = host_services(config(BOUND), record, ["platform"])
     assert names == ["ACME_API_KEY", "APP_OVERVIEW_CLIENT_ID", "APP_OVERVIEW_CLIENT_SECRET"]
     assert bridge == "vecten-+"
@@ -185,7 +192,7 @@ def test_the_agent_reads_the_app_credentials_from_the_hosts_scope(tmp_path):
 
 def test_nginx_serves_the_app_at_its_hostname_with_one_login_route_and_its_health(tmp_path):
     stack(tmp_path)
-    [bound] = bound_services(config(BOUND), read_record(tmp_path / "proj"))
+    [bound] = bound_services(config(BOUND), locked_record(tmp_path / "proj"))
     site = service_site(bound, "overview.data.acme.example")
     assert site.upstream == "http://svc-acme-app-overview:8501"
     assert site.health_path == "/_stcore/health"
@@ -221,7 +228,7 @@ def test_nginx_asks_the_gate_for_the_route_and_hostname_the_mcp_knows_the_app_by
     stack(tmp_path)
     root = tmp_path / "proj"
     bound_config = config({"overview": {"groups": ["sales"], "hostname": label}})
-    [bound] = bound_services(bound_config, read_record(root))
+    [bound] = bound_services(bound_config, locked_record(root))
     hosts = VM_HOSTS if mode == "vm" else local_hostnames()
     site = service_site(bound, service_host_name(mode, label, hosts))
     [route] = site.routes
@@ -234,9 +241,11 @@ def test_nginx_asks_the_gate_for_the_route_and_hostname_the_mcp_knows_the_app_by
     class OAuth:
         state = None
 
-    OAuth.issuer = issuer
+        def __init__(self, issuer: str) -> None:
+            self.issuer = issuer
+
     scopes = AppScopes(None, read_bound_apps(root, bound_config), kind="postgres")
-    gate = GateService.from_config(OAuth(), bound_config, apps=scopes)
+    gate = GateService.from_config(OAuth(issuer), bound_config, apps=scopes)
     assert gate.routes[route.key].host == _bare(site.host)
     assert gate.routes[route.key].app == "overview"
 
@@ -245,7 +254,7 @@ def test_nginx_limits_no_request_rate_by_address_for_the_app_or_the_mcp(tmp_path
     # An app's MCP calls arrive from its host's one public address, so no
     # per-address rate limit may stand between the app and the MCP.
     stack(tmp_path)
-    [bound] = bound_services(config(BOUND), read_record(tmp_path / "proj"))
+    [bound] = bound_services(config(BOUND), locked_record(tmp_path / "proj"))
     site = service_site(bound, "overview.data.acme.example")
     for components in (["platform"], ["mcp"], ["platform", "mcp"]):
         text = generate_nginx_conf(
@@ -276,7 +285,7 @@ def _project_files(tmp_path, apps_record, apps_binding):
         )
         sites = [
             service_site(b, b.binding.hostname)
-            for b in bound_services(cfg, read_record(root))
+            for b in bound_services(cfg, locked_record(root))
             if b.binding.hostname
         ]
         nginx = generate_nginx_conf(
@@ -353,7 +362,9 @@ def _read(bundle, name):
     import tarfile
 
     with tarfile.open(bundle, "r:gz") as tar:
-        return tar.extractfile(name).read().decode("utf-8")
+        member = tar.extractfile(name)
+        assert member is not None
+        return member.read().decode("utf-8")
 
 
 def test_the_bundle_serves_a_listed_app_hostname_and_hands_its_credentials_to_the_agent(

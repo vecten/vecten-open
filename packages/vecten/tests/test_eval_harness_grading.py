@@ -40,7 +40,7 @@ def workspace(tmp_path):
             case / config / "timing.json", {"total_duration_seconds": 61.0, "total_tokens": 1234}
         )
         (case / config / "outputs").mkdir()
-    summary = {
+    summary: dict[str, dict[str, dict[str, float] | str]] = {
         config: {"pass_rate": {"mean": 0.5}, "time_seconds": {"mean": 61}, "tokens": {"mean": 1234}}
         for config in CONFIGS
     }

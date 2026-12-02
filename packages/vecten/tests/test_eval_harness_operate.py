@@ -30,15 +30,18 @@ def shell(tmp_path):
 
     def make(name):
         env = {**os.environ}
-        env.update(
-            issues_replay.install(
-                tmp_path / "bin",
-                fixture=FILES.joinpath(f"{name}.json"),
-                gh_dir=gh_dir,
-                python=sys.executable,
-                environ=env,
+        # The replay script reads the fixture after `install` returns, so the path must outlive
+        # the `as_file` block: it does for a package installed as files, as this one is.
+        with resources.as_file(FILES.joinpath(f"{name}.json")) as fixture_path:
+            env.update(
+                issues_replay.install(
+                    tmp_path / "bin",
+                    fixture=fixture_path,
+                    gh_dir=gh_dir,
+                    python=sys.executable,
+                    environ=env,
+                )
             )
-        )
         return env
 
     return make, gh_standin.Store(gh_dir)

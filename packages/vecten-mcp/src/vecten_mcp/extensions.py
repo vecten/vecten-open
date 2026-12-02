@@ -64,11 +64,11 @@ class McpExtensions:
 
     @classmethod
     def from_config(cls, config: VectenConfig) -> McpExtensions:
-        groups = [
+        tools, auth, provisioning, audit_sinks = (
             load_group(config, f"vecten.mcp.{name}")
             for name in ("tools", "auth", "provisioning", "audit_sinks")
-        ]
-        instance = cls(*groups)
+        )
+        instance = cls(tools, auth, provisioning, audit_sinks)
         if config.consumer_skills:
             archives = skill_packages(config, config.consumer_skills)
             instance.consumer_skills = {
@@ -91,7 +91,9 @@ class McpExtensions:
                     ExitCode.CONFIG, f"tool extension {name} needs a handler and group list"
                 )
             tool_metadata(name, tool)
-        for label, entries in zip(("auth", "provisioning", "audit_sinks"), groups[1:], strict=True):
+        for label, entries in zip(
+            ("auth", "provisioning", "audit_sinks"), (auth, provisioning, audit_sinks), strict=True
+        ):
             for name, hook in entries.items():
                 if not callable(hook):
                     raise Failure(ExitCode.CONFIG, f"{label} extension {name} must be callable")

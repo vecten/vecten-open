@@ -29,7 +29,7 @@ from vecten.stack.env import ensure_local_env
 from vecten.stack.images import RUNTIME, SOURCES_DIR, base_image, write_project_layer
 from vecten.stack.nginx import AIRFLOW_HEALTH_PATH, HOST_KEYS, service_site, write_nginx
 from vecten_shared.airflow_resources import effective_resources
-from vecten_shared.config import load_config
+from vecten_shared.config import Component, load_config
 from vecten_shared.declarations import check_settings
 from vecten_shared.extension_record import read_record as read_extension_record
 from vecten_shared.output import ExitCode, Failure
@@ -57,7 +57,7 @@ class UpResult:
     stack_dir: Path
     # The loopback Airflow API and its user for the Airflow MCP server; empty without platform.
     airflow_api: dict[str, str]
-    left_out: list[str]
+    left_out: list[Component]
     # Each started service's health, or why Compose could not start it.
     services: dict[str, str]
     # What the started services reserve together on this machine.

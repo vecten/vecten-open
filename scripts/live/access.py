@@ -163,6 +163,10 @@ class Refused(Exception):
     pass
 
 
+class ProbeFailed(Exception):
+    """A probe that could not tell its answer; the message is already redacted."""
+
+
 def credential_home() -> Path:
     override = os.environ.get("VECTEN_LIVE_HOME")
     return Path(override) if override else Path.home() / ".config" / "vecten-livecheck"
@@ -486,7 +490,10 @@ def _problem(name: str, allowed: dict, value: str | list[str], github: str) -> s
         if others:
             return f"subscription {', '.join(others)} is not the live-check subscription"
     # Snowflake account locators are case-insensitive.
-    if name == "snowflake" and value.upper() != str(allowed.get("account")).upper():
+    # A list answer cannot be the one account, so it is refused rather than compared.
+    if name == "snowflake" and (
+        not isinstance(value, str) or value.upper() != str(allowed.get("account")).upper()
+    ):
         return f"account {value} is not the live-check account"
     if name == "github" and github == "sandbox":
         org = allowed.get("sandbox_org")
@@ -638,8 +645,14 @@ PARSERS: dict[str, Callable[[str], str | list[str]]] = {
 }
 
 
-def _probe(what, argv, env, parse, secrets) -> tuple[str | list[str] | None, str | None]:
-    """Return the parsed answer, or None and a redacted reason when it cannot be told."""
+def _probe[T](
+    what: str,
+    argv: list[str],
+    env: Mapping[str, str] | None,
+    parse: Callable[[str], T],
+    secrets: set[str],
+) -> T:
+    """Return the parsed answer; raise ProbeFailed with a redacted reason when it cannot be told."""
     try:
         # Whatever the caller pipes in is the command's, so no probe may read it first.
         done = subprocess.run(
@@ -652,16 +665,16 @@ def _probe(what, argv, env, parse, secrets) -> tuple[str | list[str] | None, str
             timeout=PROBE_TIMEOUT,
         )
     except OSError as missing:
-        return None, f"{what} could not start ({missing.strerror})"
+        raise ProbeFailed(f"{what} could not start ({missing.strerror})") from None
     except subprocess.TimeoutExpired:
-        return None, f"{what} gave no answer within {PROBE_TIMEOUT:g} seconds"
+        raise ProbeFailed(f"{what} gave no answer within {PROBE_TIMEOUT:g} seconds") from None
     if done.returncode != 0:
         lines = done.stderr.strip().splitlines() or ["no message"]
-        return None, redact(f"{what} exited {done.returncode}: {lines[-1]}", secrets)
+        raise ProbeFailed(redact(f"{what} exited {done.returncode}: {lines[-1]}", secrets))
     try:
-        return parse(done.stdout), None
+        return parse(done.stdout)
     except ValueError, LookupError, TypeError, AttributeError, StopIteration:
-        return None, f"the output of {what} could not be read"
+        raise ProbeFailed(f"the output of {what} could not be read") from None
 
 
 def _examine(
@@ -679,19 +692,20 @@ def _examine(
     token = ""
     if "github" in allow and "github" in names:
         config = str(home / "github" / f"{github}.toml")
-        minted, reason = _probe("the token command", [*TOKEN_COMMAND, config], None, _text, secrets)
-        if minted is None:
-            found["github"], reasons["github"] = None, reason
+        try:
+            token = _probe("the token command", [*TOKEN_COMMAND, config], None, _text, secrets)
+        except ProbeFailed as failed:
+            found["github"], reasons["github"] = None, str(failed)
         else:
-            token = minted
             secrets.add(token)
     env = tool_env(home, os.environ, token, azure="azure" in allow)
     for name in names:
         if name in allow and name not in found:
             argv = PROBES[name]
-            found[name], reason = _probe(argv[0], [*sandbox, *argv], env, PARSERS[name], secrets)
-            if reason:
-                reasons[name] = reason
+            try:
+                found[name] = _probe(argv[0], [*sandbox, *argv], env, PARSERS[name], secrets)
+            except ProbeFailed as failed:
+                found[name], reasons[name] = None, str(failed)
     return env, found, reasons
 
 
@@ -824,11 +838,12 @@ def _doctor() -> int:
         print(f"{title} {line}")
     line = "absent (not macOS)"
     if sandbox:
-        started, reason = _probe(
-            "sandbox-exec", [*sandbox, "/usr/bin/true"], None, lambda out: "ok", secrets
-        )
-        line = "ok" if started else f"FAIL: {reason}"
-        failed |= not started
+        try:
+            _probe("sandbox-exec", [*sandbox, "/usr/bin/true"], None, lambda out: "ok", secrets)
+        except ProbeFailed as unstarted:
+            line, failed = f"FAIL: {unstarted}", True
+        else:
+            line = "ok"
     print(f"os-sandbox {line}")
     return 1 if failed else 0
 

@@ -41,7 +41,9 @@ def render(tmp_path: Path) -> dict[str, str]:
         bundle = build_host_bundle(root, config, "prod", outputs, host, COMMIT, tmp_path / host)
         with tarfile.open(bundle, "r:gz") as tar:
             for name in BUNDLE_FILES:
-                found[f"{host}/{name}"] = tar.extractfile(name).read().decode("utf-8")
+                member = tar.extractfile(name)
+                assert member is not None
+                found[f"{host}/{name}"] = member.read().decode("utf-8")
     stack = root / ".vecten" / "stack"
     stack.mkdir(parents=True, exist_ok=True)
     with mock.patch("os.getuid", return_value=LAPTOP_UID):

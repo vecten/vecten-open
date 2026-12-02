@@ -28,6 +28,7 @@ def test_complete_intake_renders_with_deploy_layer(invoke, workdir):
     assert doc["deploy_layer"] is True and doc["components"] == ["platform", "mcp"]
     proj = workdir / "my-project"
     cfg = load_config(proj)
+    assert cfg.deploy is not None
     assert cfg.wanted == ["hubspot", "stripe"] and cfg.deploy.cloud == "aws"
     assert (proj / "deploy" / "envs" / "prod.tfvars").is_file()
     assert (proj / ".copier-answers.yml").is_file()
@@ -90,7 +91,9 @@ def test_answers_file(invoke, workdir):
     )
     r = invoke("init", "p", "--answers-file", "answers.yml", "--json")
     assert r.exit_code == 0, r.stdout
-    assert load_config(workdir / "p").deploy.region == "fr-par"
+    deploy = load_config(workdir / "p").deploy
+    assert deploy is not None
+    assert deploy.region == "fr-par"
 
 
 def test_init_reads_recorded_answers(invoke, workdir):

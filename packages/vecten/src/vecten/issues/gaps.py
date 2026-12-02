@@ -25,7 +25,9 @@ def _evidence(ctx: IssueContext, gap: dict) -> dict:
         "names": gap.get("names") or [],
         "pull_request": gap.get("pull_request"),
     }
-    carried = gap.get("evidence") if isinstance(gap.get("evidence"), dict) else {}
+    carried = gap.get("evidence")
+    if not isinstance(carried, dict):
+        carried = {}
     for name, value in carried.items():
         if name != "untrusted":
             fields[name] = sanitized(ctx, value)
@@ -40,10 +42,15 @@ def sanitized(ctx: IssueContext, value: object, depth: int = 0) -> object:
     if depth >= MAX_DEPTH:
         return None
     if isinstance(value, dict):
-        return {str(k): sanitized(ctx, v, depth + 1) for k, v in list(value.items())[:ITEMS]}
+        return sanitized_fields(ctx, value, depth)
     if isinstance(value, list):
         return [sanitized(ctx, v, depth + 1) for v in value[:ITEMS]]
     return value if isinstance(value, int | float | bool) or value is None else None
+
+
+def sanitized_fields(ctx: IssueContext, fields: dict, depth: int = 0) -> dict[str, object]:
+    """`fields` sanitized as `sanitized` sanitizes a mapping it finds at `depth`."""
+    return {str(k): sanitized(ctx, v, depth + 1) for k, v in list(fields.items())[:ITEMS]}
 
 
 def gap_issue(ctx: IssueContext, gap: dict) -> Issue:

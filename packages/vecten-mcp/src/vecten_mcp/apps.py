@@ -412,7 +412,9 @@ class AppScopes:
         """The groups through which the gate admits a person to app `name`: the last computed
         admission, within the groups the running bundle binds; none before one is computed."""
         app = self.apps.get(name)
-        record = self.state.get(ADMISSION, app.key) if app else None
+        if app is None:
+            return frozenset()
+        record = self.state.get(ADMISSION, app.key)
         if not record:
             return frozenset()
         return frozenset(record.get("admitted", [])) & set(app.groups)

@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ EXPIRES = 1_800_003_600
 
 def mod():
     spec = importlib.util.spec_from_file_location("github_app", REPO / "scripts/live/github_app.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -111,7 +113,7 @@ def test_a_refused_request_names_the_installation_and_no_key_material(tmp_path):
 
     def fetch(url, jwt):
         seen.append(jwt)
-        raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, io.BytesIO())
+        raise urllib.error.HTTPError(url, 401, "Unauthorized", Message(), io.BytesIO())
 
     with pytest.raises(SystemExit) as refused:
         mod().installation_token(cfg, tmp_path / "cache", 1_800_000_000, fetch)

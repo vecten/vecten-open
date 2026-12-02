@@ -14,7 +14,7 @@ from vecten.deploy.scaleway import bootstrap as bootstrap_mod
 from vecten.deploy.scaleway import clients
 from vecten.deploy.scaleway.bootstrap import Layout, deploy_rules, host_rules, plan_rules
 from vecten.github import gh as gh_mod
-from vecten_shared.config import load_config, save_config
+from vecten_shared.config import Component, load_config, save_config
 from vecten_shared.output import ExitCode, Failure
 
 from .deploy_fixtures import FakeGh, render_aws
@@ -91,7 +91,7 @@ def _secret_sets(gh):
     return gh.named("secret", "set")
 
 
-def _set_components(project, components: list[str]) -> None:
+def _set_components(project, components: list[Component]) -> None:
     config = load_config(project)
     config.components = components
     save_config(project, config)

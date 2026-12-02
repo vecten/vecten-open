@@ -106,6 +106,7 @@ def test_up_generates_stack_and_prints_urls(invoke, workdir, fake, monkeypatch):
     assert record["airflow_api"] == "http://127.0.0.1:8482"
     assert record["airflow_user"] == "admin"
     password = dotenv_values(workdir / "p" / ".env")["AIRFLOW_ADMIN_PASSWORD"]
+    assert password is not None
     assert password not in r.stdout and password not in json.dumps(record)
     human = invoke("up")
     assert "airflow_api: http://127.0.0.1:8482" in human.stdout
@@ -605,9 +606,9 @@ def test_up_reads_only_in_repo_declarations_and_accepts_an_unchanged_one(
 
 
 def _bound_bot(root, monkeypatch, **binding):
-    from .services_fixtures import BOT, with_services
+    from .services_fixtures import BOT, BOT_ROUTES, with_services
 
-    declared = {**BOT, "routes": {"webhook": BOT["routes"]["webhook"]}, "memory_mb": 384}
+    declared = {**BOT, "routes": {"webhook": BOT_ROUTES["webhook"]}, "memory_mb": 384}
     worker = {"command": ["run"], "health": {"command": ["true"]}, "cpus": 0.25}
     bindings = {
         "bot": {"hostname": "bot", "routes": {"webhook": {"access": "public"}}, **binding},

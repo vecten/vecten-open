@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -124,7 +124,7 @@ def _logs(name: str) -> str:
 @contextmanager
 def disposable_postgres(
     project_name: str, *, database: str = DEFAULT_DATABASE, workdir: Path | None = None
-) -> Iterator[LocalTarget]:
+) -> Generator[LocalTarget]:
     _require_docker()
     name = f"vecten-dbt-local-{uuid.uuid4().hex[:8]}"
     password = secrets.token_urlsafe(24)
@@ -171,7 +171,7 @@ def disposable_postgres(
 
 
 @contextmanager
-def _emulated_dbt_snowflake() -> Iterator[None]:
+def _emulated_dbt_snowflake() -> Generator[None]:
     """Fits dbt-snowflake in this process to what the emulation serves.
 
     The emulation has one warehouse and no `current_warehouse()`, which dbt-snowflake calls
@@ -200,7 +200,7 @@ def _emulated_dbt_snowflake() -> Iterator[None]:
 @contextmanager
 def snowflake_emulation(
     workdir: Path, *, database: str = DEFAULT_DATABASE
-) -> Iterator[LocalTarget]:
+) -> Generator[LocalTarget]:
     import fakesnow
 
     # Every emulation starts empty, so an earlier build's raw tables and dlt state never leak in.
@@ -241,7 +241,7 @@ def snowflake_emulation(
 
 
 @contextmanager
-def local_target(config: VectenConfig, workdir: Path) -> Iterator[LocalTarget]:
+def local_target(config: VectenConfig, workdir: Path) -> Generator[LocalTarget]:
     """The build database carries the deployed name, so generated sources match the build."""
     from vecten_shared.osi.generate import dataset_database
 

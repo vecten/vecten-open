@@ -124,6 +124,7 @@ def airflow_issues(ctx):
 
 def test_a_json_lines_log_names_the_raised_class_and_message():
     failure = parse_log(DEALS_LOG)
+    assert failure is not None
     assert failure.exc_type == "ObjectSyncError"
     assert failure.exc_value == "hubspot.deals: KeyError: 'dealname'"
     assert "sync_one" in failure.excerpt
@@ -135,6 +136,7 @@ def test_a_plain_traceback_is_read_too():
         "    raise ValueError('bad')\nValueError: bad\nINFO done\n"
     )
     failure = parse_log(text)
+    assert failure is not None
     assert (failure.exc_type, failure.exc_value) == ("ValueError", "bad")
 
 
@@ -356,6 +358,7 @@ def test_task_instances_are_listed_once_for_both_platform_adapters():
 def test_find_reads_only_the_source_the_id_names():
     ctx = context([attempt(21, "failed")], admin=lambda o, p: pytest.fail("gap source read"))
     issue = find(ctx, DEALS_ID)
+    assert issue is not None
     assert issue.id == DEALS_ID and "excerpt" in issue.evidence
 
 
@@ -401,7 +404,9 @@ def test_nested_gap_evidence_is_redacted_and_capped_as_the_mcp_returns_it():
     (issue,) = collect(context([], admin=lambda operation, params: [gap])).issues
     shown = json.dumps(issue.to_json(full=True))
     assert secret not in shown and "abcdefghijklmnop" not in shown
-    (call,) = issue.evidence["tool_calls"]
+    tool_calls = issue.evidence["tool_calls"]
+    assert isinstance(tool_calls, list)
+    (call,) = tool_calls
     assert call["type"] == "tool_call" and REDACTED in call["text"]
     assert len(call["text"]) <= 2000 + len("…[truncated]")
 
@@ -536,6 +541,7 @@ def test_future_drift_on_each_relation_kind_is_its_own_issue():
     issues = mcp_issues(ctx)
     assert len({i.id for i in issues}) == len(kinds)
     view = find(ctx, "iss_mcp_drift_analyst_FUTURE-SELECT_marts_view")
+    assert view is not None
     assert view.title == "default's role analyst holds FUTURE SELECT on views in marts"
     assert view.evidence["object"] == "view"
     assert issues[-1].title.endswith("FUTURE SELECT on materialized views in marts")

@@ -119,12 +119,11 @@ def test_semantic_worked_examples_validate_and_detect_regression(
     model = SemanticModel.load(root / "osi", kind="postgres")
     request = {"metrics": ["total_revenue"]}
     compiled = model.compile(request)
-    case = {
-        "name": "revenue-refunds",
-        "question": question,
-        "request": request,
-        "expect": {"outcome": "compiled", "sql_sha256": sql_sha256(compiled["sql"])},
+    expect: dict[str, str | dict[str, str | int]] = {
+        "outcome": "compiled",
+        "sql_sha256": sql_sha256(compiled["sql"]),
     }
+    case = {"name": "revenue-refunds", "question": question, "request": request, "expect": expect}
     if "gap" in fixture:
         case["gap"] = fixture["gap"]["id"]
     (root / "evals/semantic.yaml").write_text(yaml.safe_dump({"cases": [case]}))
@@ -176,7 +175,7 @@ def test_semantic_worked_examples_validate_and_detect_regression(
         assert report["changed_datasets_or_dbt"] == ["osi/datasets.json"]
         (root / "evals/semantic.yaml").write_text(yaml.safe_dump({"cases": [case]}))
     if scenario == "empty-model":
-        case["expect"]["value"] = {"metric": "total_revenue", "equals": fixture["expected_revenue"]}
+        expect["value"] = {"metric": "total_revenue", "equals": fixture["expected_revenue"]}
         (root / "evals/semantic.yaml").write_text(yaml.safe_dump({"cases": [case]}))
         (entry,) = evidence(root, "semantic-3")["matching_cases"]
         assert entry["matches_reference_expression"]
@@ -192,7 +191,7 @@ def test_semantic_worked_examples_validate_and_detect_regression(
     assert ("gap-refunds" in result.stdout) is ("gap" in fixture)
     if scenario == "empty-model":
         wrong_model = SemanticModel.load(root / "osi", kind="postgres")
-        case["expect"]["sql_sha256"] = sql_sha256(wrong_model.compile(request)["sql"])
+        expect["sql_sha256"] = sql_sha256(wrong_model.compile(request)["sql"])
         (root / "evals/semantic.yaml").write_text(yaml.safe_dump({"cases": [case]}))
         assert invoke("mcp", "validate", "--evals", "--json").exit_code == 0
         (wrong,) = evidence(root, "semantic-3")["matching_cases"]

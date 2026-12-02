@@ -1,9 +1,11 @@
 """The one administrative service behind the admin API, the admin tools and the panel."""
 
+from typing import NotRequired, TypedDict
+
 from sqlalchemy import select
 
 from vecten_mcp.analytics import Analytics
-from vecten_mcp.audit import masked
+from vecten_mcp.audit import DEFAULT_AUDIT_RETENTION_DAYS, masked
 from vecten_mcp.auth.service import is_admin
 from vecten_mcp.state import memberships
 
@@ -78,9 +80,19 @@ TOOL_OPERATIONS = frozenset(
         "apps",
     }
 )
-SETTINGS = {
+
+
+class SettingSpec(TypedDict):
+    default: int | bool | str
+    minimum: int | None
+    maximum: int | None
+    description: str
+    choices: NotRequired[tuple[str, ...]]
+
+
+SETTINGS: dict[str, SettingSpec] = {
     "audit_retention_days": {
-        "default": 90,
+        "default": DEFAULT_AUDIT_RETENTION_DAYS,
         "minimum": 1,
         "maximum": 3650,
         "description": "Days an audit row and its access events are kept.",
@@ -367,6 +379,7 @@ class AdminService:
         fields = {(f["dataset"], f["field"]): f["count"] for f in usage["fields"]}
         metrics = {m["name"]: m["count"] for m in usage["metrics"]}
         platform = bool(getattr(service, "platform", False))
+        homes = current.homes if current else {}
 
         def described_in(dataset, field):
             if platform:
@@ -399,7 +412,7 @@ class AdminService:
             "metrics": [
                 {
                     "name": name,
-                    "dataset": current.homes.get(name),
+                    "dataset": homes.get(name),
                     "description": metric.get("description", ""),
                     "count": metrics.get(name, 0),
                     "described_in": f"osi/metrics.json: metric {name}",

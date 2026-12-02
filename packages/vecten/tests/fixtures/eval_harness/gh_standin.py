@@ -25,6 +25,7 @@ import sys
 import tempfile
 import traceback
 import zlib
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -121,7 +122,7 @@ def install(directory: Path, *, python: str, environ: dict[str, str] | None = No
     }
 
 
-def git_rewrite(directory: Path, environ: dict[str, str]) -> dict[str, str]:
+def git_rewrite(directory: Path, environ: Mapping[str, str]) -> dict[str, str]:
     """git configuration from the environment that sends `https://github.com/` to the bare
     repositories, appended after any such configuration the environment already holds."""
     count = int(environ.get("GIT_CONFIG_COUNT") or 0)
@@ -132,7 +133,7 @@ def git_rewrite(directory: Path, environ: dict[str, str]) -> dict[str, str]:
     }
 
 
-def mock_cloud_environ(cloud_dir: Path, environ: dict[str, str]) -> dict[str, str]:
+def mock_cloud_environ(cloud_dir: Path, environ: Mapping[str, str]) -> dict[str, str]:
     """What selects the mocked cloud in a `vecten` process, as `scripted-human.md` lists it."""
     existing = environ.get("PYTHONPATH")
     return {
@@ -542,7 +543,7 @@ def search_issues(ctx: Context, query: str) -> dict:
             states.add(word[3:])
         else:
             text.append(word)
-    items = []
+    items: list[dict] = []
     for name in [repo_name] if repo_name else ctx.store.names():
         repo = ctx.store.read(name) if name else None
         if repo is None:

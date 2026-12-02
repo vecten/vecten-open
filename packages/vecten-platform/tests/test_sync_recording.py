@@ -92,10 +92,10 @@ def test_replay_source_has_one_resource_per_fixture_file(tmp_path):
         pipelines_dir=str(tmp_path / "dlt"),
     )
     pipe.run(src)
+    trace = pipe.last_trace
+    assert trace is not None and trace.last_normalize_info is not None
     counts = {
-        k: v
-        for k, v in pipe.last_trace.last_normalize_info.row_counts.items()
-        if not k.startswith("_dlt")
+        k: v for k, v in trace.last_normalize_info.row_counts.items() if not k.startswith("_dlt")
     }
     assert counts == {"companies": 2, "deals": 1}
 

@@ -59,11 +59,13 @@ def _connect(**kwargs):
 def _admin():
     from vecten_shared.keypair import load_private_key
 
+    private_key = PRIVATE_KEY
+    assert private_key is not None, "VECTEN_SF_CI_PRIVATE_KEY is not set"
     return _connect(
         user=ADMIN_USER,
         role=ADMIN_ROLE,
         warehouse=WAREHOUSE,
-        private_key=load_private_key(PRIVATE_KEY, "VECTEN_SF_CI_PRIVATE_KEY"),
+        private_key=load_private_key(private_key, "VECTEN_SF_CI_PRIVATE_KEY"),
     )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shlex
+from dataclasses import dataclass
 from pathlib import Path
 
 from packaging.requirements import InvalidRequirement, Requirement
@@ -116,17 +117,29 @@ LEGACY_BUILD_CONSTRAINTS = "build-constraints.txt"
 BUILD_COPIES = "/tmp/vecten-build"
 
 
-def _in_repo_extensions(root: Path) -> list[tuple[str, Extension]]:
-    """The recorded in-repo extensions by name, each checked again against the folder rules."""
+@dataclass(frozen=True)
+class _InRepoExtension:
+    name: str
+    source_path: str
+    entry: Extension
+
+
+def _in_repo_extensions(root: Path) -> list[_InRepoExtension]:
+    """The recorded in-repo extensions ordered by path, each checked again against the folder
+    rules."""
     from pathlib import PurePosixPath
 
     from vecten import in_repo
     from vecten_shared.extension_record import read_record
 
-    local = [(n, e) for n, e in (read_record(root) or {}).items() if e.source_path]
-    for _, entry in local:
-        in_repo.read(root, PurePosixPath(entry.source_path))
-    return sorted(local, key=lambda item: item[1].source_path)
+    local = [
+        _InRepoExtension(name, entry.source_path, entry)
+        for name, entry in (read_record(root) or {}).items()
+        if entry.source_path
+    ]
+    for found in local:
+        in_repo.read(root, PurePosixPath(found.source_path))
+    return sorted(local, key=lambda found: found.source_path)
 
 
 def _write_build_constraints(directory: Path, pins: dict[str, tuple[str, ...]]) -> None:
@@ -164,8 +177,8 @@ def _git_sources(config: VectenConfig, record: dict) -> dict[str, str]:
 
     registered = git_extensions.registered_sources(config, record)
     return {
-        name: git_extensions.line_for(name, extras, entry.git)
-        for name, (extras, entry) in registered.items()
+        name: git_extensions.line_for(name, source.extras, source.origin)
+        for name, source in registered.items()
     }
 
 
@@ -339,12 +352,15 @@ def write_project_layer(stack_dir: Path, config: VectenConfig, registry: str | N
     fetched = list(_git_sources(config, record)) if closure else []
     build_dir.mkdir(parents=True, exist_ok=True)
     built = [
-        *((name, f"/tmp/extensions/{e.source_path.split('/', 1)[1]}") for name, e in local),
+        *((e.name, f"/tmp/extensions/{e.source_path.split('/', 1)[1]}") for e in local),
         *((name, f"{SOURCES}/{name}") for name in fetched),
     ]
     _write_build_constraints(
         build_dir / BUILD_CONSTRAINTS,
-        {name: e.build_requires for name, e in [*local, *((n, record[n]) for n in fetched)]},
+        {
+            name: e.build_requires
+            for name, e in [*((x.name, x.entry) for x in local), *((n, record[n]) for n in fetched)]
+        },
     )
     # The build checks each bundled source against the record the bundle carries.
     bundled_record = build_dir / RECORD_FILE

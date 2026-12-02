@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -143,9 +143,9 @@ def lift_targets(state: list[str], gone: Iterable[str] = ()) -> list[str]:
 class AwsProvider(AwsRuntimeProvider):
     """The AWS control plane (`vecten.deploy.control.ControlPlane`) and the CLI's provider."""
 
-    cloud = CLOUD_ROOT
-    cloud_only_plans_refresh = True
-    admin_grants = ADMIN_GRANTS
+    cloud: str = CLOUD_ROOT
+    cloud_only_plans_refresh: bool = True
+    admin_grants: tuple[str, ...] = ADMIN_GRANTS
     # RDS deletion protection, which the module sets in prod, refuses a database deletion.
     guarded_resources: tuple[str, ...] = ()
 
@@ -386,13 +386,13 @@ class AwsProvider(AwsRuntimeProvider):
         outputs: EnvironmentOutputs | None = None,
         notify: Callable[[str], None] | None = None,
         now: datetime | None = None,
-    ) -> dict:
+    ) -> None:
         """Snapshot, lift deletion protection and destroy every root, as
         `vecten.deploy.control.destroy_environment` describes."""
         self._check_env(env)
         runner = terraform or get_terraform()
         require_terraform(runner)
-        return destroy_environment(
+        destroy_environment(
             self, env, runner, delete_data=delete_data, outputs=outputs, notify=notify, now=now
         )
 
@@ -569,7 +569,7 @@ class AwsProvider(AwsRuntimeProvider):
     @contextmanager
     def admin_connection(
         self, outputs: EnvironmentOutputs, instance: PostgresOutput
-    ) -> Iterator[dict[str, Any]]:
+    ) -> Generator[dict[str, Any]]:
         """An SSM tunnel from a free local port through the setup host to `instance`."""
         host = outputs.hosts.get(outputs.setup_host)
         if host is None:

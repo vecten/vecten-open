@@ -18,6 +18,7 @@ from vecten_shared.versions import VERSIONS
 spec = importlib.util.spec_from_file_location(
     "nginx_gate_docker_services", Path(__file__).with_name("test_stack_nginx_services_docker.py")
 )
+assert spec is not None and spec.loader is not None
 services = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(services)
 util = services.util

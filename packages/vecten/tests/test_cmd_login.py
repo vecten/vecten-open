@@ -385,7 +385,9 @@ def logged_in_project(tmp_path, monkeypatch):
 def test_a_completed_login_records_the_session_without_a_token(invoke, logged_in_project, flag):
     r = invoke("login", "--env", "prod", flag, "--json")
     assert r.exit_code == 0, r.stdout
-    assert read_record(logged_in_project, "login/prod")["client_id"] == "cli-1"
+    record = read_record(logged_in_project, "login/prod")
+    assert record is not None
+    assert record["client_id"] == "cli-1"
     text = (logged_in_project / ".vecten" / "records" / "login" / "prod.json").read_text()
     assert "a-token" not in text and "r-token" not in text
 

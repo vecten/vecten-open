@@ -90,7 +90,9 @@ def clear_local_loop(root):
     """Stage every local-loop record and answer on a rendered fixture project."""
     write_record(root, "up", {"profiles": []})
     config = load_config(root)
-    config.connector("demo").access = AccessDecl(groups=["default"])
+    connector = config.connector("demo")
+    assert connector is not None
+    connector.access = AccessDecl(groups=["default"])
     save_config(root, config)
     write_record(root, run_record_name("demo"), {"ok": True})
     green_build(root)

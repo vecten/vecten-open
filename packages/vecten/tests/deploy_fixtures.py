@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import json
 import subprocess
+from collections.abc import Set
 from pathlib import Path
 
 import pytest
+from moto.core.config import DefaultConfig
 
 from vecten.scaffold.params import ScaffoldParams
 from vecten.scaffold.render import render_project
@@ -17,7 +19,7 @@ from .scaffold_matrix import DEPLOY, LOCAL
 
 REGION = "eu-central-1"
 # PowerUserAccess exists in every account; moto loads AWS managed policies only on request.
-MANAGED_POLICIES = {"iam": {"load_aws_managed_policies": True}}
+MANAGED_POLICIES: DefaultConfig = {"iam": {"load_aws_managed_policies": True}}
 BUCKET = "vecten-acme-prod-data"
 STATE_BUCKET = "vecten-acme-prod-state-123456789012"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -107,7 +109,7 @@ def write_outputs(root: Path, outputs: dict, env: str = "prod") -> Path:
     return path
 
 
-def set_facts(root: Path, env: str = "prod", **facts) -> None:
+def set_facts(root: Path, env: str = "prod", /, **facts) -> None:
     config = load_config(root)
     for key, value in facts.items():
         setattr(config.environments[env], key, value)
@@ -224,7 +226,7 @@ class FakeGit:
         head: str = COMMIT,
         answers: dict | None = None,
         shown: Path | dict[str, Path] | None = None,
-        missing: set[str] = frozenset(),
+        missing: Set[str] = frozenset(),
     ):
         self.head = head
         self.answers = answers or {}
@@ -235,7 +237,7 @@ class FakeGit:
     def which(self):
         return "/usr/bin/git"
 
-    def run(self, args, cwd):
+    def run(self, args, cwd, input: str | None = None):
         self.calls.append(list(args))
         if args == ["rev-parse", "HEAD"]:
             return subprocess.CompletedProcess(args, 0, self.head + "\n", "")

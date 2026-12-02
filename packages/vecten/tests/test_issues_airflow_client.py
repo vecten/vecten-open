@@ -71,6 +71,7 @@ def test_a_log_is_its_content_lines(requests):
     client = AirflowClient("http://127.0.0.1:8482", username="admin", password="pw")
     (attempt, *_) = client.task_instances(SINCE)
     text = client.log(attempt)
+    assert text is not None
     assert text.splitlines() == ['{"event": "boom", "level": "error"}', "plain line"]
     request = requests[-1]
     assert request.url.path == (

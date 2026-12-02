@@ -145,6 +145,7 @@ def test_building_again_keeps_the_project(built):
     case_dir, project = built["operate-2"]
     head = git(project.root, "rev-parse", "HEAD")
     again = projects.build(CASES["operate-2"], case_dir)
+    assert again is not None
     assert again.root == project.root and git(again.root, "rev-parse", "HEAD") == head
 
 

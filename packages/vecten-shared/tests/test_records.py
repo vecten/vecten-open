@@ -11,6 +11,7 @@ def test_write_then_read(tmp_path):
     assert read_record(tmp_path, "up") is None
     write_record(tmp_path, "up", {"profiles": ["platform", "mcp", "local"]})
     rec = read_record(tmp_path, "up")
+    assert rec is not None
     assert rec["profiles"] == ["platform", "mcp", "local"]
     assert "recorded_at" in rec
     assert (tmp_path / ".vecten" / "records" / "up.json").is_file()

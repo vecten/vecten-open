@@ -2,16 +2,71 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
 from copier import run_update
+from plumbum import local
 
 from vecten_shared.output import ExitCode, Failure
 
 MERGE_ANSWERS = ".vecten-merge-answers.yml"
+# The snapshots and the merge must see exactly the files given, whatever the user's own Git
+# setup says: a global ignore would drop a file and hide an owner's edit from the merge, a hook
+# would rewrite files, and whitespace or signing settings would change or fail commits. The
+# ignore and attributes files have defaults under XDG_CONFIG_HOME that no config file names, so
+# they are pinned too.
+ISOLATED_GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": os.devnull,
+    "GIT_CONFIG_KEY_2": "core.hooksPath",
+    "GIT_CONFIG_VALUE_2": os.devnull,
+}
+# GIT_CONFIG_COUNT arrived in Git 2.31; older Git ignores it silently.
+MIN_GIT_VERSION = (2, 31)
+
+
+def isolated_git_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """`environ` without any GIT_* variable of the caller's, plus the isolation above."""
+    kept = {name: value for name, value in environ.items() if not name.startswith("GIT_")}
+    return kept | ISOLATED_GIT_ENV
+
+
+@contextmanager
+def isolated_copier_git() -> Generator[None]:
+    # Copier runs Git through plumbum, which copied os.environ at import; its own environment
+    # is the one to isolate, and `local.env()` restores it on exit.
+    with local.env():
+        for name in [name for name in local.env.keys() if name.startswith("GIT_")]:
+            del local.env[name]
+        local.env.update(ISOLATED_GIT_ENV)
+        yield
+
+
+def require_git() -> None:
+    if shutil.which("git") is None:
+        raise Failure(ExitCode.PREREQUISITE, "git is required for vecten update")
+    found = subprocess.run(
+        ["git", "--version"], capture_output=True, text=True, timeout=30
+    ).stdout.strip()
+    match = re.search(r"(\d+)\.(\d+)", found)
+    version = (int(match[1]), int(match[2])) if match else (0, 0)
+    if version < MIN_GIT_VERSION:
+        need = ".".join(map(str, MIN_GIT_VERSION))
+        raise Failure(
+            ExitCode.PREREQUISITE, f"vecten update needs Git {need} or later, found {found!r}"
+        )
 
 
 def git(root: Path, *args: str) -> None:
@@ -29,6 +84,7 @@ def git(root: Path, *args: str) -> None:
             *args,
         ],
         cwd=root,
+        env=isolated_git_env(os.environ),
         capture_output=True,
         text=True,
     )
@@ -46,8 +102,7 @@ def put(root: Path, files: dict[str, str]) -> None:
 def merge_snapshots(
     work: Path, old: dict[str, str], new: dict[str, str], current: dict[str, str]
 ) -> tuple[dict[str, str], list[str]]:
-    if shutil.which("git") is None:
-        raise Failure(ExitCode.PREREQUISITE, "git is required for vecten update")
+    require_git()
     source, staged = work / "source", work / "merged"
     source.mkdir()
     (source / "copier.yml").write_text(
@@ -55,7 +110,7 @@ def merge_snapshots(
     )
     put(source / "files", {**old, ".vecten-merge-keep": ""})
     git(source, "init")
-    git(source, "add", "--all")
+    git(source, "add", "--all", "--force")
     git(source, "commit", "-m", "pristine old release")
     git(source, "tag", "v1")
     staged.mkdir()
@@ -68,18 +123,19 @@ def merge_snapshots(
     git(staged, "commit", "-m", "project edits")
     shutil.rmtree(source / "files")
     put(source / "files", {**new, ".vecten-merge-keep": ""})
-    git(source, "add", "--all")
+    git(source, "add", "--all", "--force")
     git(source, "commit", "--allow-empty", "-m", "new release")
     git(source, "tag", "v2")
-    run_update(
-        staged,
-        vcs_ref="v2",
-        answers_file=MERGE_ANSWERS,
-        defaults=True,
-        quiet=True,
-        overwrite=True,
-        skip_tasks=True,
-    )
+    with isolated_copier_git():
+        run_update(
+            staged,
+            vcs_ref="v2",
+            answers_file=MERGE_ANSWERS,
+            defaults=True,
+            quiet=True,
+            overwrite=True,
+            skip_tasks=True,
+        )
     merged = {
         name: (staged / name).read_text()
         for name in old.keys() | new.keys()

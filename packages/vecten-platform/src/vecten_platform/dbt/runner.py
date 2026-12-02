@@ -7,7 +7,7 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,7 +115,7 @@ def run_dbt(
 
 
 @contextmanager
-def _process_state(project_dir: Path, env: dict[str, str]) -> Iterator[None]:
+def _process_state(project_dir: Path, env: dict[str, str]) -> Generator[None]:
     saved_env = dict(os.environ)
     saved_cwd = Path.cwd()
     os.chdir(project_dir)

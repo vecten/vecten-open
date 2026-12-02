@@ -119,19 +119,19 @@ class OutputsRuntimeProvider:
         # No warehouse instance exists in the outputs here, and the impersonator is the
         # only login the MCP server holds on a warehouse it did not create.
         warehouse = self.config().warehouse
-        for key in ("host", "database"):
-            if getattr(warehouse, key) is None:
-                raise Failure(
-                    ExitCode.CONFIG,
-                    f"vecten.toml: [warehouse] {key} is required for an existing Postgres "
-                    "warehouse",
-                )
+        host, database = warehouse.host, warehouse.database
+        if host is None or database is None:
+            key = "host" if host is None else "database"
+            raise Failure(
+                ExitCode.CONFIG,
+                f"vecten.toml: [warehouse] {key} is required for an existing Postgres warehouse",
+            )
         return ConnectionSpec(
             kind="postgres",
-            database=warehouse.database,
+            database=database,
             role=EXISTING_WAREHOUSE_ROLE,
             auth="impersonation",
-            host=warehouse.host,
+            host=host,
             port=warehouse.port or POSTGRES_PORT,
         )
 

@@ -15,6 +15,7 @@ from vecten_shared.identity_setup import ACCESS_VERSION
 _spec = importlib.util.spec_from_file_location(
     "groups_warehouse_fakes", Path(__file__).with_name("warehouse_fakes.py")
 )
+assert _spec is not None and _spec.loader is not None
 fakes = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = fakes
 _spec.loader.exec_module(fakes)
@@ -26,6 +27,8 @@ class Adapter:
     def __init__(self, existing=()):
         self.roles, self.granted, self.ops = set(existing), {}, []
         self.problems = {}
+        self.recheck_bindings = False
+        self.required_access_version = ACCESS_VERSION
 
     def create_group(self, role):
         if role in self.roles:
