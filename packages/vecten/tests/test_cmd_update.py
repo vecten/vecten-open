@@ -341,6 +341,7 @@ def test_the_merge_environment_keeps_no_git_variable_of_the_callers():
 
     env = isolated_git_env({"PATH": "/bin", "GIT_DIR": "/elsewhere", "GIT_CONFIG_PARAMETERS": "x"})
     assert env == {"PATH": "/bin", **ISOLATED_GIT_ENV}
+    assert env["GIT_ATTR_NOSYSTEM"] == "1"
 
 
 def test_copiers_git_environment_is_isolated_then_restored():
@@ -351,12 +352,11 @@ def test_copiers_git_environment_is_isolated_then_restored():
     # plumbum's own context: on exit it swaps in its saved copy, which a monkeypatch of the
     # dict it replaced would never restore.
     before = local.env.getdict().copy()
-    with local.env(GIT_DIR="/elsewhere"):
+    with local.env(GIT_DIR="/elsewhere", GIT_CONFIG_KEY_0="user.caller"):
         caller = local.env.getdict().copy()
         with isolated_copier_git():
             assert "GIT_DIR" not in local.env
             assert local.env["GIT_CONFIG_KEY_0"] == "core.excludesFile"
-            assert local.env["GIT_ATTR_NOSYSTEM"] == "1"
         assert local.env.getdict() == caller
     assert local.env.getdict() == before
 
