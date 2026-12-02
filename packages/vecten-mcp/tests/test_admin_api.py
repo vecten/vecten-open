@@ -248,7 +248,8 @@ def test_no_admin_operation_runs_on_the_event_loop(admin, monkeypatch):
     grant = {"group": "default", "kind": "dataset", "target": "orders"}
     with client:
         assert client.get("/api/admin/groups", headers=headers).status_code == 200
-        assert client.post("/api/admin/groups/create", headers=headers, json={"name": "finance"})
+        created = client.post("/api/admin/groups/create", headers=headers, json={"name": "finance"})
+        assert created.status_code == 200, created.text
         assert client.post("/api/admin/grant", headers=headers, json=grant).status_code == 200
         assert client.post("/api/admin/revoke", headers=headers, json=grant).status_code == 200
     assert on_loop == {

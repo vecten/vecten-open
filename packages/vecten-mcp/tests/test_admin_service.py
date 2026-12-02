@@ -13,6 +13,7 @@ from vecten_mcp.admin_service import (
     AdminService,
     OperationRefused,
 )
+from vecten_mcp.identity import Identity
 from vecten_mcp.state import access_events
 
 spec = importlib.util.spec_from_file_location(
@@ -278,3 +279,62 @@ def test_agents_cannot_confirm_a_fix(builtins):
             caller, "gaps/confirm", {"id": "g1"}, surface="mcp", write=True
         )
     assert "confirmation" not in builtins.runtime.state.get("gaps", "g1")
+
+
+@pytest.mark.parametrize("change", [{"admin": False}, {"enabled": False}])
+def test_a_caller_demoted_or_disabled_after_authentication_is_refused(builtins, change):
+    caller = admin_caller(builtins)
+    state = builtins.runtime.state
+    other = state.create_principal(
+        Identity("password", "second@example.com", "second@example.com", "Second"),
+        "second_admin",
+        admin=True,
+        provisioned=True,
+    )
+    assert other["admin"] and other["enabled"]
+    state.update_principal(caller.principal["id"], **change)
+    with pytest.raises(AdminRefused):
+        builtins.runtime.admin_service.call(caller, "users", {}, surface="api", write=False)
+    assert events(builtins)[-1] == ("users", "", "denied")
+
+
+def test_concurrent_setting_writes_leave_the_pool_on_the_stored_value(builtins, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    caller = admin_caller(builtins)
+    runtime, state = builtins.runtime, builtins.runtime.state
+    monkeypatch.setattr(
+        runtime, "pools", SimpleNamespace(idle_timeout=900, close=lambda: None), raising=False
+    )
+    first_storing, release_first = threading.Event(), threading.Event()
+    put = state.put
+
+    def held_put(table, key, value, *args, **kwargs):
+        if value == {"value": 60}:
+            first_storing.set()
+            release_first.wait(5)
+        return put(table, key, value, *args, **kwargs)
+
+    monkeypatch.setattr(state, "put", held_put)
+
+    def write(value):
+        runtime.admin_service.call(
+            caller,
+            "settings/set",
+            {"key": "session_idle_seconds", "value": value},
+            surface="api",
+            write=True,
+        )
+
+    first = threading.Thread(target=write, args=(60,))
+    second = threading.Thread(target=write, args=(120,))
+    first.start()
+    assert first_storing.wait(5)
+    second.start()
+    second.join(0.5)
+    release_first.set()
+    first.join(5)
+    second.join(5)
+    stored = state.get("settings", "session_idle_seconds")["value"]
+    assert runtime.pools.idle_timeout == stored

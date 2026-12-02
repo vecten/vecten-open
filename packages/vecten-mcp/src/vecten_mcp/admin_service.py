@@ -1,5 +1,6 @@
 """The one administrative service behind the admin API, the admin tools and the panel."""
 
+import threading
 from typing import NotRequired, TypedDict
 
 from sqlalchemy import select
@@ -167,6 +168,9 @@ def integer(value, name):
     return value
 
 
+SETTINGS_LOCK = threading.Lock()
+
+
 class AdminService:
     def __init__(self, runtime):
         from vecten_mcp.tool_service import ToolService
@@ -175,8 +179,15 @@ class AdminService:
         self.tools = getattr(runtime, "tool_service", None) or ToolService(runtime)
 
     def authorize(self, caller):
-        if not is_admin(caller) or not any(
-            p["admin"] and p["enabled"] for p in self.state.principals()
+        # Read when the operation starts: a request can wait for a worker while its caller is
+        # disabled or loses the admin flag.
+        current = self.state.principal(caller.principal["id"])
+        if (
+            not is_admin(caller)
+            or not current
+            or not current["enabled"]
+            or not current["admin"]
+            or not any(p["admin"] and p["enabled"] for p in self.state.principals())
         ):
             raise AdminRefused("human admin required; configure the first admin and sign in")
 
@@ -348,9 +359,11 @@ class AdminService:
         ):
             raise ValueError("setting is outside the permitted range")
         pools = getattr(self.runtime, "pools", None)
-        if key == "session_idle_seconds" and pools:
-            pools.idle_timeout = value
-        self.state.put("settings", key, {"value": value})
+        # Writes run on worker threads; the live pool must end on the value that was stored.
+        with SETTINGS_LOCK:
+            self.state.put("settings", key, {"value": value})
+            if key == "session_idle_seconds" and pools:
+                pools.idle_timeout = value
         return {"key": key, "value": value}
 
     def audit(self, data):
