@@ -1,7 +1,6 @@
 """Administrative HTTP surface: a human bearer identity and an access event per call."""
 
 import logging
-from functools import partial
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
@@ -22,9 +21,21 @@ def failure(message, status, data=None):
     return JSONResponse(body, status_code=status)
 
 
+class SessionEnded(Exception):
+    """The caller's token stopped resolving while its request waited for a worker."""
+
+
 def admin_routes(runtime):
     auth = runtime.oauth
     service = getattr(runtime, "admin_service", None) or AdminService(runtime)
+
+    def call_as_current(token, operation, data, write):
+        # The session can be revoked while the request waits for a worker.
+        try:
+            caller = auth.resolve(token)
+        except ValueError:
+            raise SessionEnded from None
+        return service.call(caller, operation, data, surface="api", write=write)
 
     async def endpoint(request):
         operation = request.path_params["operation"]
@@ -47,11 +58,13 @@ def admin_routes(runtime):
             if not isinstance(data, dict):
                 return failure("invalid operation or request", 400)
             recorded = True
-            call = partial(service.call, caller, operation, data, surface="api", write=write)
             # A binding check holds the access lock for as long as the warehouse takes, and
             # other operations wait on that lock or on the warehouse, so none runs on the loop.
-            result = await run_in_threadpool(call)
+            result = await run_in_threadpool(call_as_current, header[7:], operation, data, write)
             return JSONResponse({"ok": True, "data": result}, headers={"Cache-Control": "no-store"})
+        except SessionEnded:
+            recorded, outcome = False, "denied"
+            return failure("invalid access token", 401)
         except AdminRefused as exc:
             return failure(str(exc), 403)
         except OperationRefused as exc:

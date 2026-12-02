@@ -298,23 +298,31 @@ def test_a_caller_demoted_or_disabled_after_authentication_is_refused(builtins, 
     assert events(builtins)[-1] == ("users", "", "denied")
 
 
-def test_concurrent_setting_writes_leave_the_pool_on_the_stored_value(builtins, monkeypatch):
+@pytest.mark.parametrize("pause", ["before storing", "after storing"])
+def test_concurrent_setting_writes_leave_the_pool_on_the_stored_value(builtins, monkeypatch, pause):
     import threading
     from types import SimpleNamespace
 
     caller = admin_caller(builtins)
     runtime, state = builtins.runtime, builtins.runtime.state
-    monkeypatch.setattr(
-        runtime, "pools", SimpleNamespace(idle_timeout=900, close=lambda: None), raising=False
-    )
-    first_storing, release_first = threading.Event(), threading.Event()
-    put = state.put
+    pools = SimpleNamespace(idle_timeout=900, close=lambda: None)
+    monkeypatch.setattr(runtime, "pools", pools, raising=False)
+    first_paused, release_first = threading.Event(), threading.Event()
+    put, stored = state.put, {}
 
-    def held_put(table, key, value, *args, **kwargs):
-        if value == {"value": 60}:
-            first_storing.set()
+    def held_put(kind, key, value, *args, **kwargs):
+        if kind != "settings":
+            return put(kind, key, value, *args, **kwargs)
+        # The first writer stops on either side of storing while the second one runs. A dict
+        # stands in for the store, whose SQLite test database would serialize the writers.
+        first = value == {"value": 60}
+        if first and pause == "before storing":
+            first_paused.set()
             release_first.wait(5)
-        return put(table, key, value, *args, **kwargs)
+        stored[key] = value
+        if first and pause == "after storing":
+            first_paused.set()
+            release_first.wait(5)
 
     monkeypatch.setattr(state, "put", held_put)
 
@@ -330,11 +338,50 @@ def test_concurrent_setting_writes_leave_the_pool_on_the_stored_value(builtins, 
     first = threading.Thread(target=write, args=(60,))
     second = threading.Thread(target=write, args=(120,))
     first.start()
-    assert first_storing.wait(5)
+    assert first_paused.wait(5)
     second.start()
     second.join(0.5)
     release_first.set()
     first.join(5)
     second.join(5)
-    stored = state.get("settings", "session_idle_seconds")["value"]
-    assert runtime.pools.idle_timeout == stored
+    assert pools.idle_timeout == stored["session_idle_seconds"]["value"]
+
+
+def test_a_session_revoked_while_its_request_waits_is_refused(builtins, monkeypatch):
+    import warnings
+
+    from starlette.applications import Starlette
+
+    from vecten_mcp import admin_routes as routes
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message="The anyio.abc.BlockingPortal alias", category=DeprecationWarning
+        )
+        from starlette.testclient import TestClient
+
+    caller = admin_caller(builtins)
+    oauth = builtins.runtime.oauth
+    called = []
+    service_call = builtins.runtime.admin_service.call
+    monkeypatch.setattr(
+        builtins.runtime.admin_service,
+        "call",
+        lambda *args, **kwargs: called.append(args[1]) or service_call(*args, **kwargs),
+    )
+    queued = routes.run_in_threadpool
+
+    async def revoked_while_queued(func, *args):
+        oauth.revoke(caller.session_id)
+        return await queued(func, *args)
+
+    monkeypatch.setattr(routes, "run_in_threadpool", revoked_while_queued)
+    app = Starlette(routes=routes.admin_routes(builtins.runtime))
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/admin/users", headers={"Authorization": f"Bearer {builtins.token}"}
+        )
+    assert response.status_code == 401
+    assert called == []
+    current = builtins.runtime.state.principal(caller.principal["id"])
+    assert current["admin"] and current["enabled"]
