@@ -400,7 +400,7 @@ class AccessService:
         binding = self.state.get("bindings", group)
         if not binding:
             hint = (
-                f". Run `vecten group bind {group} {expected_role}` in this environment first."
+                f". Run `vecten group bind {group} {expected_role} --env <env>` first."
                 if expected_role
                 else ""
             )
