@@ -20,6 +20,8 @@ def _read_env(env_file: Path) -> dict[str, str | None]:
 def ensure_local_env(project_root: Path, config: VectenConfig) -> dict[str, str]:
     provider = LocalProvider(project_root)
     current = _read_env(provider.env_file)
+    # Local secrets are prepared before Compose is rendered. Every generated login-gate
+    # needs this password, just as a VM gate needs the password resolved by its agent.
     gate = config.has("mcp") and needs_gate(config, read_record(project_root) or {}, "local")
     for name in GENERATED:
         if name == "MCP_GATE_DB_PASSWORD" and not gate:

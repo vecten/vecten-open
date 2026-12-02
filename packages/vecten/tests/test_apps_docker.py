@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from vecten.stack.compose import STACK_DIR, compose_project_name
+from vecten.stack.compose import STACK_DIR, compose_project_name, write_compose
 from vecten_shared.config import load_config
 
 from .docker_util import remove_stack_images
@@ -159,7 +159,7 @@ def test_a_streamlit_app_runs_from_its_package_with_usage_statistics_off(tmp_pat
     assert config.apps["acme-dash"]["overview"].groups == ["default"]
     try:
         up_mod.ensure_local_env(proj, config)
-        up_mod.write_compose(proj, config)
+        write_compose(proj, config)
         up_mod.write_project_layer(proj / STACK_DIR, config, None)
         built = _compose(proj, "build", "airflow-api-server")
         assert built.returncode == 0, built.stdout + built.stderr

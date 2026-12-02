@@ -12,6 +12,7 @@ import subprocess
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -367,21 +368,18 @@ class PlannedRoot:
     root: TerraformRoot
     plan_file: Path
     text: str
+    runner: TerraformRunner = field(repr=False, compare=False)
     warnings: tuple[str, ...] = ()
-    _changes: list[dict[str, Any]] | None = field(
-        default=None, init=False, repr=False, compare=False
-    )
 
-    def changes(self, runner: TerraformRunner) -> list[dict[str, Any]]:
-        if self._changes is None:
-            self._changes = terraform_plan_changes(
-                runner,
-                self.root.root_dir,
-                self.plan_file,
-                env=self.root.env,
-                secrets=self.root.secrets,
-            )
-        return self._changes
+    @cached_property
+    def changes(self) -> list[dict[str, Any]]:
+        return terraform_plan_changes(
+            self.runner,
+            self.root.root_dir,
+            self.plan_file,
+            env=self.root.env,
+            secrets=self.root.secrets,
+        )
 
 
 def plan_root(
@@ -405,7 +403,7 @@ def plan_root(
         secrets=root.secrets,
         refresh=refresh,
     )
-    return PlannedRoot(root, plan_file, text)
+    return PlannedRoot(root, plan_file, text, runner)
 
 
 def apply_root(runner: TerraformRunner, planned: PlannedRoot) -> None:

@@ -526,13 +526,28 @@ def test_services_are_read_per_listed_extension():
     assert found["acme-one"]["bot"].service.port == 8000
 
 
-def test_a_service_that_cannot_load_names_its_extension_and_service():
+@pytest.mark.parametrize(
+    ("loader", "what"),
+    [
+        (extensions.load_manifests, "its manifest"),
+        (extensions.load_services, "service portal"),
+        (extensions.load_apps, "app portal"),
+    ],
+)
+@pytest.mark.parametrize("error", [ImportError, ValueError])
+def test_declaration_load_failure_names_the_entry_and_its_cause(loader, what, error):
     def broken():
-        raise ImportError("streamlit")
+        raise error("broken declaration")
 
     points = [_service_point("acme-one", "portal", broken)]
-    with pytest.raises(Failure, match="acme-one.*portal.*ImportError"):
-        extensions.load_services(_config("acme-one"), candidates=points)
+    with pytest.raises(Failure) as caught:
+        loader(_config("acme-one"), candidates=points)
+    expected = f"extension acme-one: cannot load {what} ({error.__name__})"
+    if error is ImportError:
+        expected += "; install its declaration dependencies in the checking environment"
+    assert caught.value.message == expected
+    assert caught.value.code == ExitCode.CONFIG
+    assert isinstance(caught.value.__cause__, error)
 
 
 # --- in-repo extensions ------------------------------------------------------

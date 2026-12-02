@@ -327,6 +327,14 @@ def test_the_stub_apps_reach_the_record_the_binding_compose_and_nginx(extension)
         "vecten_test_extension/dashboard.py",
     ]
     site = service_site(app, "dashboard.localhost:8443")
-    nginx = generate_nginx_conf(["platform", "mcp"], local_hostnames(), "local", services=[site])
+    assert "login-gate" in compose["services"]
+    nginx = generate_nginx_conf(
+        ["platform", "mcp"],
+        local_hostnames(),
+        "local",
+        services=[site],
+        standalone_gate="login-gate" in compose["services"],
+    )
+    assert f"auth_request /_vecten/gate/verify/{site.routes[0].key};" in nginx
     assert "server_name dashboard.localhost;" in nginx
     assert [(r.path, r.access, r.websocket) for r in site.routes] == [("/", "login", True)]
