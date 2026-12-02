@@ -80,4 +80,10 @@ changelog lines. AWS and Scaleway behaviour and tests stay as they are.
 ## Release
 
 - [ ] 0.2.0 live checks on `azure-postgres` and `azure-snowflake`.
+  - Partly run live for 0.2.0 (0.2.0rc1, Azure): by the maintainer's decision, laptop checks
+    only, with no deployment. Both combinations render from the candidate with workflows
+    pinned to it; the `azure` and `snowflake` roots pass `terraform init -backend=false` and
+    `terraform validate` against the `v0.2.0rc1` modules; the local stack runs the candidate
+    images and dbt builds on Postgres and on the Snowflake emulation. Both stay owed in the
+    ledger.
 - [ ] On archive, the `shared/deploy` purpose line names three clouds.
