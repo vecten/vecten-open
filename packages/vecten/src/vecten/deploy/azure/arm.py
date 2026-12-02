@@ -9,6 +9,7 @@ code, never Azure's message, which can quote the request.
 
 from __future__ import annotations
 
+import builtins
 import re
 import time
 from collections.abc import Callable
@@ -123,7 +124,7 @@ class Arm:
             return None
         return self._check("GET", path, response)
 
-    def list(self, path: str, api_version: str) -> list[dict]:
+    def list(self, path: str, api_version: str) -> builtins.list[dict]:
         found: list[dict] = []
         url: str | None = MANAGEMENT + path
         version: str | None = api_version

@@ -25,6 +25,7 @@ LISTS = ("metrics", "datasets", "columns")
 PROJECTION = (*SCALARS, "at", *LISTS, "request_chain_id")
 PAGE_CAP = 200
 CHAIN_CAP = 100
+DEFAULT_AUDIT_RETENTION_DAYS = 90
 
 
 def masked(row, redact):

@@ -153,11 +153,11 @@ def test_the_gate_cookies_are_stripped_by_maps_that_keep_every_other_cookie():
     assert "map $vecten_cookie_stripped $vecten_cookie_stripped_twice {" in text
     assert "map $vecten_cookie_stripped_twice $vecten_service_cookie {" in text
     assert text.index("map $http_cookie") < text.index("server {")
-    passes = [
-        (re.search(rf'"~\*(\^.*?)" "\$vecten_cookie_{a}\$vecten_cookie_{b}";', text), a, b)
-        for a, b in (("before", "after"), ("head", "tail"))
-    ]
-    assert all(found for found, _, _ in passes)
+    passes: list[tuple[re.Match[str], str, str]] = []
+    for a, b in (("before", "after"), ("head", "tail")):
+        found = re.search(rf'"~\*(\^.*?)" "\$vecten_cookie_{a}\$vecten_cookie_{b}";', text)
+        assert found, (a, b)
+        passes.append((found, a, b))
 
     def strip(cookie):
         for found, a, b in passes:

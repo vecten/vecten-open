@@ -11,7 +11,7 @@ from threading import RLock
 
 from sqlalchemy import delete, insert, select
 
-from vecten_mcp.apps import APP_PRINCIPALS
+from vecten_mcp.apps import APP_PRINCIPALS, AppScopes
 from vecten_mcp.extensions import SignInHookUnavailable
 from vecten_mcp.failures import describe_error
 from vecten_mcp.identity import RESERVED, warehouse_name
@@ -124,8 +124,8 @@ class AccessService:
         self.built = built
         self.unread = None
         self.lock = RLock()
-        # The bound apps whose admitted groups follow these grants (AppScopes), or None.
-        self.apps = None
+        # The bound apps whose admitted groups follow these grants, or None.
+        self.apps: AppScopes | None = None
 
     def admit(self):
         # Under the grant lock, so a computation from older grants never lands after a newer one.
@@ -200,14 +200,14 @@ class AccessService:
         if failed:
             save()
 
-    def app_role_health(self):
+    def app_role_health(self, apps: AppScopes):
         """Access-health entries for app principals whose warehouse roles may differ from
         their admitted groups': a role sync that failed, and roles the warehouse reports
         beyond them, such as one an administrator granted by hand."""
         entries = []
         for principal_id, _ in self.state.scan(APP_PRINCIPALS):
             principal = self.state.principal(principal_id)
-            marked, app = self.apps.app_of(principal_id)
+            marked, app = apps.app_of(principal_id)
             if principal is None or app is None:
                 continue
             name = principal["warehouse_name"]
@@ -239,7 +239,7 @@ class AccessService:
             except Exception as exc:
                 logger.warning("app principal %s roles not read: %s", name, describe_error(exc))
                 continue
-            groups = self.apps.query_groups(principal_id, self.state.groups_for(principal_id))
+            groups = apps.query_groups(principal_id, self.state.groups_for(principal_id))
             allowed = {"public"} | {
                 self.state.group(g)["warehouse_role"].casefold() for g in groups or ()
             }
@@ -728,7 +728,7 @@ class AccessService:
         self.require_group(group)
         source = self._source(kind, target)
         outdated = self._outdated() if self._current(kind, source) else None
-        if self._grant_waits(kind, source, outdated):
+        if outdated is not None and self._grant_waits(kind, source, outdated):
             raise ValueError(f"areas need the current access procedures. {outdated['fix']}")
         row = {"group": group, "kind": kind, "target": target}
         key = self._key(group, kind, target)
@@ -1219,7 +1219,7 @@ class AccessService:
                     for pid, name, kind in rows
                 ]
         if self.apps is not None and self.apps.apps:
-            health = {**health, "apps": self.apps.health() + self.app_role_health()}
+            health = {**health, "apps": self.apps.health() + self.app_role_health(self.apps)}
         return health
 
     def model_changed(self, datasets):

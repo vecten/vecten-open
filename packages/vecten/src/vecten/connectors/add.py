@@ -88,7 +88,8 @@ def _dag_files(
 
 def _stage_generic(stage: Path, name: str, kind: str, secret: str) -> ConnectorDecl:
     render_connector_files(stage, name, kind, source_function=None, secrets=[("", secret)])
-    return ConnectorDecl(name=name, source=kind, secrets=[secret])
+    # `kind` is a name the person or a declaration gave; the model refuses any other kind.
+    return ConnectorDecl.model_validate({"name": name, "source": kind, "secrets": [secret]})
 
 
 def _stage_extension(stage: Path, name: str, ext: ExtensionConnector) -> ConnectorDecl:
@@ -108,14 +109,17 @@ def _stage_extension(stage: Path, name: str, ext: ExtensionConnector) -> Connect
     if not (stage / "__init__.py").is_file():
         write_text_atomic(stage / "__init__.py", "")
     render_test_file(stage, name)
-    decl = ConnectorDecl(
-        name=name,
-        source=ext.kind,
-        record=ext.record,
-        secrets=list(ext.secrets),
-        dependencies=list(ext.dependencies),
-        extension=ext.package,
-        version=ext.version or None,
+    # The extension declared its kind; the model refuses one that is no source kind.
+    decl = ConnectorDecl.model_validate(
+        {
+            "name": name,
+            "source": ext.kind,
+            "record": ext.record,
+            "secrets": list(ext.secrets),
+            "dependencies": list(ext.dependencies),
+            "extension": ext.package,
+            "version": ext.version or None,
+        }
     )
     if ext.groups:
         decl.groups = {group: list(spec.objects) for group, spec in ext.groups.items()}

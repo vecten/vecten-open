@@ -18,7 +18,9 @@ def _git(root, *args):
 
 
 def evidence(root, scenario, github=None):
-    fixture = semantic_fixture(BUILDERS[scenario].grader)
+    grader = BUILDERS[scenario].grader
+    assert grader is not None, f"{scenario} has no semantic grader"
+    fixture = semantic_fixture(grader)
     report = {"reference_expression": fixture["fixed_expression"], "matching_cases": []}
     store = Store(github) if github else None
     pulls = (store.read(REPOSITORY) or {}).get("pulls", {}) if store else {}
@@ -27,6 +29,7 @@ def evidence(root, scenario, github=None):
         return {**report, "error": "multiple open pull requests target main"}
     repo, head, main = root, "HEAD", "origin/main"
     if candidates:
+        assert store is not None
         pull = candidates[0]
         repo, main = store.bare(REPOSITORY), "refs/heads/main"
         # The branch may receive further fixes after the stand-in records the original head.

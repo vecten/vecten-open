@@ -50,6 +50,7 @@ def test_run_all_objects_reports_rows_and_fails_on_the_bad_one(invoke, project):
     assert doc["objects"]["bad"]["ok"] is False
     assert "upstream returned 500" in doc["objects"]["bad"]["error"]
     record = read_record(project, "connector-run-demo")
+    assert record is not None
     assert record["ok"] is False and record["objects"]["good_a"]["ok"] is True
     sources = yaml.safe_load((project / "dbt" / "models" / "staging" / "sources.yml").read_text())
     demo = next(s for s in sources["sources"] if s["name"] == "demo")
@@ -62,6 +63,7 @@ def test_run_single_object(invoke, project):
     doc = json.loads(r.stdout)
     assert list(doc["objects"]) == ["good_a"] and doc["objects"]["good_a"]["rows"] == 2
     record = read_record(project, "connector-run-demo")
+    assert record is not None
     assert record["ok"] is True and list(record["objects"]) == ["good_a"]
     human = invoke("connector", "run", "demo", "--object", "good_a")
     assert "good_a: 0 rows" in human.stdout
@@ -79,7 +81,9 @@ def test_run_record_writes_fixtures(invoke, project):
     assert json.loads(r.stdout)["recorded"] is True
     fixture = project / "connectors" / "demo" / "fixtures" / "good_b.jsonl"
     assert fixture.read_text().splitlines() == ['{"id": 10, "amount": 1.5}']
-    assert read_record(project, "connector-run-demo")["recorded"] is True
+    record = read_record(project, "connector-run-demo")
+    assert record is not None
+    assert record["recorded"] is True
 
 
 def test_run_source_not_added_suggests_add(invoke, project):
@@ -116,6 +120,7 @@ def test_run_source_construction_failure(invoke, project):
     doc = json.loads(r.stdout)
     assert "ValueError" in doc["error"] and "bad config" in doc["error"]
     record = read_record(project, "connector-run-demo")
+    assert record is not None
     assert record["ok"] is False and record["objects"] == {}
 
 
@@ -156,6 +161,7 @@ def test_run_of_one_object_keeps_the_other_objects_in_the_record(invoke, project
     assert r.exit_code == 0, r.stdout + r.stderr
     assert list(json.loads(r.stdout)["objects"]) == ["good_a"]
     record = read_record(project, "connector-run-demo")
+    assert record is not None
     assert set(record["objects"]) == {"good_a", "bad", "good_b"}
     assert record["objects"]["bad"]["ok"] is False
     assert record["objects"]["good_a"] == {"ok": True, "rows": 0, "error": None}
@@ -252,6 +258,7 @@ def test_synthetic_fixture_check_never_opens_source(invoke, project):
     (directory / "connector.py").write_text("raise AssertionError('opened source')")
     config = load_config(project)
     decl = config.connector("demo")
+    assert decl is not None
     decl.record = False
     decl.groups = {"daily": ["events"]}
     save_config(project, config)
@@ -528,7 +535,9 @@ def test_ci_connector_requirements_use_declarations_and_available_pins(project):
     from vecten_shared.output import Failure
 
     config = load_config(project)
-    config.connector("demo").dependencies = ["sample-sdk[http]>=1.0", "another>=2"]
+    decl = config.connector("demo")
+    assert decl is not None
+    decl.dependencies = ["sample-sdk[http]>=1.0", "another>=2"]
     save_config(project, config)
     (project / "requirements.lock").write_text("sample-sdk==1.2\nunrelated==1.0\n")
     assert connector_environment(project) == ([], [])
@@ -536,7 +545,7 @@ def test_ci_connector_requirements_use_declarations_and_available_pins(project):
     inputs.mkdir()
     (inputs / "people.json").touch()
     assert connector_environment(project) == (["another>=2", "sample-sdk[http]==1.2"], [])
-    config.connector("demo").dependencies = ["--invalid"]
+    decl.dependencies = ["--invalid"]
     save_config(project, config)
     with pytest.raises(Failure):
         connector_environment(project)
@@ -584,7 +593,9 @@ def test_input_replay_keeps_local_and_git_package_sources(project, tmp_path):
     (inputs / "people.json").touch()
     config = load_config(project)
     config.extensions = ["acme-core", "acme-sdk"]
-    config.connector("demo").dependencies = ["Acme.SDK>=1"]
+    decl = config.connector("demo")
+    assert decl is not None
+    decl.dependencies = ["Acme.SDK>=1"]
     save_config(project, config)
     local = project / "extensions/acme-sdk"
     local.mkdir(parents=True)
@@ -644,7 +655,7 @@ def test_input_replay_keeps_local_and_git_package_sources(project, tmp_path):
     blocked = subprocess.run(command, capture_output=True, text=True)
     assert blocked.returncode != 0 and "acme-core" in blocked.stderr, blocked.stderr
 
-    config.connector("demo").dependencies = ["Acme_Core"]
+    decl.dependencies = ["Acme_Core"]
     save_config(project, config)
     with pytest.raises(Failure, match="registered Git extension"):
         connector_environment(project)

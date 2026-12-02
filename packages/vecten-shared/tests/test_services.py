@@ -183,7 +183,8 @@ def test_service_is_frozen():
     service = parse_service("acme-bot", "bot", BOT).service
     assert isinstance(service, Service)
     with pytest.raises(AttributeError):
-        service.port = 1
+        # Service is frozen, so the write is a type error on purpose: its refusal is under test.
+        service.port = 1  # ty: ignore[invalid-assignment]
 
 
 def test_the_lock_record_holds_services_and_reads_them_back():
@@ -193,7 +194,9 @@ def test_the_lock_record_holds_services_and_reads_them_back():
     record = {"acme-bot": Extension("1.0", (), services={"bot": service})}
     text = record_text(record)
     assert '"services"' in text
-    assert parse_record(text)["acme-bot"].services == {"bot": service}
+    parsed = parse_record(text)
+    assert parsed is not None
+    assert parsed["acme-bot"].services == {"bot": service}
 
 
 def test_a_record_without_services_is_unchanged_by_the_services_key():
@@ -201,7 +204,9 @@ def test_a_record_without_services_is_unchanged_by_the_services_key():
 
     text = record_text({"plain": Extension("1.0", ())})
     assert '"services"' not in text
-    assert parse_record(text)["plain"].services == {}
+    parsed = parse_record(text)
+    assert parsed is not None
+    assert parsed["plain"].services == {}
 
 
 def test_a_record_with_a_malformed_service_is_not_trusted():

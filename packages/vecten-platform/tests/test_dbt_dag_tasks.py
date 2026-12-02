@@ -29,7 +29,7 @@ from vecten_platform.dbt.runner import DbtRun
 from vecten_platform.sync import context
 from vecten_shared.config import VectenConfig, save_config
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import ConnectionSpec
+from vecten_shared.provider import ConnectionSpec, DbName, LogTarget
 from vecten_shared.versions import VERSIONS
 
 BUILD_ARGS = ["build", "--exclude", "package:vecten_convention,test_type:singular"]
@@ -37,12 +37,37 @@ CONVENTION_ARGS = ["test", "--select", "package:vecten_convention,test_type:sing
 RUN_ID = "manual__2026-10-17T00:00:00+00:00"
 
 
-class FakeProvider:
+class ConnectionOnlyProvider:
+    """A provider whose dbt steps read only a connection and a secret; the rest refuse."""
+
+    def bootstrap(self, env: str, repository: str) -> None:
+        raise AssertionError("the dbt steps do not bootstrap")
+
+    def provision(self, env: str) -> dict:
+        raise AssertionError("the dbt steps do not provision")
+
+    def destroy(self, env: str) -> None:
+        raise AssertionError("the dbt steps do not destroy")
+
+    def put_secret(self, name: str, value: str) -> None:
+        raise AssertionError("the dbt steps do not write secrets")
+
+    def list_secrets(self) -> list[str]:
+        raise AssertionError("the dbt steps do not list secrets")
+
+    def log_target(self, env: str) -> LogTarget:
+        raise AssertionError("the dbt steps do not ship logs")
+
+    def ship(self, env: str, component: str, project_dir: Path) -> None:
+        raise AssertionError("the dbt steps do not ship")
+
+
+class FakeProvider(ConnectionOnlyProvider):
     def __init__(self):
         self.asked: list[tuple[str, str]] = []
 
-    def connection(self, env: str, name: str) -> ConnectionSpec:
-        self.asked.append((env, name))
+    def connection(self, env: str, db: DbName) -> ConnectionSpec:
+        self.asked.append((env, db))
         return ConnectionSpec(
             kind="postgres",
             database="warehouse",
@@ -101,6 +126,12 @@ def scratch(project: Path, name: str = "target") -> Path:
 
 def sink(project: Path) -> DirectorySink:
     return DirectorySink(project.parent / "artifacts")
+
+
+def archived_json(project: Path, key: str):
+    text = sink(project).get_text(key)
+    assert text is not None, f"nothing archived at {key}"
+    return json.loads(text)
 
 
 def fake_dbt(monkeypatch, outputs: dict[str, tuple[int, dict | None]]):
@@ -173,8 +204,7 @@ def test_build_archives_results_and_raises_naming_the_failed_node(project, monke
     with pytest.raises(RuntimeError) as exc:
         build_step(RUN_ID)
     assert "not_null_company_id" in str(exc.value)
-    archived = sink(project).get_text(run_keys(RUN_ID)["build"])
-    assert json.loads(archived) == doc
+    assert archived_json(project, run_keys(RUN_ID)["build"]) == doc
 
 
 def test_build_archives_even_when_dbt_cannot_start(project, monkeypatch):
@@ -217,7 +247,7 @@ def test_convention_archives_under_its_own_key_and_raises(project, monkeypatch):
     fake_dbt(monkeypatch, {"test": (1, doc)})
     with pytest.raises(RuntimeError, match="marts_have_keys"):
         convention_step(RUN_ID)
-    assert json.loads(sink(project).get_text(run_keys(RUN_ID)["convention"])) == doc
+    assert archived_json(project, run_keys(RUN_ID)["convention"]) == doc
     assert sink(project).get_text(run_keys(RUN_ID)["build"]) is None
 
 
@@ -226,7 +256,7 @@ def test_freshness_archives_sources_and_passes_on_warnings(project, monkeypatch)
     calls = fake_dbt(monkeypatch, {"source": (0, doc)})
     freshness_check(RUN_ID)
     assert calls == [["source", "freshness"]]
-    assert json.loads(sink(project).get_text(run_keys(RUN_ID)["sources"])) == doc
+    assert archived_json(project, run_keys(RUN_ID)["sources"]) == doc
 
 
 def test_stale_sources_are_logged_and_the_task_succeeds(project, monkeypatch, caplog):
@@ -241,7 +271,7 @@ def test_stale_sources_are_logged_and_the_task_succeeds(project, monkeypatch, ca
     stale = [r.getMessage() for r in caplog.records if r.getMessage().startswith("stale source")]
     assert stale == ["stale source demo.company: error", "stale source demo.contact: warn"]
     assert all(r.levelno == logging.WARNING for r in caplog.records if r.getMessage() in stale)
-    assert json.loads(sink(project).get_text(run_keys(RUN_ID)["sources"])) == doc
+    assert archived_json(project, run_keys(RUN_ID)["sources"]) == doc
 
 
 def test_freshness_fails_only_without_a_sources_record(project, monkeypatch):
@@ -357,7 +387,7 @@ def test_a_full_green_build_records_its_relations_with_its_finish_time(project, 
     build_with_manifest(monkeypatch, 0)
     monkeypatch.setattr(airflow_dag, "_finished_at", lambda: "2026-11-17T09:00:00+00:00")
     build_step(RUN_ID)
-    record = json.loads(sink(project).get_text(BUILT_RELATIONS_KEY))
+    record = archived_json(project, BUILT_RELATIONS_KEY)
     assert record == {
         "finished_at": "2026-11-17T09:00:00+00:00",
         "relations": [
@@ -399,7 +429,7 @@ def test_a_red_or_narrowed_build_leaves_the_relations_record_and_moves_the_finis
         build_step(RUN_ID, select)
     except RuntimeError:
         assert code
-    assert json.loads(sink(project).get_text(BUILT_RELATIONS_KEY))["finished_at"] == "earlier"
+    assert archived_json(project, BUILT_RELATIONS_KEY)["finished_at"] == "earlier"
     assert sink(project).get_text(BUILD_FINISHED_KEY) == "2026-11-17T09:00:00+00:00\n"
 
 
@@ -434,7 +464,7 @@ def test_mark_built_records_shipped_ancestry_only_for_the_current_bundle(project
     lineage.write_text(json.dumps(marker))
     monkeypatch.setenv("VECTEN_BUNDLE_LINEAGE", str(lineage))
     mark_built()
-    assert json.loads(sink(project).get_text(BUILT_COMMIT_KEY)) == marker
+    assert archived_json(project, BUILT_COMMIT_KEY) == marker
     lineage.write_text(json.dumps({"commit": "c" * 40, "ancestors": ["a" * 40]}))
     with pytest.raises(ValueError, match="lineage"):
         mark_built()
@@ -443,7 +473,9 @@ def test_mark_built_records_shipped_ancestry_only_for_the_current_bundle(project
 def test_dbt_env_reads_the_warehouse_connection_and_the_loader_password(project):
     ctx = context.runtime()
     env = dbt_env_from_runtime(ctx)
-    assert ctx.provider.asked == [("prod", "warehouse")]
+    provider = ctx.provider
+    assert isinstance(provider, FakeProvider)
+    assert provider.asked == [("prod", "warehouse")]
     assert env["DBT_PROJECT_DIR"] == str(project / "dbt")
     assert env["DBT_PROFILES_DIR"] == str(project / "dbt")
     assert env["WAREHOUSE_HOST"] == "postgres" and env["WAREHOUSE_PORT"] == "5432"
@@ -617,13 +649,13 @@ def test_only_a_selection_or_exclusion_narrows_a_build():
     assert narrowed("core", "") and narrowed("", ["marts"])
 
 
-class SnowflakeProvider:
+class SnowflakeProvider(ConnectionOnlyProvider):
     """The cloud provider of a Snowflake project: the analysts' connection, the loader's key."""
 
     def __init__(self):
         self.read: list[str] = []
 
-    def connection(self, env: str, name: str) -> ConnectionSpec:
+    def connection(self, env: str, db: DbName) -> ConnectionSpec:
         return ConnectionSpec(
             kind="snowflake",
             database="ACME",

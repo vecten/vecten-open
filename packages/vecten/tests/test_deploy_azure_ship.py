@@ -13,6 +13,7 @@ from vecten_shared.storage.azure import AzureBlobStore
 def _load(name: str, path: Path):
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -598,14 +599,14 @@ def test_a_host_another_run_holds_is_waited_for_then_refused_untouched(fakes, tm
 def test_the_host_stays_locked_through_the_poll_and_the_rollback(fakes, monkeypatch, tmp_path):
     arm, data = fakes
     held_at = []
-    finish = None
+    vm_runs(arm, data)
+    finish = arm.on_run_command
 
     def runs(path, body):
         held_at.append(("command", LOCK in data.lease_ids))
         finish(path, body)
 
-    vm_runs(arm, data)
-    finish, arm.on_run_command = arm.on_run_command, runs
+    arm.on_run_command = runs
 
     def poll(url, window, healthy):
         held_at.append(("poll", LOCK in data.lease_ids))

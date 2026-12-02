@@ -14,6 +14,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 import uvicorn
+from starlette.types import ASGIApp
 
 
 async def _plain(send, status: int, message: str) -> None:
@@ -30,12 +31,12 @@ async def _plain(send, status: int, message: str) -> None:
 
 class Front:
     def __init__(self):
-        self.apps: dict[str, object] = {}
+        self.apps: dict[str, ASGIApp] = {}
         self.waiting: dict[str, str] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
         self._held: dict[str, tuple[asyncio.Event, Future]] = {}
 
-    def mount(self, host: str, app) -> None:
+    def mount(self, host: str, app: ASGIApp) -> None:
         self.apps[host] = app
         self.waiting.pop(host, None)
 

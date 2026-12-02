@@ -66,8 +66,7 @@ def service():
         server.should_exit = True
         thread.join(timeout=10)
         listener.close()
-        if isinstance(service.backend, OIDCBackend):
-            service.backend.client.close()
+        service.close()
         state.close()
 
 

@@ -186,7 +186,9 @@ def _extension(proj):
 
 
 def _hidden(page, name):
-    return re.search(rf'name="{name}" value="([^"]+)"', page.text)[1]
+    match = re.search(rf'name="{name}" value="([^"]+)"', page.text)
+    assert match is not None
+    return match[1]
 
 
 def _images(registry):
@@ -355,7 +357,9 @@ def _provision(admin):
         f"https://{MCP_HOST}/consent",
         data={"flow": flow, "csrf": csrf, "decision": "approve"},
     )
-    target = unescape(re.search(r'<a href="([^"]+)"', approved.text)[1])
+    target_match = re.search(r'<a href="([^"]+)"', approved.text)
+    assert target_match is not None
+    target = unescape(target_match[1])
     tokens = admin.go(
         "POST",
         f"https://{MCP_HOST}/token",
@@ -428,7 +432,9 @@ def test_a_person_signs_in_once_and_the_service_sees_who_they_are(tmp_path, monk
             assert refused.status_code == 400 and "Ask an admin" in refused.text
             _provision(Browser(client))
             signed = _sign_in(browser)
-            callback = unescape(re.search(r'<a href="([^"]+)"', signed.text)[1])
+            callback_match = re.search(r'<a href="([^"]+)"', signed.text)
+            assert callback_match is not None
+            callback = unescape(callback_match[1])
             assert callback.startswith(f"https://{WEB_HOST}/_vecten/gate/callback?code=")
             landed = browser.go("GET", callback)
             assert landed.status_code == 303 and landed.headers["location"] == "/docs?page=2"

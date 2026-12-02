@@ -146,17 +146,11 @@ def test_the_statements_drop_every_owned_object_then_the_provisioner_and_its_int
     assert found.blocks_data_deletion
     gone = Leftovers(names=names(), owned=(), provisioner_user=False, integration=False)
     assert not gone.blocks_data_deletion
-    for stays in ({"provisioner_user": True}, {"integration": True}):
+    for provisioner_user, integration in ((True, False), (False, True)):
         left = Leftovers(
-            **{
-                "names": names(),
-                "owned": (),
-                "provisioner_user": False,
-                "integration": False,
-                **stays,
-            }
+            names=names(), owned=(), provisioner_user=provisioner_user, integration=integration
         )
-        assert left.blocks_data_deletion, stays
+        assert left.blocks_data_deletion, left
 
 
 def test_the_provisioner_user_stays_although_it_no_longer_holds_the_role():

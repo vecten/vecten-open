@@ -221,7 +221,9 @@ def test_the_record_holds_apps_and_reads_them_back():
     assert body["board"]["command"] == ["python", "-m", "acme_sales.board"]
     assert body["board"]["health"] == {"path": "/"}
     assert "port" not in body["finance"] and "components" not in body["finance"]
-    assert parse_record(text)["acme-sales"].apps == apps
+    record = parse_record(text)
+    assert record is not None
+    assert record["acme-sales"].apps == apps
 
 
 def test_a_record_without_apps_holds_no_apps_key():
@@ -229,7 +231,9 @@ def test_a_record_without_apps_holds_no_apps_key():
 
     text = record_text({"plain": Extension("1.0", ())})
     assert '"apps"' not in text
-    assert parse_record(text)["plain"].apps == {}
+    record = parse_record(text)
+    assert record is not None
+    assert record["plain"].apps == {}
 
 
 def test_a_record_with_a_malformed_app_is_not_trusted():
@@ -276,7 +280,9 @@ def test_credential_names_follow_the_host_and_the_app_name():
 def test_an_app_credential_name_is_reserved_from_declarations(name):
     from vecten_shared.declarations import secret_problem
 
-    assert "analytics app" in secret_problem(name)
+    problem = secret_problem(name)
+    assert problem is not None
+    assert "analytics app" in problem
 
 
 def test_other_app_like_names_stay_declarable():

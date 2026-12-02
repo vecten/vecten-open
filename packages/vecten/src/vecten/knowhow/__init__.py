@@ -11,10 +11,18 @@ from typing import Any, Literal
 import yaml
 
 GuideName = Literal["guide", "cloud", "domain", "github"]
-GUIDES: tuple[str, ...] = ("guide", "cloud", "domain", "github")
+GUIDES: tuple[GuideName, ...] = ("guide", "cloud", "domain", "github")
 ENTRY_SKILL = "guide"
 SKILL_FILE = "SKILL.md"
 FRONTMATTER_FENCE = "---"
+
+
+def guide_name(topic: str) -> GuideName | None:
+    """`topic` as the name of a guide, or None when no guide has that name."""
+    for name in GUIDES:
+        if name == topic:
+            return name
+    return None
 
 
 def load_guide(name: GuideName) -> str:

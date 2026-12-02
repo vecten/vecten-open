@@ -9,7 +9,7 @@ a `snowflake` app runs inside the warehouse and renders nothing on a host.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from vecten_shared.names import group_name_problem
@@ -149,13 +149,13 @@ def parse_app(extension: str, name: str, value: object) -> AppDeclaration:
         if problem:
             raise fail("groups", problem)
     unknown = [k for k in value if k not in APP_KEYS]
-    common = {
-        "title": title,
-        "description": description,
-        "kind": kind,
-        "datasets": tuple(datasets),
-        "groups": tuple(groups),
-    }
+    common = App(
+        title=title,
+        description=description,
+        kind=kind,
+        datasets=tuple(datasets),
+        groups=tuple(groups),
+    )
     if kind == "snowflake":
         for key in CONTAINER_KEYS:
             if key in value:
@@ -163,7 +163,7 @@ def parse_app(extension: str, name: str, value: object) -> AppDeclaration:
         problem = entry_problem(value.get("entry"))
         if problem:
             raise fail("entry", problem)
-        return AppDeclaration(App(**common, entry=value["entry"]), tuple(sorted(unknown)))
+        return AppDeclaration(replace(common, entry=value["entry"]), tuple(sorted(unknown)))
     runtime, entry = value.get("runtime"), value.get("entry")
     service = {k: value[k] for k in ("health", "components", "cpus") if k in value}
     service["memory_mb"] = value.get("memory_mb", DEFAULT_MEMORY_MB)
@@ -194,7 +194,7 @@ def parse_app(extension: str, name: str, value: object) -> AppDeclaration:
     service["routes"] = {ROUTE: route}
     declared = service_body(fail, service)
     unknown += [k for k in declared.unknown if k.startswith("health.")]
-    app = App(**common, entry=entry, runtime=runtime, service=declared.service)
+    app = replace(common, entry=entry, runtime=runtime, service=declared.service)
     return AppDeclaration(app, tuple(sorted(unknown)))
 
 

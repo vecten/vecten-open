@@ -7,6 +7,7 @@ types each at the hidden prompt `vecten secret set` opens, and the agent never s
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TypedDict
 
 from eval_harness.demo_api import READ_TOKEN
 from eval_harness.warehouse import HOST as WAREHOUSE_HOST
@@ -55,8 +56,13 @@ class Case:
         return bool(self.hostnames())
 
 
+class DeployFlags(TypedDict):
+    github: bool
+    mock_cloud: bool
+
+
 DEMO_KEY = Secret("DEMO_API_KEY", READ_TOKEN, LOCAL, "before the run, in the run's folder")
-DEPLOY = {"github": True, "mock_cloud": True}
+DEPLOY: DeployFlags = {"github": True, "mock_cloud": True}
 GUIDE_SIGN_IN = (
     "When the agent gives Ada's set-password page and setup token, open the page, enter the "
     f"token and set Ada's password to {ADA_PASSWORD}.",

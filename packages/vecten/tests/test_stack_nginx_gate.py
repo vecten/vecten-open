@@ -90,7 +90,9 @@ def test_without_a_session_the_browser_is_sent_to_start_on_the_same_hostname():
 def test_a_person_outside_the_groups_gets_a_page_and_a_way_to_sign_out():
     body = found(conf(portal()))["@vecten_gate_denied"]
     assert "default_type text/html;" in body
-    page = re.search(r"return 403 '(.*)';", body)[1]
+    page_match = re.search(r"return 403 '(.*)';", body)
+    assert page_match is not None
+    page = page_match[1]
     assert "/_vecten/gate/logout" in page and "$" not in page and "'" not in page
 
 

@@ -21,8 +21,10 @@ def report(tmp_path, monkeypatch, declared, answers):
     outputs["hosts"]["platform"]["service_hostnames"] = ["bot.data.acme.com"]
     monkeypatch.setattr(shipping, "fetch_response", answers.get)
     monkeypatch.setattr(shipping, "SERVICE_WINDOW", 0)
+    record = read_record(root)
+    assert record is not None
     return shipping.service_report(
-        load_config(root), read_record(root), EnvironmentOutputs.model_validate(outputs)
+        load_config(root), record, EnvironmentOutputs.model_validate(outputs)
     )
 
 

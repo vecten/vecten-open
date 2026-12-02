@@ -6,6 +6,7 @@ token, and the host's role assignments decide which blob paths it may touch.
 
 from __future__ import annotations
 
+import builtins
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,11 @@ from vecten_shared import azure_clients
 from vecten_shared.storage import split_prefix
 
 URL_FORM = "az://<account>/<container>[/<prefix>]"
+
+
+def _error_code(exc: Exception) -> object:
+    # The storage SDK sets `error_code` on the exception it raises; azure-core does not declare it.
+    return getattr(exc, "error_code", None)
 
 
 @dataclass(frozen=True)
@@ -40,7 +46,7 @@ class AzureBlobStore:
         base = f"https://{self.account}.blob.core.windows.net/{self.container}/"
         return base + quote(self.prefix + key)
 
-    def list(self, prefix: str) -> list[str]:
+    def list(self, prefix: str) -> builtins.list[str]:
         """The keys under `prefix`, relative to the store's own prefix."""
         from azure.storage.blob import BlobServiceClient
 
@@ -61,7 +67,7 @@ class AzureBlobStore:
             return self._blob(key).download_blob().readall()
         except ResourceNotFoundError as exc:
             # A missing container is a misplaced store, not a missing object.
-            if exc.error_code == "BlobNotFound":
+            if _error_code(exc) == "BlobNotFound":
                 return None
             raise
 
@@ -79,7 +85,7 @@ class AzureBlobStore:
         try:
             self._blob(key).delete_blob()
         except ResourceNotFoundError as exc:
-            if exc.error_code != "BlobNotFound":
+            if _error_code(exc) != "BlobNotFound":
                 raise
 
     def size(self, key: str) -> int | None:
@@ -89,7 +95,7 @@ class AzureBlobStore:
         try:
             return self._blob(key).get_blob_properties().size
         except ResourceNotFoundError as exc:
-            if exc.error_code != "BlobNotFound":
+            if _error_code(exc) != "BlobNotFound":
                 raise
             return None
 
@@ -100,7 +106,7 @@ class AzureBlobStore:
         try:
             properties = self._blob(key).get_blob_properties()
         except ResourceNotFoundError as exc:
-            if exc.error_code != "BlobNotFound":
+            if _error_code(exc) != "BlobNotFound":
                 raise
             return None
         return properties.lease.state == "leased", dict(properties.metadata or {})
@@ -134,7 +140,7 @@ class BlobLock:
             pass
         except HttpResponseError as exc:
             # Azure answers a create over a leased blob with LeaseIdMissing, not as existing.
-            if exc.error_code != "LeaseIdMissing":
+            if _error_code(exc) != "LeaseIdMissing":
                 raise
         try:
             self._lease = blob.acquire_lease(lease_duration=self.seconds)

@@ -35,7 +35,7 @@ def loopback_login(issuer, http, cache, *, open_browser=webbrowser.open):
                     code=query.get("code", [None])[0], error=query.get("error", [None])[0]
                 )
 
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:

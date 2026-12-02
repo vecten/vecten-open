@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,9 +11,20 @@ from vecten_mcp.state import StateStore
 spec = importlib.util.spec_from_file_location(
     "resolution_model_fixture", Path(__file__).with_name("test_model_service.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 project = fixture.project
+
+# Every package's test directory is a package named `tests`, so a relative import resolves
+# against whichever of them pytest imported first; load the sibling helper by path instead.
+_fakes_spec = importlib.util.spec_from_file_location(
+    "resolution_runtime_fakes", Path(__file__).with_name("runtime_fakes.py")
+)
+assert _fakes_spec is not None and _fakes_spec.loader is not None
+fakes = importlib.util.module_from_spec(_fakes_spec)
+sys.modules[_fakes_spec.name] = fakes
+_fakes_spec.loader.exec_module(fakes)
 
 
 @pytest.fixture
@@ -154,14 +166,24 @@ def test_malformed_manifest_does_not_stop_runtime_start(resolution):
 
     c = resolution
     c.path.write_text("{broken")
-    runtime = Runtime(c.state, None, None, None, None, model=c.model, feedback_resolution=c.service)
+    runtime = Runtime(
+        c.state,
+        fakes.FakeAuth(),
+        fakes.no_extensions(),
+        None,
+        None,
+        model=c.model,
+        feedback_resolution=c.service,
+    )
     import asyncio
 
     async def start():
         runtime.start()
-        runtime.maintenance_task.cancel()
+        task = runtime.maintenance_task
+        assert task is not None
+        task.cancel()
         try:
-            await runtime.maintenance_task
+            await task
         except asyncio.CancelledError:
             pass
 

@@ -39,6 +39,7 @@ def scenarios_platform():
         spec = importlib.util.spec_from_file_location(
             name, SCENARIOS / "__init__.py", submodule_search_locations=[str(SCENARIOS)]
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -223,7 +224,9 @@ class DeployedMcp(threading.Thread):
         """Invite every admin the release names, and give each person the harness password."""
         from vecten_mcp.identity import warehouse_name
 
-        backend = self.runtime.oauth.backend
+        runtime = self.runtime
+        assert runtime is not None, "seed_people runs only once a release is served"
+        backend = runtime.oauth.backend
         state = backend.state
         for email in self.admins:
             if state.by_email(email) is None:

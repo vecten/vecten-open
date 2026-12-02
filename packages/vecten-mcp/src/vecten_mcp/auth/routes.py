@@ -17,6 +17,7 @@ from vecten_mcp.auth.gate import (
     ROUTE_HEADER,
     STATE_COOKIE,
     STATE_SECONDS,
+    GateService,
 )
 from vecten_mcp.auth.identity import OIDCBackend, cookie_name, cookie_value, digest
 from vecten_mcp.auth.limits import RateLimit
@@ -56,7 +57,7 @@ BROWSER = frozenset(
 )
 
 
-def auth_routes(service, gate=None, *, surface="combined"):
+def auth_routes(service, gate: GateService | None = None, *, surface="combined"):
     state = service.state
     documents = ClientMetadata()
 
@@ -285,7 +286,7 @@ def auth_routes(service, gate=None, *, surface="combined"):
         pending = state.get("flows", digest(flow), now=service.clock())
         if pending and pending.get("gate"):
             # The provider's redirect is a GET, so no form-action rule covers this one.
-            url = gate.finish(flow, principal)
+            url = configured_gate().finish(flow, principal)
             state.remove("browser_flows", digest(flow))
             return browser_session(request, RedirectResponse(url, status_code=303), principal)
         return browser_session(
@@ -370,10 +371,16 @@ def auth_routes(service, gate=None, *, surface="combined"):
             raise ValueError("sign in through an authorization flow first")
         return principal
 
+    def configured_gate() -> GateService:
+        # A flow the gate began outlives a restart without the gate.
+        if gate is None:
+            raise ValueError("the gate is not configured")
+        return gate
+
     def finish_gate(flow, principal):
         # The form posted to this origin; CSP form-action would stop an HTTP redirect from it
         # to the service's hostname.
-        url = gate.finish(flow, principal)
+        url = configured_gate().finish(flow, principal)
         state.remove("browser_flows", digest(flow))
         return redirect_page(url)
 
@@ -386,12 +393,14 @@ def auth_routes(service, gate=None, *, surface="combined"):
         response.delete_cookie(name, path="/", secure=True, httponly=True, samesite="lax")
 
     def gate_host(request):
+        gate = configured_gate()
         if HOST_HEADER in request.headers:
             return request.headers[HOST_HEADER]
         values = request.headers.getlist("x-forwarded-host")
         return gate.forwarded_host(values[0]) if len(values) == 1 else ""
 
     async def gate_start(request):
+        gate = configured_gate()
         # NGINX appends the visited $request_uri after `rd=` unencoded, so the rest of the
         # query string is the return path, `&` and `?` included.
         raw = request.scope.get("query_string", b"").decode("latin-1")
@@ -406,6 +415,7 @@ def auth_routes(service, gate=None, *, surface="combined"):
         return response
 
     async def gate_authorize(request):
+        gate = configured_gate()
         query = request.query_params
         pending = gate.check(query.get("host", ""), query.get("challenge", ""), query.get("rd"))
         principal = browser_principal(request)
@@ -414,6 +424,7 @@ def auth_routes(service, gate=None, *, surface="combined"):
         return begin_browser(request, gate.flow(pending))
 
     async def gate_callback(request):
+        gate = configured_gate()
         sid, rd = gate.redeem(
             request.query_params.get("code", ""),
             gate_host(request),
@@ -425,6 +436,7 @@ def auth_routes(service, gate=None, *, surface="combined"):
         return response
 
     async def gate_logout(request):
+        gate = configured_gate()
         sid = cookie_value(request, GATE_COOKIE)
         if request.method == "GET":
             # Signing out changes state, so it takes a POST carrying this page's token.
@@ -443,6 +455,7 @@ def auth_routes(service, gate=None, *, surface="combined"):
 
     async def gate_verify(request):
         try:
+            gate = configured_gate()
             values = request.headers
             sid = cookie_value(request, GATE_COOKIE)
             forwarded = request.query_params.get("forwarded") == "1" or (

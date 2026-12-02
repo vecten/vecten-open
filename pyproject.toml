@@ -31,6 +31,7 @@ dev = [
     "pytest-xdist>=3.8,<4",
     "markdown-it-py>=4.2,<5",
     "windbag>=0.2,<0.3",
+    "ty>=0.0.114,<0.0.115",
 ]
 
 [tool.ruff]
@@ -60,3 +61,20 @@ timeout = 600
 filterwarnings = [
     "error",
 ]
+
+[tool.ty.environment]
+python-version = "3.14"
+# Test helpers the suites import by bare name, as pytest's importlib mode resolves them.
+extra-paths = ["packages/vecten/tests/fixtures", "packages/vecten/tests/fixtures/mock_cloud"]
+
+[tool.ty.src]
+# Rendered into new extensions with `__vecten_package__` replaced; the placeholder never resolves.
+exclude = ["packages/vecten/src/vecten/extension_skeleton/"]
+
+[tool.ty.analysis]
+# Airflow, and the FastAPI it serves its UI with, are installed in the Airflow image only;
+# Playwright only with the optional `browser` group; Streamlit only in the analytics-app image
+# the test extension's dashboard runs in. The workspace never resolves them.
+allowed-unresolved-imports = ["airflow.**", "fastapi.**", "playwright.**", "streamlit.**"]
+# ty honours only its own `ty: ignore` comments, which name their rule by convention.
+respect-type-ignore-comments = false

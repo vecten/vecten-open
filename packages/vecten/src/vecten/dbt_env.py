@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -129,15 +129,17 @@ def read_args(args: list[str]) -> tuple[tuple[str, ...], frozenset[str]]:
 
 
 def _takes_vars(command: tuple[str, ...]) -> bool:
+    import click
     from dbt.cli.main import cli
 
     if not command:
         return False
-    found = cli
+    found: click.Command = cli
     for name in command:
-        found = found.commands.get(name) if hasattr(found, "commands") else None
-        if found is None:
+        child = found.commands.get(name) if isinstance(found, click.Group) else None
+        if child is None:
             return False
+        found = child
     return any(param.name == "vars" for param in found.params)
 
 
@@ -335,7 +337,7 @@ def without_dbt_settings(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 @contextmanager
-def target_osi(root: Path, written: str, database: str) -> Iterator[dict[str, str]]:
+def target_osi(root: Path, written: str, database: str) -> Generator[dict[str, str]]:
     if written.lower() == database.lower():
         yield {}
         return
@@ -360,7 +362,7 @@ def target_osi(root: Path, written: str, database: str) -> Iterator[dict[str, st
 @contextmanager
 def environment_dbt_env(
     root: Path, config: VectenConfig, env: str, args: list[str]
-) -> Iterator[dict[str, str]]:
+) -> Generator[dict[str, str]]:
     """Keep target-specific Ossie documents available through the preflight and command."""
     if config.warehouse.kind != "snowflake":
         raise _refuse_postgres(env)

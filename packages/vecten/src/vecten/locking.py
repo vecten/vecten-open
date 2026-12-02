@@ -226,7 +226,9 @@ def lock_state(root: Path, config: VectenConfig, component: str) -> str:
     if stamp is None:
         return "unstamped"
     record = read_record(root)
-    lock_roots = None if record is None else roots(config, read_pins(root), record, component)
+    if record is None:
+        return "stale"
+    lock_roots = roots(config, read_pins(root), record, component)
     if lock_roots is None or not metadata_current(root, record) or not paths_listed(root, record):
         return "stale"
     digest = inputs_hash(component, [*lock_roots, *metadata_markers(record)])

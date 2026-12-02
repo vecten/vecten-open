@@ -33,3 +33,11 @@ def test_changelog_has_the_first_release():
 def test_ci_declares_read_only_permissions():
     workflow = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())
     assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_ci_type_checks_everything_with_no_baseline():
+    workflow = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())
+    runs = [step.get("run", "") for step in workflow["jobs"]["lint"]["steps"]]
+    assert "uv run ty check" in runs
+    assert not any("baseline" in run for run in runs)
+    assert not (REPO / ".ty-baseline.json").exists()

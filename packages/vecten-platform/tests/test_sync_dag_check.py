@@ -9,7 +9,11 @@ from vecten_platform.sync.airflow_dag import (
 
 
 def test_failed_objects_maps_indexes_to_names():
-    states = {"sync_0": "success", "sync_1": "failed", "sync_2": "upstream_failed"}
+    states: dict[str, str | None] = {
+        "sync_0": "success",
+        "sync_1": "failed",
+        "sync_2": "upstream_failed",
+    }
     assert failed_objects(["a", "b", "c"], states) == ["b", "c"]
 
 
@@ -46,15 +50,23 @@ def test_each_stage_is_its_own_task_mapping_its_objects():
 
 
 def test_staged_states_are_read_per_stage_task():
-    states = {"sync_stage_1_0": "success", "sync_stage_2_0": "success", "sync_stage_2_1": "failed"}
+    states: dict[str, str | None] = {
+        "sync_stage_1_0": "success",
+        "sync_stage_2_0": "success",
+        "sync_stage_2_1": "failed",
+    }
     with pytest.raises(RuntimeError, match=r"^demo: 1 of 3 objects failed: deals$"):
         raise_for_failed("demo", [], states, STAGES)
-    passed = {"sync_stage_1_0": "success", "sync_stage_2_0": "success", "sync_stage_2_1": "skipped"}
+    passed: dict[str, str | None] = {
+        "sync_stage_1_0": "success",
+        "sync_stage_2_0": "success",
+        "sync_stage_2_1": "skipped",
+    }
     raise_for_failed("demo", [], passed, STAGES)
 
 
 def test_objects_after_a_failed_stage_are_reported_as_not_run():
-    states = {"sync_stage_1_0": "failed", "sync_stage_2": "upstream_failed"}
+    states: dict[str, str | None] = {"sync_stage_1_0": "failed", "sync_stage_2": "upstream_failed"}
     with pytest.raises(RuntimeError) as raised:
         raise_for_failed("demo", [], states, STAGES)
     assert str(raised.value) == (
@@ -92,7 +104,14 @@ def test_declared_params_reach_the_source_as_keyword_arguments(monkeypatch, tmp_
     seen = {}
     ctx = type("Ctx", (), {"connectors_dir": tmp_path, "dlt_dir": tmp_path})()
     monkeypatch.setattr(airflow_dag, "runtime", lambda: ctx)
-    monkeypatch.setattr(airflow_dag, "load_connector", lambda d, n: type("M", (), {})())
+
+    class Connector:
+        """A connector module whose source returns the arguments it was given."""
+
+        @staticmethod
+        def source(since=None, cap=None):
+            return (since, cap)
+
     monkeypatch.setattr(airflow_dag, "warehouse_destination", lambda ctx: None)
 
     def run(connector, make_source, *args):
@@ -100,9 +119,7 @@ def test_declared_params_reach_the_source_as_keyword_arguments(monkeypatch, tmp_
         return ObjectOutcome("deals", True, 3, None)
 
     monkeypatch.setattr(airflow_dag, "run_object", run)
-    module = airflow_dag.load_connector(tmp_path, "hubspot")
-    module.source = lambda since=None, cap=None: (since, cap)
-    monkeypatch.setattr(airflow_dag, "load_connector", lambda d, n: module)
+    monkeypatch.setattr(airflow_dag, "load_connector", lambda d, n: Connector)
     assert airflow_dag.sync_one("hubspot", "deals", {"since": "2026-01-01"})["rows"] == 3
     assert seen["source"]() == ("2026-01-01", None)
     airflow_dag.sync_one("hubspot", "deals")

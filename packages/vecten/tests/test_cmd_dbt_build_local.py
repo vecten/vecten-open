@@ -45,6 +45,7 @@ def test_build_local_regenerates_datasets_and_records(invoke, tmp_path, monkeypa
     assert after != before and '"sales_pipeline"' in after
     assert (root / "osi" / "metrics.json").read_bytes() == metrics_before
     record = read_record(root, "dbt-build-local")
+    assert record is not None
     assert record["ok"] and record["datasets_sha256"] == hashlib.sha256(after.encode()).hexdigest()
     assert record["warehouse_kind"] == "snowflake" and record["failed"] == []
     assert not (root / ".vecten" / "dbt-local").exists()
@@ -82,6 +83,7 @@ def test_check_fails_on_a_hand_edited_datasets_file(invoke, tmp_path, monkeypatc
     assert "osi/datasets.json" in doc["error"] and doc["stale"] is True
     assert path.read_text() == edited
     record = read_record(root, "dbt-build-local")
+    assert record is not None
     assert record["ok"] is True and record["stale"] is True
     assert invoke("dbt-build-local", "--check").exit_code == 6
     path.write_text(committed)
@@ -104,6 +106,7 @@ def test_convention_failure_forwards_the_node_and_keeps_datasets(invoke, tmp_pat
     assert doc["failed"] and doc["code_name"] == "TOOL_FAILED"
     assert (root / "osi" / "datasets.json").read_text() == before
     record = read_record(root, "dbt-build-local")
+    assert record is not None
     assert record["ok"] is False and record["failed"]
     assert not (root / ".vecten" / "dbt-local").exists()
 
@@ -158,7 +161,9 @@ def test_a_mart_without_a_key_fails_every_build_and_keeps_datasets(invoke, tmp_p
         assert "mart sales_pipeline declares no primary key" in error
         assert "meta.osi.primary_key" in error
         assert datasets.read_bytes() == before
-    assert read_record(root, "dbt-build-local")["ok"] is False
+    record = read_record(root, "dbt-build-local")
+    assert record is not None
+    assert record["ok"] is False
 
 
 def test_renaming_a_mart_after_editing_its_metric_builds(invoke, tmp_path, monkeypatch):
@@ -271,7 +276,9 @@ def test_postgres_build_leaves_the_committed_datasets_fresh(invoke, tmp_path, mo
     data = _one_document(result)
     assert data["kind"] == "postgres" and data["stale"] is False
     assert data["replayed"] == {"demo": ["company", "deal"]}
-    assert read_record(root, "dbt-build-local")["ok"] is True
+    record = read_record(root, "dbt-build-local")
+    assert record is not None
+    assert record["ok"] is True
 
 
 def _value_case(root, kind, equals, tolerance=0.0):
@@ -318,13 +325,17 @@ def test_eval_values_are_checked_against_the_built_data(invoke, tmp_path, monkey
     assert failed.exit_code == 6, failed.output
     error = json.loads(failed.stdout)["error"]
     assert "case deals (gap gap_3)" in error
-    actual = float(re.search(r"deal_count is ([0-9.]+), expected", error).group(1))
+    match = re.search(r"deal_count is ([0-9.]+), expected", error)
+    assert match is not None
+    actual = float(match.group(1))
     assert actual > 0
     _value_case(root, kind, actual, 0.001)
     passed = invoke("dbt-build-local", "--json")
     assert passed.exit_code == 0, passed.output
     assert _one_document(passed)["evals"] == {"checked": 1, "failed": []}
-    assert read_record(root, "dbt-build-local")["evals"]["checked"] == 1
+    record = read_record(root, "dbt-build-local")
+    assert record is not None
+    assert record["evals"]["checked"] == 1
 
 
 def test_build_local_requests_synthetic_inputs_when_recording_is_disabled(
@@ -335,7 +346,9 @@ def test_build_local_requests_synthetic_inputs_when_recording_is_disabled(
     root = render_fixture(tmp_path, "snowflake")
     monkeypatch.chdir(root)
     config = load_config(root)
-    config.connector("demo").record = False
+    decl = config.connector("demo")
+    assert decl is not None
+    decl.record = False
     save_config(root, config)
     shutil.rmtree(root / "connectors/demo/fixtures")
     result = invoke("dbt-build-local", "--json")

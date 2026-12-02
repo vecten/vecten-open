@@ -73,6 +73,7 @@ class FakeAdmin:
         if self.failure:
             raise self.failure
         self.calls.append((self.env, operation, data))
+        assert data is not None
         return {
             "app": data["name"],
             "created": self.created,
@@ -358,6 +359,7 @@ def test_next_asks_for_sign_in_before_connecting(project, tmp_path):
 def test_groups_only_resyncs_without_rotating_or_storing(invoke, project, fake_admin, monkeypatch):
     def groups_only(self, operation, data=None):
         self.calls.append((self.env, operation, data))
+        assert data is not None
         return {
             "app": data["name"],
             "created": False,

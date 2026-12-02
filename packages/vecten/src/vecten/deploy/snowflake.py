@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Protocol
 
 from vecten.deploy.sizing import snowflake_warehouse_size
 from vecten.deploy.terraform import TerraformRoot, state_key
@@ -19,7 +20,6 @@ from vecten.deploy.tfvars import (
 from vecten_shared.config import SNOWFLAKE_ACCOUNT, EnvironmentFacts, VectenConfig
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import (
-    Provider,
     SnowflakeNames,
     recorded_base,
     recorded_layout,
@@ -44,6 +44,14 @@ JWT_AUTHENTICATOR = "SNOWFLAKE_JWT"
 KEY_BITS = 2048
 # The provider skips a missing config file, so no ~/.snowflake/config profile applies.
 NO_CONFIG_FILE = "/nonexistent/vecten/snowflake-config"
+
+
+class SecretStore(Protocol):
+    """Where an environment's deploy-scope Snowflake credentials and key pairs live."""
+
+    def get_secret(self, name: str) -> str: ...
+    def put_secret(self, name: str, value: str) -> None: ...
+    def list_secrets(self) -> list[str]: ...
 
 
 def environment_names(project_root: Path, config: VectenConfig, env: str) -> SnowflakeNames:
@@ -170,7 +178,7 @@ def secret_set_command(name: str, env: str) -> str:
     return f"vecten secret set {name} --env {env}"
 
 
-def deploy_credentials(provider: Provider, env: str, account: str) -> dict[str, str]:
+def deploy_credentials(provider: SecretStore, env: str, account: str) -> dict[str, str]:
     """The Snowflake provider's environment: the deploy user signs in by key pair.
 
     Refuses naming the `secret set` command of every deploy secret that is missing.
@@ -204,7 +212,7 @@ def deploy_credentials(provider: Provider, env: str, account: str) -> dict[str, 
     }
 
 
-def ensure_loader_key(provider: Provider, *, store: bool = True) -> str:
+def ensure_loader_key(provider: SecretStore, *, store: bool = True) -> str:
     """The PEM public key of the loader user.
 
     With `store` false nothing is written: an absent key is replaced by a throwaway one whose
@@ -213,7 +221,7 @@ def ensure_loader_key(provider: Provider, *, store: bool = True) -> str:
     return ensure_key_pair(provider, LOADER_PRIVATE_KEY, store=store)
 
 
-def ensure_key_pair(provider: Provider, name: str, *, store: bool = True) -> str:
+def ensure_key_pair(provider: SecretStore, name: str, *, store: bool = True) -> str:
     """The PEM public key of the key pair whose private half the secrets store keeps as
     `name`, generating and storing the pair when it holds none. Only the public half ever
     leaves this function."""
@@ -294,7 +302,7 @@ def snowflake_root(
     project_root: Path,
     config: VectenConfig,
     env: str,
-    secrets: Provider,
+    secrets: SecretStore,
     *,
     read_only: bool = False,
 ) -> TerraformRoot | None:

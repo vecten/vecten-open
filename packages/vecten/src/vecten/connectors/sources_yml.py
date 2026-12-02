@@ -90,6 +90,8 @@ def add_tables(dbt_dir: Path, name: str, tables: list[str]) -> list[str]:
     path = ensure_source(dbt_dir, name)
     doc = _load(path)
     entry = _entry(doc, name)
+    if entry is None:
+        raise Failure(ExitCode.CONFIG, f"{path}: no source named {name} after adding it")
     existing = {t["name"]: t for t in _tables(entry)}
     for table in tables:
         existing.setdefault(table, {"name": table})

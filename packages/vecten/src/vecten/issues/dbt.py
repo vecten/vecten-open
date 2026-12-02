@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 
-from vecten.issues.context import IssueContext, SourceUnavailable, iso
+from vecten.issues.context import ArtifactReader, IssueContext, SourceUnavailable, iso
 from vecten.issues.resolutions import DBT_DAG
 from vecten_platform.dbt.artifacts import run_keys
 from vecten_shared.issues import Issue, cap, dbt_issue_id, freshness_issue_id, redact, untrusted
@@ -36,7 +37,7 @@ class NodeResult:
 
 
 def _runs(ctx: IssueContext) -> list[str]:
-    newest: dict[str, object] = {}
+    newest: dict[str, datetime] = {}
     for attempt in ctx.attempts():
         if attempt.dag_id == DBT_DAG:
             current = newest.get(attempt.run_id)
@@ -45,28 +46,31 @@ def _runs(ctx: IssueContext) -> list[str]:
     return sorted(newest, key=lambda run: newest[run], reverse=True)[:RUNS]
 
 
-def _read(ctx: IssueContext, key: str) -> dict | None:
-    body = ctx.artifacts.read(key) if ctx.artifacts is not None else None
+def _read(artifacts: ArtifactReader, key: str) -> dict | None:
+    body = artifacts.read(key)
     if body is None:
         return None
     try:
         doc = json.loads(body)
     except ValueError:
-        raise SourceUnavailable(f"{ctx.artifacts.location(key)} is not valid JSON") from None
+        raise SourceUnavailable(f"{artifacts.location(key)} is not valid JSON") from None
     return doc if isinstance(doc, dict) else None
 
 
 def _results(ctx: IssueContext) -> dict[str, list[NodeResult]]:
     """Every node's results, newest run first."""
     nodes: dict[str, list[NodeResult]] = defaultdict(list)
+    artifacts = ctx.artifacts
     for run_id in _runs(ctx):
         keys = run_keys(run_id)
         for step in STEPS:
-            doc = _read(ctx, keys[step])
+            if artifacts is None:
+                continue
+            doc = _read(artifacts, keys[step])
             if doc is None:
                 continue
             stamp = (doc.get("metadata") or {}).get("generated_at")
-            location = ctx.artifacts.location(keys[step])
+            location = artifacts.location(keys[step])
             for result in doc.get("results") or []:
                 if isinstance(result, dict) and result.get("unique_id"):
                     nodes[result["unique_id"]].append(
