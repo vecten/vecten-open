@@ -1,13 +1,4 @@
 {
   "version": 0,
-  "files": {
-    "packages/vecten/src/vecten/scaffold/merge.py": [
-      {
-        "rule": "deprecated",
-        "startColumn": 1,
-        "endColumn": 15,
-        "lineCount": 1
-      }
-    ]
-  }
+  "files": {}
 }
