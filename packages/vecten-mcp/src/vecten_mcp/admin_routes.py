@@ -48,11 +48,9 @@ def admin_routes(runtime):
                 return failure("invalid operation or request", 400)
             recorded = True
             call = partial(service.call, caller, operation, data, surface="api", write=write)
-            # App health requests and warehouse binding checks can each take seconds.
-            if operation in {"apps", "groups/bind", "groups/confirm", "groups/confirm-role"}:
-                result = await run_in_threadpool(call)
-            else:
-                result = call()
+            # A binding check holds the access lock for as long as the warehouse takes, and
+            # other operations wait on that lock or on the warehouse, so none runs on the loop.
+            result = await run_in_threadpool(call)
             return JSONResponse({"ok": True, "data": result}, headers={"Cache-Control": "no-store"})
         except AdminRefused as exc:
             return failure(str(exc), 403)

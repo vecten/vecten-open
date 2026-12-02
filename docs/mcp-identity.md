@@ -274,10 +274,10 @@ own grants and row access policies, by binding it:
 2. An administrator reviews the role and runs the grant.
 3. `vecten group bind finance finance_analyst --confirm` checks that the group's role holds
    the bound role (`SHOW GRANTS TO ROLE` on Snowflake, `pg_auth_members` with inherit on
-   Postgres) and confirms the binding created in step 1. Binding a confirmed role again prints its grant and keeps the
-   record. The CLI allows five minutes for Snowflake to check the role hierarchy. If the
-   request times out, run `vecten group list --env <env>` for the same environment to see
-   whether the server recorded the binding.
+   Postgres) and confirms the binding created in step 1. Binding a confirmed role again
+   prints its grant and keeps the record. The CLI allows five minutes for Snowflake to check
+   the role hierarchy. If the request times out, run `vecten group list --env <env>` for the
+   same environment to see whether the server recorded the binding.
 
 `vecten group unbind finance` forgets the binding and prints the revoke for an administrator
 to run. Each reconciliation reads the roles granted to every group's role. Access health and
