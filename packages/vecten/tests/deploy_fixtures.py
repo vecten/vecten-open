@@ -336,6 +336,9 @@ class FakeGh:
         # fails with HTTP 502 before it answers.
         self.transient: dict[str, int] = {}
         self.watch_code = watch_code
+        self.view_status = "completed"
+        self.view_conclusion: str | None = None
+        self.view_error: tuple[int, str] | None = None
         # The names `secret list` and `variable list` answer, by `secret`, `variable`,
         # `secret --env <env>` or `variable --env <env>`; values are never listed.
         self.listed = listed or {}
@@ -523,6 +526,7 @@ class FakeGh:
                 },
                 {
                     "databaseId": 42,
+                    "url": "https://github.com/acme/data/actions/runs/42",
                     "headSha": COMMIT,
                     "createdAt": self.created_at,
                     "status": "queued",
@@ -532,9 +536,14 @@ class FakeGh:
         if args[:2] == ["run", "watch"]:
             return subprocess.CompletedProcess(args, self.watch_code, "", "")
         if args[:2] == ["run", "view"]:
-            conclusion = "success" if self.watch_code == 0 else "failure"
+            if self.view_error is not None:
+                code, output = self.view_error
+                return subprocess.CompletedProcess(args, code, output, "")
+            conclusion = self.view_conclusion
+            if conclusion is None:
+                conclusion = "success" if self.watch_code == 0 else "failure"
             body = {
-                "status": "completed",
+                "status": self.view_status,
                 "conclusion": conclusion,
                 "url": "https://github.com/acme/data/actions/runs/42",
                 "headSha": COMMIT,

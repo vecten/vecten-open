@@ -40,7 +40,7 @@ this skill explains what to do when one of them fails.
   | 0 | OK | Continue. |
   | 1 | INTERNAL | A bug in vecten. Show the human the `error` and stop. |
   | 2 | USAGE | The command line was wrong; the `error` says how. Fix it and rerun. From `vecten secret set`, "the secret value is empty" means your shell has no terminal for the hidden prompt: do not retry, ask the human to run it in theirs (step 3). |
-  | 3 | PREREQUISITE | Something is missing first; the `error` names the command that provides it. |
+  | 3 | PREREQUISITE | If the error includes `resume`, watch that existing run and show the human any `after_success` guidance. Otherwise resolve the prerequisite named in the error. |
   | 4 | REFUSED | The project's state forbids it; the `error` says why. Do not force it. |
   | 5 | TOOL_FAILED | dlt or the source failed; the document carries the per-object outcomes. |
   | 6 | CONFIG | A project file is invalid; the `error` names it. |

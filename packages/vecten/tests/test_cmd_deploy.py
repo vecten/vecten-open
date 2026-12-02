@@ -787,6 +787,40 @@ def test_a_snowflake_deploy_records_the_layout_it_was_first_deployed_with(
     assert facts.deployed_commit == COMMIT
 
 
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [("waiting", None), ("in_progress", None), ("", (1, "")), ("", (0, "invalid JSON"))],
+)
+def test_interrupted_deploy_resumes_the_existing_apply(
+    invoke, laptop, snowflake, status, error, monkeypatch
+):
+    monkeypatch.setattr(gh_mod, "get_git", lambda: FakeGit())
+    laptop.view_status, laptop.view_error = status, error
+    laptop.view_conclusion = ""
+    result = invoke("deploy", "--env", "prod", "--json")
+    assert result.exit_code == 3, result.output
+    message = doc(result)
+    assert message["resume"] == "gh run watch 42 --repo acme/data --exit-status"
+    assert message["url"] == "https://github.com/acme/data/actions/runs/42"
+    assert "vecten deploy --env prod" in message["after_success"]
+    assert "dispatches a new apply" in message["after_success"]
+    if status == "waiting":
+        assert "approval" in message["error"]
+    assert len(laptop.named("workflow", "run")) == 1
+    assert load_config(snowflake).environments["prod"].deployed_commit is None
+
+
+def test_a_successful_apply_after_watch_exits_nonzero_records_the_commit(
+    invoke, laptop, snowflake, monkeypatch
+):
+    monkeypatch.setattr(gh_mod, "get_git", lambda: FakeGit())
+    laptop.watch_code = 1
+    laptop.view_conclusion = "success"
+    result = invoke("deploy", "--env", "prod", "--json")
+    assert result.exit_code == 0, result.output
+    assert load_config(snowflake).environments["prod"].deployed_commit == COMMIT
+
+
 def test_a_failed_first_run_does_not_guess_whether_objects_were_created(
     invoke, laptop, snowflake, monkeypatch
 ):

@@ -129,7 +129,7 @@ The local stack also needs a running Docker daemon when the guide reaches `vecte
   | 0 | OK | Continue. |
   | 1 | INTERNAL | A bug in vecten. Show the human the `error` and stop. |
   | 2 | USAGE | The command line or the value was wrong; the `error` says how. Fix it, or ask the human again for a value they gave. |
-  | 3 | PREREQUISITE | Something is missing first; the `error` names it. Show the human and resolve it together. |
+  | 3 | PREREQUISITE | If the error includes `resume`, watch that existing run and show the human any `after_success` guidance. Otherwise resolve the prerequisite named in the error. |
   | 4 | REFUSED | The project's state forbids it. Show the human the `error`; never force it. |
   | 5 | TOOL_FAILED | Docker, dlt, dbt or the cloud failed. Show the human the `error`; a skill in charge of that step says how to fix it. |
   | 6 | CONFIG | A project file is invalid; the `error` names it. |

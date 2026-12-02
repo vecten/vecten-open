@@ -569,7 +569,7 @@ def _dispatched_run(
             "--event",
             "workflow_dispatch",
             "--json",
-            "databaseId,headSha,createdAt,status",
+            "databaseId,headSha,createdAt,status,url",
             "--limit",
             str(RUN_LIST_LIMIT),
             "--repo",
@@ -589,25 +589,37 @@ def _dispatched_run(
 
 
 def _follow(
-    gh: ToolRunner, project_root: Path, repository: str, workflow: str, run: dict, what: str
+    gh: ToolRunner,
+    project_root: Path,
+    repository: str,
+    run: dict,
+    what: str,
+    after_success: str = "",
 ) -> tuple[str, str, str]:
-    """Watch `run` to its end and return its URL, head commit and conclusion; a run that does
-    not succeed raises, naming `what`."""
+    """Read the final result after the watch stops, or identify the run to resume."""
     run_id = run["databaseId"]
     gh.run(["run", "watch", str(run_id), "--exit-status", "--repo", repository], project_root)
-    view = _gh(
-        gh,
-        project_root,
-        "run",
-        "view",
-        str(run_id),
-        "--json",
-        "status,conclusion,url,headSha",
-        "--repo",
-        repository,
+    try:
+        view = _gh(
+            gh,
+            project_root,
+            "run",
+            "view",
+            str(run_id),
+            "--json",
+            "status,conclusion,url,headSha",
+            "--repo",
+            repository,
+        )
+        result = _json(view, "run view")
+    except Failure, OSError, subprocess.TimeoutExpired:
+        result = None
+    body = result if isinstance(result, dict) else {}
+    url = (
+        body.get("url")
+        or run.get("url")
+        or f"https://github.com/{repository}/actions/runs/{run_id}"
     )
-    body = _json(view, "run view") or {}
-    url = body.get("url", "") or run.get("url", "")
     head_sha = body.get("headSha") or run.get("headSha", "")
     status = body.get("status")
     conclusion = body.get("conclusion")
@@ -617,12 +629,15 @@ def _follow(
             if status and status != "completed"
             else "no final result is available"
         )
-        raise Failure(
-            ExitCode.PREREQUISITE,
-            f"Stopped following {what}: {state}. {url}\n"
-            f"Resume with gh run watch {run_id} --repo {repository}",
-            details={"run_id": run_id, "url": url, "status": status},
-        )
+        if status == "waiting":
+            state += " and may need environment approval"
+        resume = f"gh run watch {run_id} --repo {repository} --exit-status"
+        message = f"Stopped following {what}: {state}. {url}\nResume with {resume}"
+        details = {"run_id": run_id, "url": url, "status": status, "resume": resume}
+        if after_success:
+            message += "\n" + after_success
+            details["after_success"] = after_success
+        raise Failure(ExitCode.PREREQUISITE, message, details=details)
     if conclusion != "success":
         raise Failure(
             ExitCode.TOOL_FAILED,
@@ -656,7 +671,7 @@ def follow_push_run(
         runs = _json(result, "run list") or []
         if runs:
             url, _head, conclusion = _follow(
-                gh, project_root, repository, workflow, runs[0], f"{workflow} for {sha[:8]}"
+                gh, project_root, repository, runs[0], f"{workflow} for {sha[:8]}"
             )
             return {"run_url": url, "conclusion": conclusion}
         sleep(RUN_APPEAR_SECONDS)
@@ -675,6 +690,7 @@ def dispatch_and_follow(
     git: ToolRunner,
     *,
     commit: str | None = None,
+    after_success: str = "",
 ) -> dict:
     """Run `workflow` on the default branch for `env` and wait for its conclusion.
 
@@ -709,7 +725,7 @@ def dispatch_and_follow(
     run = _dispatched_run(gh, project_root, repository, workflow, env, since)
     run_id = run["databaseId"]
     url, head_sha, conclusion = _follow(
-        gh, project_root, repository, workflow, run, f"{workflow} for {env}"
+        gh, project_root, repository, run, f"{workflow} for {env}", after_success
     )
     followed = {
         "run_id": run_id,

@@ -124,7 +124,9 @@ vecten promote --env <next env> --json
 ```
 
 It ships the commit the environment before it shipped last, follows the run and reports the
-commit and the run's URL; on exit 5, show the human the URL. On no, or on anything that is not
+commit and the run's URL. On exit 3 with a `resume` command, watch that run and show the
+human any `after_success` guidance. Get fresh approval before dispatching another workflow.
+On exit 5, show the human the URL. On no, or on anything that is not
 a clear yes, promote nothing and say that the fix waits in `<next env>` until they promote it.
 Never promote, ship or deploy on your own. A chain such as `dev`, `staging`, `prod` takes one
 `ask` and one yes per step.

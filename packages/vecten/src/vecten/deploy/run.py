@@ -474,7 +474,18 @@ def _deploy(
             if has_snowflake_root(named)
             else None
         )
-        followed = dispatch_and_follow(project_root, APPLY_WORKFLOW, env, gh, git, commit=promoted)
+        command = f"vecten deploy --env {env}" + (f" --commit {promoted}" if promoted else "")
+        followed = dispatch_and_follow(
+            project_root,
+            APPLY_WORKFLOW,
+            env,
+            gh,
+            git,
+            commit=promoted,
+            after_success=f"After success, `{command}` dispatches a new apply and records its "
+            "deployed commit in vecten.toml when it succeeds. Watching with gh alone leaves the "
+            "local deploy record unchanged.",
+        )
         try:
             deployed = check_commit(promoted or followed["head_sha"])
         except Failure:
@@ -943,7 +954,17 @@ def promote_env(
     # The run ships the promoted commit's git sources, which CI fetches as a ship's own.
     shipped = read_commit_files(git, project_root, promoted, config.environments)
     warnings += require_ci_git_credential(project_root, config, env, gh, shipped)
-    followed = dispatch_and_follow(project_root, SHIP_WORKFLOW, env, gh, git, commit=promoted)
+    followed = dispatch_and_follow(
+        project_root,
+        SHIP_WORKFLOW,
+        env,
+        gh,
+        git,
+        commit=promoted,
+        after_success=f"After success, check `vecten promote --status`. If the local ship record "
+        f"is still owed, `vecten promote --env {env} --commit {promoted}` dispatches a new ship "
+        "and updates the local record on success.",
+    )
     # Only a fetched default branch shows the run read the identity's confirmation; without
     # it, the run may have finished green with no host shipped.
     if fetched:
