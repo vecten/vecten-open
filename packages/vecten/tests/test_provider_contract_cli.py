@@ -69,7 +69,8 @@ def test_log_target_matches_the_runtime_class(root):
 
 def test_unknown_database_names_the_three_values(root):
     with pytest.raises(Failure) as exc:
-        AwsProvider(root, "prod").connection("prod", "nosuch")
+        # The name is outside the declared Literal on purpose: the runtime guard is under test.
+        AwsProvider(root, "prod").connection("prod", "nosuch")  # ty: ignore[invalid-argument-type]
     assert exc.value.code == ExitCode.USAGE
     assert "warehouse, airflow, mcp_state" in exc.value.message
 

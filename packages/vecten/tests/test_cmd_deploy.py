@@ -1038,8 +1038,8 @@ def test_a_failed_run_exits_5_and_records_nothing(invoke, bootstrapped, monkeypa
 class NoHeadGh(FakeGh):
     """A green run whose view and listing name no head commit."""
 
-    def run(self, args, cwd):
-        result = super().run(args, cwd)
+    def run(self, args, cwd, input=None):
+        result = super().run(args, cwd, input)
         if args[:2] in (["run", "view"], ["run", "list"]):
             body = json.loads(result.stdout)
             for item in body if isinstance(body, list) else [body]:

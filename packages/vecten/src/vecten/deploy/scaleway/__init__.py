@@ -16,7 +16,7 @@ import binascii
 import json
 import os
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -109,13 +109,13 @@ def _secret_failure(operation: str, error: SecretManagerError) -> Failure:
 class ScalewayProvider(ScalewayRuntimeProvider):
     """The Scaleway control plane (`vecten.deploy.control.ControlPlane`)."""
 
-    cloud = CLOUD_ROOT
+    cloud: str = CLOUD_ROOT
     # The plan key reads nothing in the resources project, so a refresh would fail on every
     # resource there.
-    cloud_only_plans_refresh = False
-    admin_grants = ADMIN_GRANTS
+    cloud_only_plans_refresh: bool = False
+    admin_grants: tuple[str, ...] = ADMIN_GRANTS
     # `scaleway_rdb_instance` has no deletion protection, so the apply refuses instead.
-    guarded_resources = ("scaleway_rdb_instance",)
+    guarded_resources: tuple[str, ...] = ("scaleway_rdb_instance",)
 
     def __init__(self, project_root: Path, env: str):
         # `<prefix>-state` names an environment's state project, so an environment whose name
@@ -568,7 +568,7 @@ class ScalewayProvider(ScalewayRuntimeProvider):
     @contextmanager
     def admin_connection(
         self, outputs: EnvironmentOutputs, instance: PostgresOutput
-    ) -> Iterator[dict[str, Any]]:
+    ) -> Generator[dict[str, Any]]:
         """The instance's public endpoint, which RDB serves and the outputs do not name, with
         the server verified against the instance's own certificate authority.
 

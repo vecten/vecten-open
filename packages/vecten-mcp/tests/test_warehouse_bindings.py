@@ -15,6 +15,7 @@ from vecten_mcp.warehouse.postgres import PostgresAdapter
 _spec = importlib.util.spec_from_file_location(
     "bindings_warehouse_fakes", Path(__file__).with_name("warehouse_fakes.py")
 )
+assert _spec is not None and _spec.loader is not None
 fakes = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = fakes
 _spec.loader.exec_module(fakes)

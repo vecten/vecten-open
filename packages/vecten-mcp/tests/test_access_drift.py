@@ -2,6 +2,7 @@
 area grants are two schema grants applied and revoked together."""
 
 import logging
+from collections.abc import Iterable
 
 import pytest
 
@@ -9,6 +10,10 @@ from vecten_mcp.access import AccessService
 from vecten_mcp.state import StateStore
 from vecten_mcp.warehouse.base import Absent
 from vecten_shared.identity_setup import ACCESS_VERSION, GRANTS_VERSION, SOURCE_AREAS_VERSION
+
+type HeldGrant = (
+    tuple[str, str, str | None, str | None] | tuple[str, str, str | None, str | None, str]
+)
 
 
 def full(grant):
@@ -23,8 +28,9 @@ class Adapter:
     """Holds read grants and applies grants to them; a schema-level revoke, like READ_GRANT's,
     reaches only tables and views."""
 
-    def __init__(self, held=(), version=SOURCE_AREAS_VERSION):
-        self.held, self.version = set(held), version
+    def __init__(self, held: Iterable[HeldGrant] = (), version=SOURCE_AREAS_VERSION):
+        self.held: set[HeldGrant] = set(held)
+        self.version = version
         self.ops, self.reads = [], []
 
     def create_group(self, role):
@@ -705,9 +711,9 @@ class Unbuilt(Adapter):
     Postgres, whose catalogs show every schema to every role, it tells a missing object on a
     revoke too."""
 
-    def __init__(self, absent=(), **kwargs):
+    def __init__(self, absent: Iterable[str] = (), **kwargs):
         super().__init__(**kwargs)
-        self.absent = set(absent)
+        self.absent: set[str] = set(absent)
 
     def read_grants(self, roles):
         return {g for g in super().read_grants(roles) if g[2] not in self.absent}

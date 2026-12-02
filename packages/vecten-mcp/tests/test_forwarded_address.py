@@ -59,14 +59,22 @@ def served(monkeypatch):
     config.load()
 
     def client(peer):
-        return TestClient(config.loaded_app, base_url="https://mcp.example", client=peer)
+        # uvicorn annotates the loaded ASGI app with its own scope TypedDicts, which
+        # starlette's ASGIApp alias rejects although both describe the same ASGI 3 call.
+        return TestClient(
+            config.loaded_app,  # ty: ignore[invalid-argument-type]
+            base_url="https://mcp.example",
+            client=peer,
+        )
 
     return client, backend, person
 
 
 def set_password(http, token, forwarded=None):
     page = http.get("/set-password")
-    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    found = re.search(r'name="csrf" value="([^"]+)"', page.text)
+    assert found is not None
+    csrf = found.group(1)
     headers = {"X-Forwarded-For": forwarded} if forwarded else {}
     return http.post(
         "/set-password",

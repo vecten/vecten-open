@@ -78,6 +78,8 @@ class ScaffoldParams(BaseModel):
     @field_validator("region", "domain", "dns_zone", "github_repository", "snowflake_account")
     @classmethod
     def _deploy_value(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # Pydantic names the field to every field validator.
+        assert info.field_name is not None
         return check_deploy_value(info.field_name, value)
 
     @property

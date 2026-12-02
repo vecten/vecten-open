@@ -24,6 +24,7 @@ from vecten_shared.config import VectenConfig
 
 def _load(name, path):
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(path))
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

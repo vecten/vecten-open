@@ -181,7 +181,9 @@ def test_outputs_go_to_the_state_bucket_in_the_state_project(env):
     assert put[2]["Key"] == "prod/outputs.json"
     assert env.storage.json(state_bucket(), "prod/outputs.json") == env.outputs
     fresh = ScalewayProvider(env.root, "prod")
-    assert fresh.stored_outputs().model_dump() == env.outputs
+    stored = fresh.stored_outputs()
+    assert stored is not None
+    assert stored.model_dump() == env.outputs
     assert fresh.outputs_location() == f"s3://{state_bucket()}/prod/outputs.json"
 
 
@@ -797,6 +799,12 @@ def _pointer(env, host: str) -> dict | None:
     return env.storage.json(env.bucket, f"bundles/{host}/pointer.json")
 
 
+def _current_pointer(env, host: str) -> dict:
+    pointer = _pointer(env, host)
+    assert pointer is not None, host
+    return pointer
+
+
 def test_an_agent_failure_points_the_host_back_at_the_release_it_runs(env):
     _shipped_before(env, "mcp")
     env.watcher.results[("mcp", COMMIT)] = (False, f"vecten agent: boom; rolled back to {OLD}")
@@ -804,8 +812,8 @@ def test_an_agent_failure_points_the_host_back_at_the_release_it_runs(env):
         _ship(env)
     assert caught.value.details["rolled_back"] is True
     assert [(h, d["commit"]) for h, d in env.watcher.pointers] == [("mcp", COMMIT), ("mcp", OLD)]
-    assert _pointer(env, "mcp")["commit"] == OLD
-    assert _pointer(env, "mcp")["force"] is False
+    assert _current_pointer(env, "mcp")["commit"] == OLD
+    assert _current_pointer(env, "mcp")["force"] is False
 
 
 def test_a_poll_failure_after_a_rejected_ship_rolls_back_to_the_last_good_release(env):
@@ -818,7 +826,7 @@ def test_a_poll_failure_after_a_rejected_ship_rolls_back_to_the_last_good_releas
         _ship(env, NEXT)
     assert f"host mcp is back on {OLD}" in caught.value.message
     assert COMMIT not in caught.value.message
-    assert _pointer(env, "mcp")["commit"] == OLD
+    assert _current_pointer(env, "mcp")["commit"] == OLD
 
 
 def test_the_rollback_target_is_the_commit_the_watcher_reports_running(env):
@@ -831,7 +839,7 @@ def test_the_rollback_target_is_the_commit_the_watcher_reports_running(env):
     )
     with pytest.raises(Failure):
         _ship(env)
-    assert _pointer(env, "mcp")["commit"] == NEXT
+    assert _current_pointer(env, "mcp")["commit"] == NEXT
 
 
 def test_an_agent_that_kept_the_rejected_release_points_back_at_the_previous_one(env):
@@ -839,7 +847,7 @@ def test_an_agent_that_kept_the_rejected_release_points_back_at_the_previous_one
     env.watcher.results[("mcp", COMMIT)] = (False, "vecten agent: rolling back failed", COMMIT)
     with pytest.raises(Failure) as caught:
         _ship(env)
-    assert _pointer(env, "mcp")["commit"] == OLD
+    assert _current_pointer(env, "mcp")["commit"] == OLD
     assert caught.value.message.endswith(f"; host mcp is back on {OLD}")
     assert caught.value.details["rolled_back"] is True
 
@@ -864,11 +872,11 @@ def _pointed_at_by_a_replaced_server(env, host: str) -> None:
 
 def test_a_ship_that_times_out_points_back_at_the_previous_commit_with_a_new_request(env):
     _shipped_before(env, "mcp")
-    before = _pointer(env, "mcp")
+    before = _current_pointer(env, "mcp")
     env.watcher.silent.add("mcp")
     with pytest.raises(Failure) as caught:
         _ship(env)
-    after = _pointer(env, "mcp")
+    after = _current_pointer(env, "mcp")
     assert after["commit"] == OLD and after["force"] is False
     # A watcher whose status for the new commit was lost still holds the old request as
     # handled; only a new one makes it reconcile.
@@ -935,7 +943,7 @@ def test_a_rejected_ship_on_a_replaced_server_waits_for_the_release_it_points_ba
     assert failure.message.startswith("shipping to host mcp failed: vecten agent: no previous")
     assert failure.message.endswith(f"; host mcp is back on {OLD}")
     assert failure.details["rolled_back"] is True
-    assert _pointer(env, "mcp")["commit"] == OLD
+    assert _current_pointer(env, "mcp")["commit"] == OLD
 
 
 def test_a_replaced_server_that_fails_the_release_it_is_pointed_back_at_says_so(env):

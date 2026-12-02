@@ -173,12 +173,12 @@ def run_init_deploy(
     )
     # The order is no intake answer; only the person who wrote it into vecten.toml changes it.
     order = config.deploy.promotion if config.deploy is not None else None
-    section = DeploySection(**deploy, promotion=order)
+    section = DeploySection.model_validate({**deploy, "promotion": order})
     changed: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         staged = Path(tmp) / "staged"
         render_project(staged, params)
-        deploy_paths = DEPLOY_LAYER_PATHS(params.cloud, params.warehouse, params.components)
+        deploy_paths = DEPLOY_LAYER_PATHS(section.cloud, params.warehouse, params.components)
         for rel in [*deploy_paths, RUNBOOK, COPIER_ANSWERS, BASELINE, "vecten.toml"]:
             checked_path(project_root, rel)
         runbook = _merged_runbook(Path(tmp).resolve(), project_root, staged, baseline)
@@ -218,7 +218,7 @@ def run_init_deploy(
             config.warehouse.shared_account = shared
         save_config(project_root, config)
         changed.append("vecten.toml")
-    if pristine is not None and pristine != baseline["files"]:
+    if baseline is not None and pristine is not None and pristine != baseline["files"]:
         write_baseline(project_root, baseline["version"], pristine)
         changed.append(BASELINE)
     hand_merge = [] if runbook is not None else [RUNBOOK]

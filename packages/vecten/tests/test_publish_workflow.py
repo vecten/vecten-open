@@ -20,6 +20,7 @@ PUBLISHING = {"packages", "images"}
 
 def publish_target():
     spec = importlib.util.spec_from_file_location("publish_target", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

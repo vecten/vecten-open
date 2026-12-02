@@ -101,8 +101,12 @@ def read_metadata(directory: Path, shown: str) -> Metadata:
         doc = tomllib.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise Failure(ExitCode.CONFIG, f"{shown}/pyproject.toml: {exc}") from None
-    project = doc.get("project") if isinstance(doc.get("project"), dict) else {}
-    build = doc.get("build-system") if isinstance(doc.get("build-system"), dict) else {}
+    project = doc.get("project")
+    if not isinstance(project, dict):
+        project = {}
+    build = doc.get("build-system")
+    if not isinstance(build, dict):
+        build = {}
     name, version = project.get("name"), project.get("version")
     dynamic = sorted(set(project.get("dynamic", [])) & STATIC_FIELDS)
     if dynamic:

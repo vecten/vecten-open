@@ -7,6 +7,12 @@ from vecten_mcp.auth.limits import RateLimit, RateLimiter
 from vecten_mcp.state import StateStore
 
 
+class NoncedOIDCBackend(OIDCBackend):
+    """An OIDC backend whose test sets the nonce the fake identity provider signs next."""
+
+    last_nonce: str
+
+
 class Secrets:
     def __init__(self):
         self.values = {}
@@ -98,7 +104,7 @@ def oidc_fixture(claims=None, *, verification=None, **backend_options):
         return httpx.Response(404)
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
-    backend = OIDCBackend(
+    backend = NoncedOIDCBackend(
         state,
         "https://idp.example",
         "client",
@@ -310,3 +316,12 @@ def test_sign_in_hook_loader_rejects_ambiguous_or_invalid_owners(declarations, m
                 {"project": {"name": "fixture", "scaffold_version": "0.1.0"}, "users": 2}
             )
         )
+
+
+def test_closing_the_service_closes_the_identity_providers_client():
+    from vecten_mcp.auth.service import OAuthService
+
+    backend = oidc_fixture({})
+    service = OAuthService(backend.state, None, "https://mcp.example", backend)
+    service.close()
+    assert backend.client.is_closed

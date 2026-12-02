@@ -17,14 +17,19 @@ def cli_section(title: str) -> str:
     return CLI.read_text().split(f"\n## {title}\n")[1].split("\n## ")[0]
 
 
-def top_level_commands() -> set[str]:
+def root_group() -> TyperGroup:
     root = get_command(app)
     assert isinstance(root, TyperGroup)
+    return root
+
+
+def top_level_commands() -> set[str]:
+    root = root_group()
     return {name for name, cmd in root.commands.items() if not getattr(cmd, "hidden", False)}
 
 
 def test_hidden_dev_group_is_excluded():
-    assert "dev" in get_command(app).commands
+    assert "dev" in root_group().commands
     assert "dev" not in top_level_commands()
 
 

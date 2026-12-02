@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import urllib.error
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ BRANCH = "release/0.1.2"
 
 def load():
     spec = importlib.util.spec_from_file_location("close_issues", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -101,7 +103,9 @@ def test_a_mention_is_not_a_declaration(body):
 
 
 def http_error(code):
-    return urllib.error.HTTPError("https://api.github.com/x", code, "error", {}, io.BytesIO(b"{}"))
+    return urllib.error.HTTPError(
+        "https://api.github.com/x", code, "error", Message(), io.BytesIO(b"{}")
+    )
 
 
 def pull(number, body, commit, base=BRANCH, merged=True):

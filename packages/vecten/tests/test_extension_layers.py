@@ -85,7 +85,8 @@ def test_all_twelve_groups_land(extension):
     assert registry.identity_backend("fixture")({}) == {"subject": "fixture"}
     assert registry.provision("fixture", "alice") == "alice"
     registry.emit_audit({"receipt": "one"})
-    from vecten_test_extension import rows
+    # The fixture installs the extension at run time, so it cannot be imported statically.
+    rows = importlib.import_module("vecten_test_extension").rows
 
     assert rows == [{"receipt": "one"}]
     link_extension_skills(root, config)
@@ -264,9 +265,9 @@ def test_the_stub_service_and_both_routes_reach_the_record_the_binding_and_compo
     }
     entry = Extension("1.0", (), services={"portal": declared.service})
     (root / "extensions.lock.json").write_text(record_text({"vecten-test-extension": entry}))
-    assert parse_record((root / "extensions.lock.json").read_text())[
-        "vecten-test-extension"
-    ].services == {"portal": declared.service}
+    parsed = parse_record((root / "extensions.lock.json").read_text())
+    assert parsed is not None
+    assert parsed["vecten-test-extension"].services == {"portal": declared.service}
 
     import tomlkit
 
@@ -305,6 +306,7 @@ def test_the_stub_apps_reach_the_record_the_binding_compose_and_nginx(extension)
     entry = Extension("1.0", (), apps={name: d.app for name, d in declared.items()})
     (root / "extensions.lock.json").write_text(record_text({"vecten-test-extension": entry}))
     record = parse_record((root / "extensions.lock.json").read_text())
+    assert record is not None
     assert record["vecten-test-extension"].apps == entry.apps
 
     doc = tomlkit.parse((root / "vecten.toml").read_text())

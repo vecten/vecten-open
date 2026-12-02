@@ -55,7 +55,12 @@ def replay_connector_test(
     )
     pipeline.run(replay_source(fixtures_dir, connector))
     schema = pipeline.default_schema
-    counts = pipeline.last_trace.last_normalize_info.row_counts
+    # A completed run always traces its normalize step, so a missing one means dlt changed.
+    trace = pipeline.last_trace
+    normalized = trace.last_normalize_info if trace is not None else None
+    if normalized is None:
+        raise RuntimeError(f"dlt recorded no normalize step for the replay of {connector}")
+    counts = normalized.row_counts
     # Several raw tables can belong to one fixture when its resource routes rows by table name.
     roots = {
         t["name"]: counts[t["name"]]

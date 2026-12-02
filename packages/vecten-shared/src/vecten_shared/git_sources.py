@@ -19,7 +19,7 @@ import sys
 import tempfile
 import threading
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -354,7 +354,7 @@ NO_HELPER = ("credential.helper", "")
 
 
 @contextmanager
-def _terminated_as_exit() -> Iterator[None]:
+def _terminated_as_exit() -> Generator[None]:
     """SIGTERM raises SystemExit inside the block, so its cleanup runs before the process
     ends; signals reach Python handlers only in the main thread."""
     previous = signal.getsignal(signal.SIGTERM)
@@ -375,7 +375,7 @@ def _terminated_as_exit() -> Iterator[None]:
 
 
 @contextmanager
-def _scratch() -> Iterator[Path]:
+def _scratch() -> Generator[Path]:
     """A private directory, in memory where the host allows, removed when the block ends,
     on SIGTERM included."""
     where = str(SHARED_MEMORY) if SHARED_MEMORY.is_dir() else None
@@ -396,7 +396,7 @@ def _isolated(directory: Path) -> tuple[dict[str, str], Path]:
 
 
 @contextmanager
-def credential_environment(source: GitSource, credentials: Credentials | None) -> Iterator[GitRun]:
+def credential_environment(source: GitSource, credentials: Credentials | None) -> Generator[GitRun]:
     """The isolated environment for git on `source`, with the matching credential, if any,
     in a file that is deleted when the block ends."""
     entry = credentials.for_repository(source.host, source.repository) if credentials else None

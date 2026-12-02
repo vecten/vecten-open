@@ -13,6 +13,7 @@ from vecten_shared.osi.sql_policy import read_statement
 spec = importlib.util.spec_from_file_location(
     "service_builtin_fixture", Path(__file__).with_name("test_builtin_tools.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 builtins = fixture.builtins

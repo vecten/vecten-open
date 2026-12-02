@@ -357,8 +357,10 @@ def run_user_data_wait(tmp_path, cloud_init: str | None):
         fake.write_text(f"#!/bin/sh\n{cloud_init}\n")
         fake.chmod(0o755)
     script = f"{ship_mod.WAIT_FOR_USER_DATA}\necho reached\n"
+    shell = shutil.which("sh")
+    assert shell is not None
     return subprocess.run(
-        [shutil.which("sh"), "-c", script],
+        [shell, "-c", script],
         env={"PATH": str(bin_dir)},
         capture_output=True,
         text=True,

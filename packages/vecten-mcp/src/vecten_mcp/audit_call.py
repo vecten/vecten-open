@@ -10,10 +10,10 @@ from sqlglot import exp
 from vecten_mcp.audit import audit_statements, bound_sql, bound_sql_hash, receipt
 from vecten_shared.osi.expressions import selected_expression
 
-current_audit = ContextVar("vecten_audit_call", default=None)
+current_audit: ContextVar[AuditCall | None] = ContextVar("vecten_audit_call", default=None)
 # The request's X-Vecten-On-Behalf-Of value. It is recorded for an app principal only and is
 # never read for an authorization decision.
-current_viewer = ContextVar("vecten_viewer", default=None)
+current_viewer: ContextVar[str | None] = ContextVar("vecten_viewer", default=None)
 VIEWER_HEADER = b"x-vecten-on-behalf-of"
 
 
@@ -45,6 +45,7 @@ class AuditCall:
         self.kind = runtime.queries.kind if runtime.queries else "postgres"
         self.denied, self.redact = set(), True
         chain = self.audit.chain(caller, name, self.receipt["id"], now=self.receipt["issued_at"])
+        self.arguments = copy.deepcopy(arguments)
         self.row = {
             "id": self.receipt["id"],
             "at": self.receipt["issued_at"],
@@ -54,7 +55,7 @@ class AuditCall:
             "session_id": caller.session_id,
             "request_chain_id": chain,
             "tool": name,
-            "arguments": copy.deepcopy(arguments),
+            "arguments": self.arguments,
             "question": arguments.get("question"),
             "sql": None,
             "sql_sha256": None,
@@ -89,7 +90,7 @@ class AuditCall:
 
     def prepare(self, policy):
         self.denied, self.redact = policy
-        arguments = self.row["arguments"]
+        arguments = self.arguments
         if self.row["tool"] == "sql-exec" and isinstance(arguments.get("sql"), str):
             self.record_query(arguments["sql"], arguments.get("parameters") or (), kind=self.kind)
 

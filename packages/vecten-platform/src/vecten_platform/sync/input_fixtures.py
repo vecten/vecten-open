@@ -24,6 +24,7 @@ from vecten_platform.sync.loader import load_connector
 from vecten_platform.sync.recording import RECORD_LIMIT
 from vecten_platform.sync.sampling import bound_recording
 from vecten_shared.output import ExitCode, Failure
+from vecten_shared.provider import ConnectionSpec, DbName, LogTarget
 
 
 def live_inputs(fetch: Callable[[], Iterable]) -> Iterable:
@@ -115,11 +116,41 @@ def _offline(*args, **kwargs):
     raise RuntimeError("network access is disabled while replaying connector inputs")
 
 
+def _no_infrastructure(operation: str) -> ValueError:
+    return ValueError(f"an input fixture replays offline and cannot {operation}")
+
+
 class _OfflineProvider:
-    def get_secret(self, name):
+    """A Provider for replay, which runs with no credentials and no cloud behind it."""
+
+    def get_secret(self, name: str) -> str:
         raise ValueError(
             f"read {name} inside the live fetch callback to replay without credentials"
         )
+
+    def bootstrap(self, env: str, repository: str) -> None:
+        raise _no_infrastructure(f"bootstrap {env}")
+
+    def provision(self, env: str) -> dict:
+        raise _no_infrastructure(f"provision {env}")
+
+    def destroy(self, env: str) -> None:
+        raise _no_infrastructure(f"destroy {env}")
+
+    def put_secret(self, name: str, value: str) -> None:
+        raise _no_infrastructure(f"store the secret {name}")
+
+    def list_secrets(self) -> list[str]:
+        raise _no_infrastructure("list secrets")
+
+    def connection(self, env: str, db: DbName) -> ConnectionSpec:
+        raise _no_infrastructure(f"connect to the {db} database of {env}")
+
+    def log_target(self, env: str) -> LogTarget:
+        raise _no_infrastructure(f"locate the logs of {env}")
+
+    def ship(self, env: str, component: str, project_dir: Path) -> None:
+        raise _no_infrastructure(f"ship {component} to {env}")
 
 
 def _replay(path: Path, connector_dir: Path, connector: str, temp: Path) -> None:

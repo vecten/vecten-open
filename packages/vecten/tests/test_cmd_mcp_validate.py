@@ -72,11 +72,13 @@ def test_validate_writes_a_record(invoke, tmp_path, monkeypatch):
     monkeypatch.chdir(root)
     assert invoke("mcp", "validate").exit_code == 0
     record = read_record(root, "mcp-validate")
+    assert record is not None
     assert record["ok"] is True and record["errors"] == 0 and record["warnings"] == 2
     assert record["osi_sha256"] == osi_digest(root / "osi")
     (root / "osi" / "extra.yml").write_text("x: 1")
     assert invoke("mcp", "validate").exit_code == 6
     failed = read_record(root, "mcp-validate")
+    assert failed is not None
     assert failed["ok"] is False and failed["errors"] == 1
     assert failed["osi_sha256"] == osi_digest(root / "osi") != record["osi_sha256"]
 
@@ -152,6 +154,7 @@ def test_drifted_case_fails_with_the_new_sql(invoke, tmp_path, monkeypatch):
     assert r.exit_code == 6, out
     assert "case pipeline (gap gap_9)" in out and "SELECT" in out
     record = read_record(root, "mcp-validate")
+    assert record is not None
     assert record["evals_failed"] == 1 and record["ok"] is False
     from vecten.next.semantic import _model_items
 
@@ -163,7 +166,9 @@ def test_a_malformed_evals_file_records_a_failed_validation(invoke, tmp_path, mo
     _case_file(root, [{"name": "broken", "request": {}}])
     monkeypatch.chdir(root)
     assert invoke("mcp", "validate", "--evals").exit_code == 6
-    assert read_record(root, "mcp-validate")["ok"] is False
+    record = read_record(root, "mcp-validate")
+    assert record is not None
+    assert record["ok"] is False
 
 
 def test_malformed_evals_exit_6_naming_the_case(invoke, tmp_path, monkeypatch):
@@ -271,4 +276,6 @@ def test_unavailable_metricflow_validator_names_dependency(invoke, tmp_path, mon
     result = invoke("mcp", "validate", "--json")
     assert result.exit_code == 6
     assert "Cannot load MetricFlow validation" in result.stdout
-    assert read_record(root, "mcp-validate")["ok"] is False
+    record = read_record(root, "mcp-validate")
+    assert record is not None
+    assert record["ok"] is False

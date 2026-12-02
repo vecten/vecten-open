@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import typer
 import yaml
+from typer.core import TyperGroup
 
 from vecten.cli.app import app
 from vecten.intake.answers import ANSWERS_FILE
@@ -163,7 +164,11 @@ def _secret_set_values(line: str) -> list[str]:
     words = shlex.split(line.replace("<", "").replace(">", ""))
     if words[1:3] != ["secret", "set"]:
         return []
-    command = typer.main.get_command(app).commands["secret"].commands["set"]
+    root = typer.main.get_command(app)
+    assert isinstance(root, TyperGroup)
+    secret = root.commands["secret"]
+    assert isinstance(secret, TyperGroup)
+    command = secret.commands["set"]
     takes_value = {o for p in command.params if not getattr(p, "is_flag", True) for o in p.opts}
     positional, rest = [], iter(words[3:])
     for word in rest:
@@ -264,7 +269,9 @@ def _staged_platform_items(tmp_path) -> list[Item]:
     dirty = GitState(has_repo=True, has_origin=True, dirty=True, ahead=True)
     items += deploy_prerequisite_items(root, config, "prod", dirty)
     items += deploy_gate_items(config, "prod")
-    config.connector("demo").access = AccessDecl(groups=["sales"])
+    connector = config.connector("demo")
+    assert connector is not None
+    connector.access = AccessDecl(groups=["sales"])
     config.environments["prod"].deployed_commit = "abc123"
     items += post_deploy_items(root, config, "prod", dirty)
     return items

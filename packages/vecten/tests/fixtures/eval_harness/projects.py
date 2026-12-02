@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -125,6 +125,7 @@ def tests_module(name: str):
             PACKAGE_TESTS / "__init__.py",
             submodule_search_locations=[str(PACKAGE_TESTS)],
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[TESTS_ALIAS] = module
         spec.loader.exec_module(module)
@@ -138,7 +139,7 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
 
 
 @contextmanager
-def _environ(values: dict[str, str]) -> Iterator[None]:
+def _environ(values: dict[str, str]) -> Generator[None]:
     saved = {name: os.environ.get(name) for name in values}
     os.environ.update(values)
     try:

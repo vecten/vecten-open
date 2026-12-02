@@ -15,6 +15,7 @@ def exporter():
     spec = importlib.util.spec_from_file_location(
         "prepare_release", REPO / "scripts/prepare_release.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -184,6 +185,11 @@ def test_every_root_file_the_tests_and_ci_need_is_exported():
     # The root conftest defines --shard, which CI passes, and closes the state stores whose
     # ResourceWarnings would otherwise fail the suite under filterwarnings = error.
     assert {"conftest.py", "pyproject.toml", "uv.lock"} <= exporter().ROOT_FILES
+
+
+def test_public_agents_md_names_the_type_check_ci_runs():
+    assert "- Types: `uv run ty check`" in exporter().PUBLIC_AGENTS
+    assert "baseline" not in exporter().PUBLIC_AGENTS
 
 
 def test_contributing_pytest_selection_matches_agents_md():

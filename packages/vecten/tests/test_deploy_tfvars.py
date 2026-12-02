@@ -279,7 +279,9 @@ def test_a_second_environment_may_use_its_own_domain(project):
 
 def test_scaleway_refuses_a_tfvars_region_other_than_the_rendered_one(tmp_path):
     root = render(tmp_path, cloud="scaleway")
-    rendered = load_config(root).deploy.region
+    deploy = load_config(root).deploy
+    assert deploy is not None
+    rendered = deploy.region
     other = "nl-ams" if rendered != "nl-ams" else "pl-waw"
     replace_line(root, "prod", "region", f'region = "{other}"')
     failure = refusal(root)
@@ -290,9 +292,9 @@ def test_scaleway_refuses_a_tfvars_region_other_than_the_rendered_one(tmp_path):
 
 def test_scaleway_accepts_the_rendered_region(tmp_path):
     root = render(tmp_path, cloud="scaleway")
-    assert (
-        check_tfvars(root, load_config(root), "prod")["region"] == load_config(root).deploy.region
-    )
+    deploy = load_config(root).deploy
+    assert deploy is not None
+    assert check_tfvars(root, load_config(root), "prod")["region"] == deploy.region
 
 
 def test_aws_keeps_its_tfvars_region_unchecked(project):
@@ -399,7 +401,9 @@ def test_every_environment_builds_in_the_account_its_runtime_connects_to(tmp_pat
         tmp_path / "out",
     )
     with tarfile.open(bundle, "r:gz") as tar:
-        compose = yaml.safe_load(tar.extractfile(".vecten/stack/docker-compose.yml").read())
+        member = tar.extractfile(".vecten/stack/docker-compose.yml")
+        assert member is not None
+        compose = yaml.safe_load(member.read())
     shipped = compose["services"]["mcp-server"]["environment"][SNOWFLAKE_ACCOUNT_VAR]
     assert shipped == "ACME-DEV"
     monkeypatch.setenv(SNOWFLAKE_ACCOUNT_VAR, shipped)

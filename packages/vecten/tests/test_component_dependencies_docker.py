@@ -20,6 +20,7 @@ MODULES = {"airflow": "cowsay", "mcp": "pyjokes"}
 
 def _stamped(root, config, component, lines):
     roots = locking.roots(config, {}, {}, component)
+    assert roots is not None
     stamp = locking.stamp_line(component, locking.inputs_hash(component, roots))
     (root / locking.LOCK_FILES[component]).write_text(
         stamp + "\n" + "".join(f"{x}\n" for x in lines)

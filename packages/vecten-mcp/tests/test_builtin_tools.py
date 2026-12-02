@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from mcp.types import TextContent
 
 from vecten_mcp.access import AccessService
 from vecten_mcp.administration import Administration
@@ -24,6 +25,7 @@ from vecten_shared.output import Failure
 spec = importlib.util.spec_from_file_location(
     "builtin_transport_fixture", Path(__file__).with_name("test_mcp_transport.py")
 )
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 Secrets, TestClient, rpc = fixture.Secrets, fixture.TestClient, fixture.rpc
@@ -177,6 +179,7 @@ def queries(builtins, kind="postgres"):
     spec = importlib.util.spec_from_file_location(
         "builtin_query_fixture", Path(__file__).with_name("test_query_execution.py")
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     query, conn, cursor, opened, _ = module.fixture(kind)
@@ -259,7 +262,9 @@ def test_sdk_client_refusal_then_agent_sql_share_a_chain(builtins):
                 streamable_http_client("https://mcp.example/mcp", http_client=transport)
             ) as sdk:
                 refused = await sdk.call_tool("query_metrics", {"metrics": ["turnover"]})
-                body = json.loads(refused.content[0].text)
+                content = refused.content[0]
+                assert isinstance(content, TextContent)
+                body = json.loads(content.text)
                 assert body["reason"] == "unknown_metric"
                 assert body["receipt"]["sql_sha256"] is None
                 fallback = await sdk.call_tool(

@@ -1,3 +1,4 @@
+import email.message
 import http.server
 import importlib.util
 import io
@@ -31,6 +32,7 @@ def _load_fixtures():
         spec = importlib.util.spec_from_file_location(
             name, Path(__file__).with_name("provider_fixtures.py")
         )
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
@@ -355,12 +357,6 @@ def test_constructing_the_provider_reads_nothing(tmp_path, store):
 class _Response(io.BytesIO):
     status = 200
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
 
 def test_http_sends_the_request_and_returns_status_and_body(monkeypatch):
     seen = {}
@@ -387,7 +383,11 @@ def test_http_sends_the_request_and_returns_status_and_body(monkeypatch):
 def test_http_returns_an_error_status_with_its_body(monkeypatch):
     def urlopen(request, timeout):
         raise urllib.error.HTTPError(
-            request.full_url, 404, "Not Found", {}, io.BytesIO(b'{"type": "not_found"}')
+            request.full_url,
+            404,
+            "Not Found",
+            email.message.Message(),
+            io.BytesIO(b'{"type": "not_found"}'),
         )
 
     monkeypatch.setattr(scaleway_module, "_open", urlopen)
@@ -429,7 +429,7 @@ def _serve(status, body=b"", location=None, seen=None):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
+        def log_message(self, format, *args):
             return
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Handler)

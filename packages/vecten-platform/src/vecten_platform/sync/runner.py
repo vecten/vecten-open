@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import dlt
+from dlt.destinations.sql_client import SqlClientBase
+from dlt.extract import DltSource
 
 from vecten_platform.sync import TerminalConnectorError
 from vecten_platform.sync.input_fixtures import InputSample
@@ -35,6 +38,18 @@ def dataset_name(connector: str) -> str:
     return f"raw_{connector}"
 
 
+@contextmanager
+def _connected[ClientT: SqlClientBase](client: ClientT) -> Generator[ClientT]:
+    """What `with client:` does; dlt annotates `__exit__` without the Nones a clean exit passes."""
+    if client.owns_connection:
+        client.open_connection()
+    try:
+        yield client
+    finally:
+        if client.owns_connection:
+            client.close_connection()
+
+
 def ensure_datasets(connector: str, destination, dlt_dir: Path) -> list[str]:
     """Create the connector's raw schema and dlt's staging schema beside it, when missing.
 
@@ -48,7 +63,7 @@ def ensure_datasets(connector: str, destination, dlt_dir: Path) -> list[str]:
         dataset_name=dataset_name(connector),
         pipelines_dir=str(dlt_dir),
     )
-    with pipeline.sql_client() as client:
+    with _connected(pipeline.sql_client()) as client:
         for staging in (False, True):
             name = client.fully_qualified_dataset_name(staging=staging)
             client.execute_sql(f"CREATE SCHEMA IF NOT EXISTS {name}")
@@ -114,7 +129,7 @@ def _chain(exc: BaseException) -> list[BaseException]:
 
 def run_object(
     connector: str,
-    make_source: Callable[[], object],
+    make_source: Callable[[], DltSource],
     object_name: str,
     destination,
     dlt_dir: Path,
@@ -217,7 +232,7 @@ def run_object(
 
 def run_objects(
     connector: str,
-    make_source: Callable[[], object],
+    make_source: Callable[[], DltSource],
     objects: list[str],
     destination,
     dlt_dir: Path,
