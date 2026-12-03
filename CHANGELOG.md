@@ -13,7 +13,7 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   the image references. Release candidates get none.
 - The runtime packages run on Azure: secrets come from Key Vault, one vault per secret scope,
   and the dbt artifacts and the built commit go through an object store that speaks Azure
-  Blob Storage as well as S3. Deploying to Azure is still to come in this release.
+  Blob Storage as well as S3.
 - `vecten bootstrap` prepares an Azure environment: its resource groups, state and backups
   storage accounts, one Key Vault per secret scope, a data-only blob writer role, and the
   `deploy` and `plan` managed identities, which GitHub Actions signs in as through federated
@@ -35,8 +35,7 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   restore the roles with `psql`, then the databases with `pg_restore`.
 - A Terraform root for Azure, `terraform/azure`: VMs with their own managed identities, Postgres
   Flexible Servers behind private endpoints with an opt-in public endpoint, a Blob container
-  with per-host prefix rules, and DNS records in Azure DNS. Deploying to Azure is still to come
-  in this release.
+  with per-host prefix rules, and DNS records in Azure DNS.
 - Azure is a cloud choice for `vecten init`, `answer` and `next`: a project renders the thin
   `deploy/terraform/azure` root with Terraform's `azurerm` state backend, workflows that sign in
   to Azure with the job's OIDC token and hold no Azure secret, and an Azure section in
