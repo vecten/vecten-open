@@ -20,9 +20,9 @@ pytestmark = pytest.mark.docker
 
 DOCKERFILE = """\
 FROM ubuntu:24.04
-RUN apt-get update \\
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-    systemd systemd-sysv python3 iptables \\
+RUN apt-get -o Acquire::Retries=5 update --error-on=any \\
+ && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y \\
+    --no-install-recommends systemd systemd-sysv python3 iptables \\
  && rm -rf /var/lib/apt/lists/*
 CMD ["/sbin/init"]
 """

@@ -212,7 +212,26 @@ jobs:
         run: |
           sudo ss -ltnp 'sport = :55432'
           docker ps --format '{{.ID}} {{.Names}} {{.Ports}}'
+      # The systemd test builds its image from the Ubuntu archive, which the runners often cannot
+      # reach. The test module holds the Dockerfile, so its hash keys the cached image; the test
+      # runs in whichever rest quarter its shard falls to.
+      - name: Restore the systemd test image
+        id: systemd-image
+        if: startsWith(matrix.part, 'rest-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/systemd-image.tar
+          key: systemd-test-image-${{ hashFiles('packages/vecten/tests/test_service_guard_systemd_docker.py') }}
+      - name: Load the systemd test image
+        if: steps.systemd-image.outputs.cache-hit == 'true'
+        run: docker load -i "$RUNNER_TEMP/systemd-image.tar"
       - run: uv run pytest -m "docker or network" -q -x --timeout 2400 --durations=20 ${{ matrix.tests }}
+      # The cache step saves the file when the job ends; only the quarter that built it has one.
+      - name: Keep the systemd test image for the cache
+        if: startsWith(matrix.part, 'rest-') && steps.systemd-image.outputs.cache-hit != 'true'
+        run: |
+          image=$(docker images --format '{{.Repository}}:{{.Tag}}' vecten-test-systemd | head -n 1)
+          if [ -n "$image" ]; then docker save -o "$RUNNER_TEMP/systemd-image.tar" "$image"; fi
       - name: Who holds port 55432 after a failure
         if: failure()
         run: |
