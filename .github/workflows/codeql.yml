@@ -6,9 +6,11 @@ on:
     branches: [main, "release/**"]
   schedule:
     - cron: "17 4 * * 1"
+# Only a newer push to the same pull request cancels a run: on a branch, a push and the weekly
+# run would otherwise cancel each other.
 concurrency:
-  group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -23,7 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python, actions]
+        # javascript-typescript covers the Snowflake stored procedures under vecten_shared/sql.
+        language: [python, actions, javascript-typescript]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

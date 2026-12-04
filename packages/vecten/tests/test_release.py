@@ -53,6 +53,7 @@ def source(tmp_path):
         "Makefile": "help:\n",
         ".githooks/pre-commit": "#!/bin/sh\n",
         ".terraform-version": "1.16.0\n",
+        ".gitleaksignore": "# findings in past commits\n",
         ".github/ISSUE_TEMPLATE/bug.yml": "name: Bug\n",
         "LICENSE": "Apache License\n",
         "docs/GLOSSARY.md": "# Glossary\n",
@@ -103,6 +104,7 @@ def test_export_has_no_internal_material_or_history(tmp_path):
         "Makefile",
         ".githooks/pre-commit",
         ".terraform-version",
+        ".gitleaksignore",
         ".github/ISSUE_TEMPLATE/bug.yml",
     ):
         assert (dest / rel).is_file(), rel

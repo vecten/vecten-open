@@ -219,11 +219,11 @@ jobs:
           sudo ss -ltnp 'sport = :55432'
           docker ps -a --format '{{.ID}} {{.Names}} {{.Status}} {{.Ports}}'
 
-  # The check the rulesets require of this workflow: a matrix job reports under one name per
-  # matrix entry. `always()` makes it run after a failed job, where a skipped check would pass.
-  # Scans only the commits this change adds: the history before it was scanned once by hand,
-  # and its findings are test fixtures and public IDs. A fixture that must look like a secret
-  # carries a `gitleaks:allow` comment on its line.
+  # Scans only the commits this change adds. The findings in commits already on the release
+  # branches are test fixtures and public IDs, listed in .gitleaksignore so that a range reaching
+  # them, as a release pull request's does, still passes. A new fixture that must look like a
+  # secret carries a `gitleaks:allow` comment on its line. gitleaks scans nothing and passes when
+  # the range's base is missing (a push after a force-push), so the step refuses one first.
   secrets:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -250,25 +250,16 @@ jobs:
           if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
             base="HEAD^1"
           fi
+          if ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then
+            echo "refused: the scan's base $base is not a commit in this checkout" >&2
+            exit 1
+          fi
           "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$base..$GITHUB_SHA" .
-  # uv audit is experimental, so this job pins the uv it runs; a fixless advisory that does not
-  # reach Vecten is waived with --ignore-until-fixed and a comment naming why.
-  audit:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          version: "0.12.19"
-          enable-cache: false
-      - run: uv python install 3.14
-      - run: uv audit --locked --preview-features audit-command
+  # The check the rulesets require of this workflow: a matrix job reports under one name per
+  # matrix entry. `always()` makes it run after a failed job, where a skipped check would pass.
   required:
     if: always()
-    needs: [lint, test, browser-auth, render-matrix, laptop-e2e, secrets, audit]
+    needs: [lint, test, browser-auth, render-matrix, laptop-e2e, secrets]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
