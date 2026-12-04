@@ -2109,7 +2109,8 @@ Only once no decision is open and the maintainer has merged the fixes and the ti
      --title "Release <version>" --body "<the changelog's entries for <version>>"
    ```
 
-6. The rest is the maintainer's: they merge, push the tag `v<version>` and approve the
+6. The rest is the maintainer's: they create `release/<next patch>` and move the open pull
+   requests onto it before the merge, merge, push the tag `v<version>` and approve the
    `publish` run in the `release` environment (CONTRIBUTING.md, Releasing). A release takes
    one approval, for the packages; the images build after it and can take long, up to three
    hours; the release is done when the run's `release-page` job, the last after `verify`, is
