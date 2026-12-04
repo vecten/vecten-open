@@ -18,6 +18,8 @@ classifiers = [
 dependencies = [
     "vecten-shared==0.2.0",
     "dlt[duckdb,postgres,snowflake,sql_database,filesystem]>=1.31,<1.32",
+    # dlt accepts semver 3.1.0, which has the ReDoS in GHSA-3qgw-g8j9-rcg4.
+    "semver>=3.1.3,<4",
     "httpx>=0.28,<1",
     "pyyaml>=6.0,<7",
     "dbt-core>=1.12,<1.13",

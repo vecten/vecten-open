@@ -3300,6 +3300,7 @@ dependencies = [
     { name = "itsdangerous" },
     { name = "metricflow" },
     { name = "pyyaml" },
+    { name = "semver" },
     { name = "snowflake-connector-python" },
     { name = "vecten-shared" },
 ]
@@ -3317,6 +3318,7 @@ requires-dist = [
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "metricflow", specifier = ">=0.213,<0.214" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "semver", specifier = ">=3.1.3,<4" },
     { name = "snowflake-connector-python", specifier = ">=4.8,<4.9" },
     { name = "vecten-shared", editable = "packages/vecten-shared" },
 ]

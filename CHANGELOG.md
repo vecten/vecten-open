@@ -10,6 +10,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - Wheels and images carry signed build provenance, and images an SBOM;
   [SECURITY.md](SECURITY.md#verifying-a-release) shows how to verify them.
 
+### Security
+
+- The platform requires semver 3.1.3 or later and the lock pins 3.2.0, which fix the
+  regular-expression denial of service in GHSA-3qgw-g8j9-rcg4 that dlt's dependency on semver
+  allowed.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
