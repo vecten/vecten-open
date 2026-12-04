@@ -40,10 +40,15 @@ Every CLI command SHALL exit with a code from a documented, stable set, where 0 
 - **THEN** the project's `vecten-answers.yml` holds `cloud: aws`
 - **AND** `next` no longer reports the cloud question
 
+#### Scenario: Azure answer
+
+- **WHEN** `answer cloud azure` is run inside a project whose local loop is clear
+- **THEN** the project's `vecten-answers.yml` holds `cloud: azure`
+
 #### Scenario: Invalid answer
 
 - **WHEN** `answer cloud digitalocean` is run
-- **THEN** the command exits non-zero, lists the accepted answers `aws`, `scaleway` and `none`, and the file is unchanged
+- **THEN** the command exits non-zero, lists the accepted answers `aws`, `scaleway`, `azure` and `none`, and the file is unchanged
 
 ### Requirement: sources answer names connectors
 
@@ -210,12 +215,12 @@ When an environment has been deployed and the push moves `main`, `github push` S
 
 ### Requirement: estimate prints approximate hosting cost
 
-`estimate [--cloud <cloud>] [--size <tier>] [--components <list>] [--profile <profile>]` SHALL print the approximate monthly hosting cost per cloud and per sizing tier for the given components and profile, `small`, both components and `standard` when none is given, with the `minimal` figure shown beside it, together with the date the figures were gathered, from a table in the installed package.
+`estimate [--cloud <cloud>] [--size <tier>] [--components <list>] [--profile <profile>]` SHALL print the approximate monthly hosting cost per cloud and per sizing tier for the given components and profile, `small`, both components and `standard` when none is given, with the `minimal` figure shown beside it, together with the date each cloud's figures were gathered, from a table in the installed package.
 
 #### Scenario: Estimate carries its date
 
 - **WHEN** `estimate --json` is run
-- **THEN** the output lists a figure for each of the two clouds and the date those figures were gathered
+- **THEN** the output lists a figure for each of the three clouds, each with the date its figures were gathered
 
 #### Scenario: Minimal estimate
 
@@ -274,7 +279,7 @@ Before running any Terraform, `deploy --env <env>` SHALL check that `deploy/envs
 
 ### Requirement: bootstrap prepares an environment for CI
 
-`bootstrap --env <env>` SHALL run from the laptop with the human's cloud login and create, through the provider, the environment's state bucket, its secrets store and the identities the project's GitHub repository deploys and plans with, then SHALL set the variables and secrets the workflows read. On AWS those identities are an OIDC trust and the roles it lets the workflows assume. On Scaleway, whose IAM offers no OIDC federation, `bootstrap` SHALL create the environment's resources and state projects, IAM applications for deploying, for pull-request plans and for each host, their policies and expiring keys, and SHALL store the deploy key as GitHub environment secrets, the plan key as repository secrets and each host's key in the `deploy` scope of the secrets store, as the `shared/deploy` spec states. On Scaleway it SHALL also find, through the Domains and DNS API, the organization's project holding the tfvars' `dns_zone`, grant the deploy key DNS rights there and record it, so the rendered tfvars need no edit; when no project of the organization holds the zone it SHALL exit 3 naming the zone and create nothing. It SHALL be safe to run again and SHALL record `bootstrapped = true` under `[environments.<env>]` in `vecten.toml`, with any non-secret ids the provider needs later.
+`bootstrap --env <env>` SHALL run from the laptop with the human's cloud login and create, through the provider, the environment's state bucket, its secrets store and the identities the project's GitHub repository deploys and plans with, then SHALL set the variables and secrets the workflows read. On AWS those identities are an OIDC trust and the roles it lets the workflows assume. On Azure, where the human needs Owner on the subscription, `bootstrap` SHALL create the environment's resource group and a state resource group; in the state group the state storage account and a backups storage account for the final dumps, both with shared-key access disabled and blob versioning on; one Key Vault per secret scope in the environment's group, recovering a soft-deleted vault of the same name rather than failing; a subscription-level role holding blob data actions only, through which hosts write their prefixes; and the `deploy` and `plan` user-assigned managed identities with GitHub federated credentials and the roles the `shared/deploy` spec states. Owner on Azure grants no data access, so `bootstrap` SHALL give the deploy identity and the principal running it Storage Blob Data Contributor on the environment's resource group, for the bundles and the environment's container, and SHALL also give the principal running it Key Vault Secrets Officer on the vaults, Storage Blob Data Contributor on the state container, and Storage Blob Data Contributor and Storage Blob Delegator on the backups account; a second operator gets the same by running `bootstrap`, which never removes an earlier operator's roles. Name prefixes alone can collide, so `bootstrap` SHALL name the groups `<prefix>-<hash>` and `<prefix>-<hash>-state`, the hash of the subscription, project and environment, record both names, and tag each group with its role. Before any write, and again at the write itself, it SHALL refuse with exit 4 a group of its name whose tags name another project, environment or role, or carry no vecten tags, writing nothing to it. Azure offers no conditional create for a resource group, so a group made by someone else under this exact name in the instant between that last read and the write is outside this guarantee; only a bootstrap of the same environment derives the name, and it writes the same tags; it SHALL refuse an environment whose name ends in `-state`. It SHALL set the deploy identity's client ID, the tenant and the subscription as variables of the GitHub environment and, for the plan job, which declares no environment, the plan identity's client ID, the tenant and the subscription as repository variables named per environment, and store no Azure credential in GitHub. On Azure it SHALL also find the Azure DNS zone named by the tfvars' `dns_zone` in the subscription, grant the deploy identity DNS Zone Contributor on it and record its resource group; when the subscription holds no such zone it SHALL exit 3 naming the zone and create nothing. On Scaleway, whose IAM offers no OIDC federation, `bootstrap` SHALL create the environment's resources and state projects, IAM applications for deploying, for pull-request plans and for each host, their policies and expiring keys, and SHALL store the deploy key as GitHub environment secrets, the plan key as repository secrets and each host's key in the `deploy` scope of the secrets store, as the `shared/deploy` spec states. On Scaleway it SHALL also find, through the Domains and DNS API, the organization's project holding the tfvars' `dns_zone`, grant the deploy key DNS rights there and record it, so the rendered tfvars need no edit; when no project of the organization holds the zone it SHALL exit 3 naming the zone and create nothing. It SHALL be safe to run again and SHALL record `bootstrapped = true` under `[environments.<env>]` in `vecten.toml`, with any non-secret ids the provider needs later.
 
 #### Scenario: First bootstrap
 
@@ -285,6 +290,21 @@ Before running any Terraform, `deploy --env <env>` SHALL check that `deploy/envs
 
 - **WHEN** `bootstrap --env prod` runs again
 - **THEN** nothing is recreated and the command exits 0
+
+#### Scenario: First bootstrap on Azure
+
+- **WHEN** `bootstrap --env prod` runs on Azure with the human signed in to `az` as an Owner of the subscription
+- **THEN** the state and backups accounts, the five vaults and the two managed identities exist, the GitHub variables are set, and the repository holds no Azure secret
+
+#### Scenario: Soft-deleted vault on Azure
+
+- **WHEN** `bootstrap --env prod` runs on Azure after an earlier environment of the same project and name left its vaults soft-deleted
+- **THEN** the vaults are recovered, with their secrets, and the command exits 0
+
+#### Scenario: DNS zone missing on Azure
+
+- **WHEN** `bootstrap --env prod` runs on Azure and the subscription holds no Azure DNS zone named by the tfvars' `dns_zone`
+- **THEN** the command exits 3 naming the zone, and nothing is created
 
 #### Scenario: DNS zone missing on Scaleway
 
@@ -522,6 +542,13 @@ A successful `vecten login` SHALL leave a record under `.vecten/` naming the ses
 
 `vecten group add <group>`, `vecten group list`, `vecten grant <dataset> --group <group>`, `vecten grant --schema <schema> --group <group>` and `vecten revoke` with the same forms SHALL act through the admin API with the same effect as the panel: a group maps to one warehouse role, a dataset grant becomes `GRANT SELECT` on the dataset's source for that role, and a schema grant covers the schema's tables including future ones. Grants are recorded as desired state and reconciled by the server.
 
+`vecten group add-member` and `vecten group remove-member` SHALL accept a principal ID or a person's email address. An email SHALL match a person in the selected environment by full address, case-insensitively. An unknown address SHALL be refused before membership changes.
+
+#### Scenario: Add a group member by email
+
+- **WHEN** an administrator runs `vecten group add-member sales Grace@acme.test` for the provisioned person `grace@acme.test`
+- **THEN** the command adds the same principal to `sales` as using that person's ID
+
 #### Scenario: Grant from the CLI
 
 - **WHEN** `vecten grant orders --group sales` runs
@@ -576,9 +603,35 @@ A successful `vecten login` SHALL leave a record under `.vecten/` naming the ses
 - **WHEN** `vecten issues show iss_airflow_hubspot_sync_deals_KeyError --env prod` runs
 - **THEN** the output holds the run id, the error class, the log excerpt with secrets replaced, the log location and `untrusted: true`
 
+### Requirement: provisioner-script in a shared Snowflake account
+
+With a shared Snowflake account, `vecten mcp provisioner-script --env <env>` SHALL print SQL that creates, with the environment's names: the `analyst` and `provisioner` roles, the provisioner's service user with the environment's `MCP_PROVISIONER_PRIVATE_KEY` public key, the `VECTEN_ACCESS` procedures in the environment's database, the authentication policy `MCP_SIGN_IN` in that schema with `AUTHENTICATION_METHODS = ('OAUTH')` and `SECURITY_INTEGRATIONS` naming the environment's integration, `APPLY` on it for the `provisioner`, and the environment's External OAuth integration with the environment's issuer, JWKS URL and the account's audience. Every object SHALL carry the comment `vecten <project> <env>`, and the script SHALL stop, changing nothing more, when an object it would create exists with another comment. It SHALL name no fixed role, user or integration, and SHALL alter no object of another environment.
+
+#### Scenario: Script for dev in a shared account
+
+- **WHEN** `vecten mcp provisioner-script --env dev` runs for project `acme` with a shared account
+- **THEN** the SQL creates `ANALYST_ACME_DEV`, `PROVISIONER_ACME_DEV` (role and user), `ACME_DEV.VECTEN_ACCESS.MCP_SIGN_IN` and `EXTERNAL_OAUTH_ACME_DEV` with `https://mcp.<dev domain>` as its issuer
+- **AND** it holds no statement naming `ANALYST`, `PROVISIONER`, `VECTEN_PROVISIONER`, `VECTEN_EXTERNAL_OAUTH` or another environment's suffix
+
+#### Scenario: Name held by another project
+
+- **WHEN** the script runs and `ANALYST_ACME_DEV` exists with the comment of another project
+- **THEN** the script stops at that object, naming it, and creates and alters nothing after it
+
+### Requirement: destroy names what stays in a shared Snowflake account
+
+On a Snowflake root with a shared account, `destroy --env <env>` SHALL report the objects outside Terraform that stay, the environment's provisioner user, its integration and the users and roles its `provisioner` owns, and with `--delete-data <env>` SHALL refuse as the `shared/deploy` spec's "Snowflake module" states, printing the `DROP` statements for an administrator.
+
+#### Scenario: Destroy without data deletion
+
+- **WHEN** `destroy --env dev --confirm dev` runs with a shared account
+- **THEN** the result says the database was kept, and lists `PROVISIONER_ACME_DEV`, `EXTERNAL_OAUTH_ACME_DEV` and the users and roles `PROVISIONER_ACME_DEV` owns as kept in Snowflake
+
 ### Requirement: mcp provisioner-script
 
 `vecten mcp provisioner-script` SHALL print, for an MCP-only project over an existing warehouse, the SQL an admin runs there to create the roles the identity contract names with exactly their grants, followed by the `secret set` commands that store the provisioner and, on Postgres, impersonator credentials. On Snowflake, unless `--public-key` names a key the administrator keeps, it SHALL generate the provisioner's key pair into the laptop's store as `MCP_PROVISIONER_PRIVATE_KEY` once, fill its public half into the SQL, and name `secret set MCP_PROVISIONER_PRIVATE_KEY --env <env> --from-local` as the command that copies it to an environment.
+
+On Snowflake, over an existing warehouse or one the platform builds, with fixed names or a shared account, the SQL SHALL select the environment's warehouse before its first statement, so that it runs in a session with no default warehouse. Its query of the users and roles the `provisioner` owns SHALL print each one's `DROP` under the column `drop only after a destroy without a state restore`, because on a running environment, or one whose `state` snapshot was restored, they are the MCP's own.
 
 #### Scenario: Script for Postgres
 
@@ -595,6 +648,16 @@ A successful `vecten login` SHALL leave a record under `.vecten/` naming the ses
 - **WHEN** it runs in an MCP-only Snowflake project after `init --deploy`
 - **THEN** the output creates `analyst` and `provisioner` and includes `CREATE SECURITY INTEGRATION` for External OAuth with the deployment's issuer, JWKS URL and audience filled in
 - **AND** the provisioner's public key in the SQL is the public half of the `MCP_PROVISIONER_PRIVATE_KEY` the run generated locally, and a second run keeps that key
+
+#### Scenario: Session without a default warehouse
+
+- **WHEN** an ACCOUNTADMIN whose session has no warehouse runs the Snowflake script of `prod` for project `acme`, or of `dev` in a shared account
+- **THEN** the script's first statement is `USE WAREHOUSE "ACME_PROD_WH"`, or `USE WAREHOUSE "ACME_DEV_WH"`, and every `SHOW … RESULT_SCAN` check runs after it
+
+#### Scenario: Rerun on a running environment
+
+- **WHEN** the Snowflake script is rerun on a running environment whose `PROVISIONER` owns the group roles `FINANCE` and `SALES`
+- **THEN** its last query prints `DROP ROLE "FINANCE";` and `DROP ROLE "SALES";` under the column `drop only after a destroy without a state restore`, and the comment above it says to keep them
 
 ### Requirement: mcp introspect
 
@@ -626,7 +689,7 @@ A successful `vecten login` SHALL leave a record under `.vecten/` naming the ses
 
 ### Requirement: user add-admin
 
-`vecten user add-admin <firstname>` SHALL create the warehouse account `admin_<firstname>` with full warehouse privileges, from the laptop over the environment's master credential, never through the `mcp` component: through the cloud's tunnel on AWS, and on Scaleway, which offers none, over the instance's opt-in public endpoint, refusing while `database_public_cidrs` in tfvars is empty. On an MCP-only project over an existing warehouse it SHALL refuse with a message that the admin already has an account there.
+`vecten user add-admin <firstname>` SHALL create the warehouse account `admin_<firstname>` with full warehouse privileges, from the laptop over the environment's master credential, never through the `mcp` component: through the cloud's tunnel on AWS, and on Scaleway, which offers none, and Azure, whose tunnel service is billed per environment, over the instance's opt-in public endpoint, refusing while `database_public_cidrs` in tfvars is empty. On an MCP-only project over an existing warehouse it SHALL refuse with a message that the admin already has an account there.
 
 #### Scenario: Admin account on a bootstrapped warehouse
 
@@ -637,6 +700,11 @@ A successful `vecten login` SHALL leave a record under `.vecten/` naming the ses
 #### Scenario: Scaleway without a public endpoint
 
 - **WHEN** `vecten user add-admin jane --env prod` runs on a Scaleway project whose `deploy/envs/prod.tfvars` leaves `database_public_cidrs` empty
+- **THEN** the command exits non-zero naming `database_public_cidrs`, and nothing is created
+
+#### Scenario: Azure without a public endpoint
+
+- **WHEN** `vecten user add-admin jane --env prod` runs on an Azure project whose `deploy/envs/prod.tfvars` leaves `database_public_cidrs` empty
 - **THEN** the command exits non-zero naming `database_public_cidrs`, and nothing is created
 
 #### Scenario: Existing warehouse

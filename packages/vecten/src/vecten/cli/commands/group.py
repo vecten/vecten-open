@@ -118,13 +118,30 @@ def delete(
     run_command(json_output, run)
 
 
-def member(group_name, principal_id, enabled, env, json_output):
+def member(group_name, principal, enabled, env, json_output):
     def run(ctx):
         from vecten.mcp_client import AdminClient
 
-        if not group_name or not principal_id:
-            raise Failure(ExitCode.USAGE, "membership needs a group and principal id")
-        data = AdminClient(ctx.require_project(), env).call(
+        if not group_name or not principal:
+            raise Failure(ExitCode.USAGE, "membership needs a group and a principal ID or email")
+        client = AdminClient(ctx.require_project(), env)
+        principal_id = principal
+        if "@" in principal:
+            email = principal.strip().lower()
+            principal_id = next(
+                (
+                    person["id"]
+                    for person in client.call("users")
+                    if person["email"].lower() == email
+                ),
+                None,
+            )
+            if principal_id is None:
+                raise Failure(
+                    ExitCode.REFUSED,
+                    f"No user with email {email} in {env}. Check vecten user list --env {env}.",
+                )
+        data = client.call(
             "groups/member", {"group": group_name, "id": principal_id, "member": enabled}
         )
         return Result(data=data, message="Membership updated.")
@@ -135,21 +152,25 @@ def member(group_name, principal_id, enabled, env, json_output):
 @group.command("add-member")
 def add_member(
     name: str | None = typer.Argument(None),
-    principal_id: str | None = typer.Argument(None),
+    principal: str | None = typer.Argument(
+        None, help="A principal ID or a person's email address."
+    ),
     env: str = typer.Option("prod", "--env"),
     json_output: bool = JsonFlag,
 ):
-    member(name, principal_id, True, env, json_output)
+    member(name, principal, True, env, json_output)
 
 
 @group.command("remove-member")
 def remove_member(
     name: str | None = typer.Argument(None),
-    principal_id: str | None = typer.Argument(None),
+    principal: str | None = typer.Argument(
+        None, help="A principal ID or a person's email address."
+    ),
     env: str = typer.Option("prod", "--env"),
     json_output: bool = JsonFlag,
 ):
-    member(name, principal_id, False, env, json_output)
+    member(name, principal, False, env, json_output)
 
 
 def register(app):
