@@ -1967,8 +1967,8 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    candidate it last passed on. It writes the checkout's own `scripts/live/ledger.toml`, and
    refuses where there is none; it prints `ledger <that file>`, then
    `<combination> = v<candidate>`.
-2. For each passed check, tick its task in the `tasks.md` or `live-checks.md` found during planning and add one
-   evidence line under it, in the form the file already uses:
+2. For each passed check, tick its task in the `tasks.md` or `live-checks.md` found during planning.
+   Add one evidence line under it in the form the file already uses:
    `  - Live, <candidate> on <cloud>: <what was seen>.` A check that passed on some of the clouds
    but not all stays unticked, with `  - Partly run live for <version> (<candidate>, <cloud>): …`. No
    account, account ID or hostname goes in.
