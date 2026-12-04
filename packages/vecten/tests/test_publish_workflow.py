@@ -15,7 +15,7 @@ SCRIPT = REPO / "scripts/publish_target.py"
 WORKFLOW_TEXT = (REPO / ".github/workflows/publish.yml").read_text()
 WORKFLOW = yaml.safe_load(WORKFLOW_TEXT)
 JOBS = WORKFLOW["jobs"]
-PUBLISHING = {"packages", "images"}
+PUBLISHING = {"packages", "images", "attest-images"}
 
 
 def publish_target():
@@ -185,9 +185,9 @@ def test_the_shared_actions_carry_the_versions_table_pins():
 
 
 def test_no_job_reads_a_repository_secret_but_the_token():
-    assert WORKFLOW_TEXT.count("secrets") == WORKFLOW_TEXT.count("secrets.GITHUB_TOKEN") == 2
+    assert WORKFLOW_TEXT.count("secrets") == WORKFLOW_TEXT.count("secrets.GITHUB_TOKEN") == 3
     readers = [name for name, job in JOBS.items() if "secrets.GITHUB_TOKEN" in str(job["steps"])]
-    assert readers == ["images", "release-page"]
+    assert readers == ["images", "attest-images", "release-page"]
 
 
 def runs():
@@ -300,8 +300,10 @@ def test_only_the_publishing_jobs_hold_write_permissions():
         "id-token": "write",
         "attestations": "write",
     }
-    assert JOBS["images"]["permissions"] == {
-        "contents": "read",
+    # The job that runs the tree's Dockerfiles holds no OIDC token: one escaping BuildKit could
+    # otherwise sign provenance for any subject as this workflow.
+    assert JOBS["images"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert JOBS["attest-images"]["permissions"] == {
         "packages": "write",
         "id-token": "write",
         "attestations": "write",
@@ -310,7 +312,7 @@ def test_only_the_publishing_jobs_hold_write_permissions():
     for name in JOBS.keys() - PUBLISHING - {"release-page"}:
         assert "write" not in str(JOBS[name].get("permissions", {})), name
     writers = [n for n, j in JOBS.items() if j.get("permissions", {}).get("packages") == "write"]
-    assert writers == ["images"]
+    assert writers == ["images", "attest-images"]
 
 
 def build_pushes():
@@ -390,9 +392,14 @@ IMAGE_JOB_ACTIONS = [
     "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
     None,
     "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
-    ATTEST,
     None,
     "docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc",
+]
+# The job that signs the images' provenance holds the OIDC token and the registry credential, and
+# runs these actions only: no checkout, no shell, nothing from the tagged tree.
+ATTEST_JOB_ACTIONS = [
+    "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+    ATTEST,
     ATTEST,
 ]
 IMAGE_JOB_SHELL = """\
@@ -405,8 +412,14 @@ echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
 """
 EXISTS_SHELL = """\
 if output=$(docker buildx imagetools inspect "$REF" 2>&1); then
-  echo "$REF exists; it is not pushed again"
+  digest=$(sed -n 's/^Digest: *//p' <<< "$output")
+  if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "refused: inspecting $REF named no digest: $output" >&2
+    exit 1
+  fi
+  echo "$REF exists as $digest; it is not pushed again"
   echo "exists=true" >> "$GITHUB_OUTPUT"
+  echo "digest=$digest" >> "$GITHUB_OUTPUT"
 elif [[ $output == *"$REF: not found"* ]]; then
   echo "$REF does not exist; building and pushing it"
   echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -462,11 +475,9 @@ def test_each_image_is_pushed_only_when_its_own_check_found_no_tag():
     assert steps.index(airflow) < steps.index(mcp)
     assert airflow["with"]["file"] == "images/airflow/Dockerfile"
     # Every other step runs under the implicit success(): a failed airflow build stops the job.
-    # An image's attestation runs exactly when its build ran, as it signs that build's digest.
-    conditional = (airflow, mcp, *attestations("images"))
     for step in steps:
         assert "continue-on-error" not in step, step
-        assert "if" not in step or step in conditional, step
+        assert "if" not in step or step in (airflow, mcp), step
 
 
 FAKE_DOCKER = """\
@@ -508,10 +519,25 @@ def run_exists_step(tmp_path, status, message):
     return result, output.read_text()
 
 
-def test_an_existing_tag_is_not_pushed_again(tmp_path):
-    result, output = run_exists_step(tmp_path, 0, "Name: " + AIRFLOW_REF)
+DIGEST = "sha256:" + "ab" * 32
+INSPECTED = (
+    f"Name:      {AIRFLOW_REF}\n"
+    "MediaType: application/vnd.oci.image.index.v1+json\n"
+    f"Digest:    {DIGEST}"
+)
+
+
+def test_an_existing_tag_is_not_pushed_again_and_hands_on_its_digest(tmp_path):
+    result, output = run_exists_step(tmp_path, 0, INSPECTED)
     assert result.returncode == 0, result.stderr
-    assert output == "exists=true\n"
+    assert output == f"exists=true\ndigest={DIGEST}\n"
+
+
+def test_an_existing_tag_whose_digest_cannot_be_read_stops_the_job(tmp_path):
+    result, output = run_exists_step(tmp_path, 0, "Name: " + AIRFLOW_REF)
+    assert result.returncode != 0
+    assert output == ""
+    assert "refused" in result.stderr
 
 
 def test_a_tag_the_registry_does_not_hold_is_pushed(tmp_path):
@@ -617,7 +643,7 @@ def test_verify_checks_both_images_with_the_published_cli():
 
 def test_verify_runs_only_after_the_images_job_succeeded():
     verify = JOBS["verify"]
-    assert set(verify["needs"]) == {"target", "packages", "images"}
+    assert set(verify["needs"]) == {"target", "packages", "images", "attest-images"}
     assert "if" not in verify
 
 
@@ -804,18 +830,30 @@ def test_the_wheels_are_attested_before_they_are_published():
     assert build < steps.index(attest) < publish
 
 
-def test_each_pushed_image_is_attested_by_the_digest_its_build_pushed():
+def test_the_images_job_hands_on_each_image_s_digest_built_or_found():
+    outputs = JOBS["images"]["outputs"]
+    airflow, mcp = build_pushes()
+    for build, check, name in ((airflow, "airflow_exists", "airflow"), (mcp, "mcp_exists", "mcp")):
+        assert outputs[f"{name}_digest"] == (
+            f"${{{{ steps.{build['id']}.outputs.digest || steps.{check}.outputs.digest }}}}"
+        )
+
+
+def test_every_image_is_attested_in_a_job_of_its_own_built_now_or_before():
     from vecten.stack.up import PUBLISHED_REGISTRY
 
-    builds = build_pushes()
-    attests = attestations("images")
-    assert len(attests) == len(builds) == 2
-    for build, attest, name in zip(builds, attests, ("vecten-airflow", "vecten-mcp"), strict=True):
-        steps = JOBS["images"]["steps"]
-        assert steps.index(attest) == steps.index(build) + 1
-        assert attest["if"] == build["if"]
+    job = JOBS["attest-images"]
+    assert job["needs"] == ["target", "images"]
+    assert job["if"] == JOBS["images"]["if"]
+    assert [s.get("uses") for s in job["steps"]] == ATTEST_JOB_ACTIONS
+    attests = attestations("attest-images")
+    for attest, name in zip(attests, ("airflow", "mcp"), strict=True):
+        # No `if`: a rerun attests an image an earlier attempt pushed, and attesting twice is
+        # harmless.
+        assert "if" not in attest
         assert attest["with"] == {
-            "subject-name": f"{PUBLISHED_REGISTRY}/{name}",
-            "subject-digest": f"${{{{ steps.{build['id']}.outputs.digest }}}}",
+            "subject-name": f"{PUBLISHED_REGISTRY}/vecten-{name}",
+            "subject-digest": f"${{{{ needs.images.outputs.{name}_digest }}}}",
             "push-to-registry": True,
+            "create-storage-record": False,
         }
