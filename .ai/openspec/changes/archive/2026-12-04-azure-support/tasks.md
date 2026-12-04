@@ -103,9 +103,5 @@ GitHub Actions workflows pinned to the release candidate.
 The Azure and Snowflake Terraform roots passed initialization and validation, and local
 dbt builds passed on Postgres and the Snowflake emulator.
 
-Both deployed runs are still due. The [live-check ledger](../../../../../scripts/live/ledger.toml)
-tracks `azure-postgres` and `azure-snowflake` separately. Their `v0.1.0` entries are
-placeholders for combinations never run through the release tooling. Follow [One combination, start to finish](../../../../../docs/releasing.md#one-combination-start-to-finish)
-for each deployed run. On `azure-postgres`, also complete the
-[Azure restore rehearsal](../../../../../docs/releasing.md#azure-restore-rehearsal).
-[Finish](../../../../../docs/releasing.md#finish) gives the conditions for updating the ledger.
+The [outstanding Azure live checks](live-checks.md) cover both deployed runs and the restore
+rehearsal.
