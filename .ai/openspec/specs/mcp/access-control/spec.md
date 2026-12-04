@@ -17,6 +17,17 @@ Groups SHALL be the unit of authorization. Each group MUST map to exactly one wa
 - **WHEN** an admin removes a person from a group
 - **THEN** the group's warehouse role is revoked from the person's warehouse user
 
+### Requirement: Group roles in a shared Snowflake account
+With a shared Snowflake account a group's warehouse role SHALL be the group's role name followed by the environment's suffix, created and owned by the environment's `provisioner`, and the default group SHALL map to the environment's `analyst` role. The state database SHALL keep the names without the suffix, and the server SHALL append the suffix whenever it names a Snowflake role or user. A grant SHALL never target a role of another environment.
+
+#### Scenario: Same group in two environments
+- **WHEN** an admin creates the group `finance` in `dev` and in `prod` of a project whose environments share an account
+- **THEN** the roles `FINANCE_ACME_DEV` and `FINANCE_ACME_PROD` exist, and a member of `dev`'s `finance` reads nothing in `ACME_PROD`
+
+#### Scenario: Default group
+- **WHEN** a person is provisioned in `dev` with a shared account and no group assigned
+- **THEN** the person's Snowflake user holds `ANALYST_ACME_DEV`, and `mcp_state` records the default group's role as `analyst`
+
 ### Requirement: Default group maps to the analyst role
 The deployment's default group SHALL map to the `analyst` warehouse role, which the bootstrap creates in a full deployment and the admin's printed script creates over an existing warehouse. Further groups SHALL map to roles the `provisioner` creates, named after the group unless the admin names the role when creating the group. A role name SHALL pass the same identifier checks as a group name and MUST NOT start with `admin_`, `svc_`, `pg_` or `p_`. When a role of the chosen name already exists, creation SHALL be refused naming both ways out: another role name, or binding the existing role.
 
