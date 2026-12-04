@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -143,6 +144,14 @@ def test_clients_verify_postgres(server, trusted, monkeypatch):
         assert re.search(TLS_REFUSAL, result.stdout + result.stderr)
 
 
+class FixtureSecrets(apply.Backend):
+    def read_reference(self, reference):
+        return '{"username":"mcp_state","password":"fixture"}'
+
+    def read_secret(self, name):
+        return "fixture"
+
+
 def test_shipped_setup_and_airflow_use_the_mounted_ca(server, tmp_path, monkeypatch):
     project, container, spec = server
     assert spec.tls
@@ -164,14 +173,7 @@ def test_shipped_setup_and_airflow_use_the_mounted_ca(server, tmp_path, monkeypa
         tar.extractall(release, filter="data")
     host = apply.load_host(release)
 
-    class TestBackend(apply.Backend):
-        def read_reference(self, reference):
-            return '{"username":"mcp_state","password":"fixture"}'
-
-        def read_secret(self, name):
-            return "fixture"
-
-    backend = TestBackend()
+    backend = FixtureSecrets()
     network = f"container:{container}"
 
     def run_setup(args, *, env):
@@ -211,3 +213,57 @@ def test_shipped_setup_and_airflow_use_the_mounted_ca(server, tmp_path, monkeypa
         apply.run_setup(host, outputs, run_setup, backend)
     refused = subprocess.run(args, capture_output=True, text=True)
     assert refused.returncode != 0 and "certificate verify failed" in refused.stderr
+
+
+def test_azure_dumps_verify_the_server_using_the_current_release(server, tmp_path, monkeypatch):
+    _, container, spec = server
+    assert spec.tls
+    project = render_aws(tmp_path / "azure", cloud="azure")
+    outputs = minimal_outputs()
+    outputs["postgres"]["state"].update(host="localhost", databases=["mcp_state"])
+    monkeypatch.setattr(bundle.certifi, "where", lambda: spec.tls.sslrootcert)
+    archive = bundle.build_host_bundle(
+        project,
+        load_config(project),
+        "prod",
+        EnvironmentOutputs.model_validate(outputs),
+        "main",
+        COMMIT,
+        tmp_path,
+        metadata=({}, {}),
+    )
+    release = tmp_path / COMMIT
+    with tarfile.open(archive) as tar:
+        tar.extractall(release, filter="data")
+    (tmp_path / "current").symlink_to(release)
+    monkeypatch.setattr(apply, "backend_for", lambda *_: FixtureSecrets())
+    sent = []
+
+    def upload(method, url, headers, body):
+        sent.append((url, body))
+        return 201, b""
+
+    monkeypatch.setattr(apply, "_module_http", upload)
+    popen = subprocess.Popen
+
+    def on_database_network(args, **kwargs):
+        # The client's localhost is the server container on both Linux and Docker Desktop.
+        args[args.index("--network") + 1] = f"container:{container}"
+        return popen(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", on_database_network)
+    names = ("state-mcp_state.dump", "state-roles.sql")
+    urls = {name: f"https://backup.test/backups/{name}?sig=test" for name in names}
+    monkeypatch.setenv("VECTEN_DUMP_URLS", json.dumps(urls))
+    apply.dump_current(tmp_path, subprocess.run)
+    for name, signature in zip(names, (b"PGDMP", b"CREATE ROLE"), strict=True):
+        assert any(name in url and signature in body for url, body in sent)
+        assert any(name in url and "comp=blocklist" in url for url, _ in sent)
+
+    (release / apply.SHIP_DIR / "postgres-ca/state.pem").write_bytes(bundle.RDS_ROOTS.read_bytes())
+    for name in names:
+        sent.clear()
+        monkeypatch.setenv("VECTEN_DUMP_URLS", json.dumps({name: urls[name]}))
+        with pytest.raises(apply.AgentError, match="pg_dump.*failed"):
+            apply.dump_current(tmp_path, subprocess.run)
+        assert not any("comp=blocklist" in url for url, _ in sent)

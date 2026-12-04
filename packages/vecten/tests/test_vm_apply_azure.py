@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
@@ -12,6 +13,7 @@ BLOB_ROOT = "https://stexample0001.blob.core.windows.net/env/"
 IMDS = "http://169.254.169.254/metadata/identity/oauth2/token"
 BACKUPS_ROOT = "https://stbackups0001.blob.core.windows.net/backups/"
 SAS = "sv=2023-11-03&sr=d&sp=cw&sig=SIGNATURE"
+SHIP_DIR = Path("/opt/vecten/releases/test/.vecten/ship")
 DUMP_URL = f"{BACKUPS_ROOT}acme/prod/20261130T120000Z/?{SAS}"
 
 
@@ -274,7 +276,8 @@ with open("LOG_PATH", "a") as log:
     password = "set" if os.environ.get("PGPASSWORD") else "unset"
     seen = sorted(k for k in os.environ if k.startswith("VECTEN"))
     user = os.environ.get("PGUSER", "")
-    fields = [" ".join(args), "user=" + user, "password=" + password]
+    tls = os.environ["PGSSLMODE"] + " " + os.environ["PGSSLROOTCERT"]
+    fields = [" ".join(args), tls, "user=" + user, "password=" + password]
     log.write(" ".join(fields) + " vecten_env=" + ",".join(seen) + "\\n")
 db = args[args.index("-d") + 1] if "-d" in args else "roles-" + args[args.index("-h") + 1][:20]
 if db == "broken" or (db.startswith("roles-") and "broken" in db):
@@ -331,7 +334,7 @@ def masters(fake):
 
 def dump(agent, fake, urls=None, outputs=None):
     return agent.dump(
-        outputs or DUMP_OUTPUTS, urls or dump_urls(), backend(agent, fake), "postgres:17"
+        outputs or DUMP_OUTPUTS, urls or dump_urls(), backend(agent, fake), "postgres:17", SHIP_DIR
     )
 
 
@@ -356,11 +359,13 @@ def test_pg_dump_runs_from_the_pinned_image_with_the_credential_in_its_environme
     dump(agent, fake)
     first = pg_dump.read_text().splitlines()[0]
     assert first.startswith(
-        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE "
+        f"run --rm --network host -v {SHIP_DIR}:/sql:ro -e PGUSER -e PGPASSWORD -e PGSSLMODE "
         "-e PGSSLROOTCERT postgres:17 pg_dump -Fc "
         "-h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -d airflow"
     )
     assert "user=vecten_admin password=set vecten_env=" in first
+    assert "verify-full /sql/postgres-ca/state.pem" in first
+    assert "verify-full /sql/postgres-ca/warehouse.pem" in pg_dump.read_text().splitlines()[-1]
     assert first.endswith("vecten_env=")
     assert "state-pw" not in pg_dump.read_text()
 
@@ -379,7 +384,7 @@ def test_a_url_for_a_database_the_outputs_lack_is_refused(agent, fake, pg_dump, 
 
 def test_nothing_to_dump_is_refused(agent, fake, pg_dump, masters):
     with pytest.raises(agent.AgentError) as exc:
-        agent.dump(DUMP_OUTPUTS, {}, backend(agent, fake), "postgres:17")
+        agent.dump(DUMP_OUTPUTS, {}, backend(agent, fake), "postgres:17", SHIP_DIR)
     assert "VECTEN_DUMP_URLS" in str(exc.value)
 
 
@@ -408,11 +413,12 @@ def test_each_instances_roles_go_to_a_blob_of_their_own(agent, fake, pg_dump, ma
     assert f"backups/{STAMP}state-roles.sql 350" in lines
     [roles] = [ln for ln in pg_dump.read_text().splitlines() if "pg_dumpall" in ln]
     assert roles.startswith(
-        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE "
+        f"run --rm --network host -v {SHIP_DIR}:/sql:ro -e PGUSER -e PGPASSWORD -e PGSSLMODE "
         "-e PGSSLROOTCERT postgres:17 pg_dumpall "
         "--roles-only --no-role-passwords "
         "-h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -l postgres"
     )
+    assert "verify-full /sql/postgres-ca/state.pem" in roles
     assert "user=vecten_admin password=set vecten_env=" in roles
 
 

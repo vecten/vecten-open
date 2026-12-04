@@ -86,8 +86,9 @@ the estimate the project ships with, not a quote.
 ## Operating it
 
 PostgreSQL clients verify the Azure Database for PostgreSQL Flexible Server hostname using
-public root certificates. Vecten includes the roots in each host release. The Azure backup
-client uses the public roots in its PostgreSQL image.
+public root certificates. Vecten includes these roots in each host release. When backing
+up an Azure-managed database, the VM agent mounts the same roots read-only for both
+`pg_dump` (database contents) and `pg_dumpall` (roles).
 
 [Operating a running platform](operations.md) covers shipping, issues and rollback; the
 [admin panel](admin-panel.md) covers usage analytics; the rendered project's `docs/runbook.md`

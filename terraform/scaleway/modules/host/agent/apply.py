@@ -1334,6 +1334,7 @@ def dump(
     urls: dict[str, str],
     backend: Backend,
     image: str,
+    ship_dir: Path,
     http_send: Http | None = None,
 ) -> list[str]:
     """Stream `pg_dump -Fc` of each database `urls` names into its blob, and for a
@@ -1379,7 +1380,7 @@ def dump(
             "PGUSER": user,
             "PGPASSWORD": password,
             "PGSSLMODE": "verify-full",
-            "PGSSLROOTCERT": "system",
+            "PGSSLROOTCERT": f"/sql/postgres-ca/{key}.pem",
         }
         args = [
             DOCKER,
@@ -1387,6 +1388,8 @@ def dump(
             "--rm",
             "--network",
             "host",
+            "-v",
+            f"{ship_dir}:/sql:ro",
             *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE", "-e", "PGSSLROOTCERT"),
             image,
             *(
@@ -1435,7 +1438,7 @@ def dump_current(releases: Path, run: Run) -> list[str]:
     release = (releases / "current").resolve()
     host = load_host(release)
     outputs = load_outputs(release, host["env"])
-    return dump(outputs, urls, backend_for(host, run), host["postgres_image"])
+    return dump(outputs, urls, backend_for(host, run), host["postgres_image"], release / SHIP_DIR)
 
 
 def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = None) -> None:
