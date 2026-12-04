@@ -17,7 +17,7 @@ Every rendered project SHALL contain `docs/schema-convention.md` stating the con
 
 ### Requirement: Schema names
 
-Models SHALL land in schemas named `raw_<source>`, `staging`, `snapshots`, `core` and `marts`, or in the schemas of a restricted area declared in `vecten.toml`, `core_<area>` and `marts_<area>`, where `<area>` matches `[a-z][a-z0-9]*`. These names SHALL be the same on Postgres and Snowflake, independent of the profile's target schema.
+Models SHALL land in schemas named `raw_<source>`, `staging`, `snapshots`, `core` and `marts`, or in the schemas of a restricted area declared in `vecten.toml`, `core_<area>` and `marts_<area>`, plus `staging_<area>` and `snapshots_<area>` for an area with restricted source layers enabled, where `<area>` matches `[a-z][a-z0-9]*`. These names SHALL be the same on Postgres and Snowflake, independent of the profile's target schema.
 
 #### Scenario: Schema names on Postgres
 

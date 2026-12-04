@@ -993,11 +993,11 @@ command; type it again in that form.
 
    The wrapper takes bare names only, so the CLI of `<cli>` runs through `uv`, which puts
    `<cli>/bin` first on the command's `PATH`. A step that needs `--stdin-file` adds it beside
-   `--cwd`. Every such command goes through the wrapper, even one that needs no credential, so
-   that a `vecten login` session and the commands that use it share the wrapper's home. A
-   `vecten` command that runs in the checkout is written `.venv/bin/vecten …` and needs no
-   wrapper. The form was tried outside the wrapper only (not yet tried against a live
-   account).
+   `--cwd`. Use the wrapper for this shorthand so that a `vecten login` session and the
+   commands that use it share the wrapper's home. Steps that need the laptop's Docker
+   socket give the full command to run outside the wrapper. A `vecten` command that runs
+   in the checkout is written `.venv/bin/vecten …` and needs no wrapper. The form was tried
+   outside the wrapper only (not yet tried against a live account).
 5. `docker` and `ssh` are not allowed in the wrapper: local Docker work, such as
    `.venv/bin/vecten dev check-images`, needs no credential and runs without it, and so does
    `ssh` (see [A shell on a host](#a-shell-on-a-host)).
@@ -1458,7 +1458,44 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     An item this list does not name is a gap in this page: record it, answer it from what its
     own text says if that is a fact you have, and otherwise put it in the sign-in sitting.
 11. **One pipeline run.** The `placeholder` source never syncs, so trigger `dbt_build` by
-    hand. On AWS, through SSM ([A shell on a host](#a-shell-on-a-host)), on the platform host:
+    hand on the deployed host using the cloud instructions below.
+
+    **Postgres laptop substitute.** Use the following commands only when the maintainer
+    has narrowed a Postgres combination to the laptop. They replace the deployed trigger.
+    Start the generated project with the CLI under test outside the live wrapper, which
+    blocks the Docker socket. On the upgrade run, step 12 switches to the candidate.
+
+    ```sh
+    cd <project> && VECTEN_IMAGE_REGISTRY=ghcr.io/vecten <cli>/bin/vecten up --json
+    ```
+
+    New local DAGs start paused. In the generated project’s scheduler, list the DAGs until
+    `dbt_build` appears. Then unpause it, trigger it and note the run ID.
+
+    ```sh
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags list
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags unpause dbt_build
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags trigger dbt_build
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags list-runs dbt_build
+    ```
+
+    Repeat the last command until that run reaches `success`. If it fails, record the
+    failure in the [results file](#the-results-file).
+
+    If the maintainer narrows a Snowflake combination to the laptop, check Airflow and run
+    `<cli>/bin/vecten dbt-build-local --json` from `<project>` to build on the emulator.
+    The local Snowflake stack has no warehouse for the `dbt_build` DAG.
+
+    **Deployed trigger.** On AWS, run this on the platform host through SSM
+    ([A shell on a host](#a-shell-on-a-host)):
 
     ```sh
     sudo docker exec $(sudo docker ps --filter name=scheduler --format {{.Names}} | head -1) \
@@ -2016,13 +2053,40 @@ Only once no decision is open and the maintainer has merged the fixes and the ti
    `## [<version>] - <YYYY-MM-DD>` below it, leaving `## [Unreleased]` empty, and update the
    compare links at its foot: `[Unreleased]` compares `v<version>...HEAD`, and a new
    `[<version>]` line compares `v<previous>...v<version>`.
-3. Bump the version and confirm the lock:
+3. Before bumping the version, check that the platform and MCP deployment bundles match
+   their expected SHA-256 hashes. From the repository root, keep the archives under
+   `.claude/bundle-check-<version>/` so they can be compared after the bump. Confirm the
+   test passes.
+
+   ```sh
+   mkdir -p .claude/bundle-check-<version>
+   .venv/bin/pytest -vv --basetemp=.claude/bundle-check-<version>/before \
+     packages/vecten/tests/test_git_ship.py -k ships_the_bytes_it_shipped_before_them
+   ```
+
+   Bump the version and confirm the lock:
 
    ```sh
    ~/vecten-live-tools/scripts/live/live run --github upstream -- \
      uv run vecten dev bump-version <version>
    ~/vecten-live-tools/scripts/live/live run --github upstream -- uv sync --locked --all-packages
    ```
+
+   From the repository root, run the same check against the bumped version.
+
+   ```sh
+   .venv/bin/pytest -vv --basetemp=.claude/bundle-check-<version>/after \
+     packages/vecten/tests/test_git_ship.py -k ships_the_bytes_it_shipped_before_them
+   ```
+
+   If the hashes changed, the `before` and `after` directories each hold the test's
+   archives under `*/out/`. For each changed bundle (`platform` or `mcp`), extract its
+   before and after archives into separate directories and run `diff -ru` on their contents.
+   Use the working-tree diff from `bump-version` to account for each archive change, such as
+   an image tag moving to the release version. Investigate any unexplained difference before
+   updating a hash. For each accounted-for change, copy the new hash from `found` in the
+   assertion output into that bundle’s `UNCHANGED_BUNDLES` entry. Rerun the test and include
+   the updated hashes in the release commit.
 
 4. Stage the changed tracked files, commit, push and open the pull request:
 

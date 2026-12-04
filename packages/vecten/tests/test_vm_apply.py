@@ -813,19 +813,18 @@ def mode(path):
 
 def test_write_run_files_formats_and_modes(agent, tmp_path):
     host = {"components": ["platform"]}
-    env = {"AIRFLOW_ADMIN_PASSWORD": "adm1n", "AIRFLOW_BASIC_AUTH_PASSWORD": "b4sic"}
+    env = {"AIRFLOW_ADMIN_PASSWORD": "adm1n"}
     run_dir = tmp_path / "run" / "vecten"
     agent.write_run_files(host, env, run_dir)
     assert mode(run_dir) == 0o700
     passwords = run_dir / "airflow_passwords.json"
     assert json.loads(passwords.read_text()) == {"admin": "adm1n"}
-    digest = base64.b64encode(hashlib.sha1(b"b4sic").digest()).decode()
-    assert (run_dir / "htpasswd").read_text() == f"admin:{{SHA}}{digest}\n"
-    assert mode(passwords) == 0o600 and mode(run_dir / "htpasswd") == 0o600
+    assert mode(passwords) == 0o600
+    assert not (run_dir / "htpasswd").exists()
 
 
 def test_viewer_password_tracks_the_declared_account_and_secret(agent, tmp_path):
-    env = {"AIRFLOW_ADMIN_PASSWORD": "a", "AIRFLOW_BASIC_AUTH_PASSWORD": "b", "BOT_PASSWORD": "c"}
+    env = {"AIRFLOW_ADMIN_PASSWORD": "a", "BOT_PASSWORD": "c"}
     host = {"components": ["platform"], "airflow_api_accounts": {"monitor": "BOT_PASSWORD"}}
     target = tmp_path / "run"
     agent.write_run_files(host, env, target)
@@ -844,29 +843,31 @@ def test_write_run_files_replaces_a_directory_docker_created(agent, tmp_path):
     run_dir = tmp_path / "run" / "vecten"
     (run_dir / "airflow_passwords.json").mkdir(parents=True)
     (run_dir / "htpasswd").mkdir()
-    env = {"AIRFLOW_ADMIN_PASSWORD": "a", "AIRFLOW_BASIC_AUTH_PASSWORD": "b"}
+    env = {"AIRFLOW_ADMIN_PASSWORD": "a"}
     agent.write_run_files({"components": ["platform"]}, env, run_dir)
     assert (run_dir / "airflow_passwords.json").is_file()
-    assert (run_dir / "htpasswd").is_file()
+    assert not (run_dir / "htpasswd").exists()
 
 
 def test_write_run_files_keeps_the_inode_a_bind_mount_holds(agent, tmp_path):
     run_dir = tmp_path / "run" / "vecten"
-    env = {"AIRFLOW_ADMIN_PASSWORD": "a", "AIRFLOW_BASIC_AUTH_PASSWORD": "b"}
+    env = {"AIRFLOW_ADMIN_PASSWORD": "a"}
     agent.write_run_files({"components": ["platform"]}, env, run_dir)
-    inode = os.stat(run_dir / "htpasswd").st_ino
-    env["AIRFLOW_BASIC_AUTH_PASSWORD"] = "rotated"
+    passwords = run_dir / "airflow_passwords.json"
+    inode = passwords.stat().st_ino
+    env["AIRFLOW_ADMIN_PASSWORD"] = "rotated"
     agent.write_run_files({"components": ["platform"]}, env, run_dir)
-    assert os.stat(run_dir / "htpasswd").st_ino == inode
+    assert passwords.stat().st_ino == inode
+    assert json.loads(passwords.read_text()) == {"admin": "rotated"}
 
 
 def test_run_files_go_to_the_container_users_when_root(agent, tmp_path, monkeypatch):
     owners = {}
     monkeypatch.setattr(agent.os, "geteuid", lambda: 0)
     monkeypatch.setattr(agent.os, "chown", lambda p, u, g: owners.__setitem__(Path(p).name, (u, g)))
-    env = {"AIRFLOW_ADMIN_PASSWORD": "a", "AIRFLOW_BASIC_AUTH_PASSWORD": "b"}
+    env = {"AIRFLOW_ADMIN_PASSWORD": "a"}
     agent.write_run_files({"components": ["platform"]}, env, tmp_path / "run")
-    assert owners == {"airflow_passwords.json": (50000, 0), "htpasswd": (101, 101)}
+    assert owners == {"airflow_passwords.json": (50000, 0)}
 
 
 def test_mcp_only_host_writes_no_airflow_files(agent, tmp_path):
@@ -969,7 +970,10 @@ def test_rollback_restores_previous(agent, tmp_path):
     first = stage(releases, out, "platform", commit="c1")
     run = FakeRun(store=seeded(out))
     ship(agent, first, run, tmp_path)
+    legacy = agent.RUN_DIR / "htpasswd"
+    legacy.write_text("obsolete")
     ship(agent, stage(releases, out, "platform", commit="c2"), run, tmp_path)
+    assert not legacy.exists()
     run.calls.clear()
     agent.rollback(releases, run)
     assert os.readlink(releases / "current") == str(first.resolve())
@@ -978,7 +982,8 @@ def test_rollback_restores_previous(agent, tmp_path):
     assert str(first.resolve() / ".vecten" / "stack") in up["args"]
     assert "--force-recreate" in up["args"]
     assert up["env"]["VECTEN_BUNDLE_COMMIT"] == "c1"
-    assert (agent.RUN_DIR / "htpasswd").is_file()
+    assert (agent.RUN_DIR / "airflow_passwords.json").is_file()
+    assert not (agent.RUN_DIR / "htpasswd").exists()
 
 
 def test_rollback_without_previous_fails(agent, tmp_path):
@@ -1004,7 +1009,7 @@ def test_boot_rebuilds_run_files_from_current_release(agent, tmp_path):
     run = FakeRun(store=seeded(out))
     agent.boot(releases, run)
     assert mode(run_dir / "airflow_passwords.json") == 0o600
-    assert mode(run_dir / "htpasswd") == 0o600
+    assert not (run_dir / "htpasswd").exists()
     assert json.loads((run_dir / "airflow_passwords.json").read_text()) == {
         "admin": "value-of-AIRFLOW_ADMIN_PASSWORD"
     }
@@ -1338,7 +1343,8 @@ def test_compose_up_failing_after_the_swap_rolls_back_to_the_previous_release(ag
     assert str(first.resolve() / ".vecten" / "stack") in restored["args"]
     assert "--force-recreate" in restored["args"]
     assert restored["env"]["VECTEN_BUNDLE_COMMIT"] == "c1"
-    assert (agent.RUN_DIR / "htpasswd").is_file()
+    assert (agent.RUN_DIR / "airflow_passwords.json").is_file()
+    assert not (agent.RUN_DIR / "htpasswd").exists()
     assert nginx_starts(fake) == [["docker", "start", "ngx1"]]
 
 

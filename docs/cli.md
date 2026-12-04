@@ -58,7 +58,9 @@ Identity commands are described in the [MCP identity guide](mcp-identity.md):
 `vecten group add` (with `--role` to name the group's warehouse role), `vecten group list`,
 `vecten group delete`, `vecten group add-member`, and `vecten group remove-member` manage
 groups and membership; `vecten group bind` and `vecten group unbind` bind a role the warehouse
-already has to a group. `vecten service add`,
+already has to a group. To add a person by email, run
+`vecten group add-member sales grace@example.com --env prod`. Both membership commands
+also accept a principal ID. `vecten service add`,
 `vecten service list`, `vecten service disable`, and `vecten service delete` manage services.
 `vecten mcp provisioner-script` prints administrator-run setup SQL, and
 `vecten mcp introspect` drafts a semantic model from catalog metadata.

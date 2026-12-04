@@ -200,7 +200,6 @@ _KEY_PART = re.compile(r"[A-Za-z0-9-]{1,128}")
 _UTC = datetime.timezone(datetime.timedelta(0))
 
 AIRFLOW_ADMIN_USER = "admin"
-AIRFLOW_BASIC_AUTH_USER = "admin"
 AIRFLOW_APP_SECRETS = (
     "AIRFLOW_FERNET_KEY",
     "AIRFLOW_API_SECRET_KEY",
@@ -208,10 +207,8 @@ AIRFLOW_APP_SECRETS = (
     "AIRFLOW_ADMIN_PASSWORD",
     "AIRFLOW_BASIC_AUTH_PASSWORD",
 )
-# The official images run Airflow as uid 50000 (gid 0) and the NGINX workers as uid 101; a
-# 0600 file is readable in the container only when it belongs to that user.
+# Airflow runs as uid 50000 (gid 0) and must be able to read its mode-0600 passwords file.
 AIRFLOW_UID, AIRFLOW_GID = 50000, 0
-NGINX_UID, NGINX_GID = 101, 101
 
 # The setup SQL reads these names through \getenv; the store holds the cloud names.
 SETUP_PASSWORDS = {
@@ -1628,6 +1625,12 @@ def write_run_files(
         run_dir.unlink()
     run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     run_dir.chmod(0o700)
+    legacy = run_dir / "htpasswd"
+    # Docker can leave an empty directory in place of a missing bind-mount source.
+    if legacy.is_dir() and not legacy.is_symlink():
+        legacy.rmdir()
+    else:
+        legacy.unlink(missing_ok=True)
     if "platform" not in host["components"]:
         return ""
     users = {AIRFLOW_ADMIN_USER: env["AIRFLOW_ADMIN_PASSWORD"]}
@@ -1643,9 +1646,6 @@ def write_run_files(
         users[name] = env[secret]
     passwords = json.dumps(users)
     _write_private(run_dir / "airflow_passwords.json", passwords, (AIRFLOW_UID, AIRFLOW_GID))
-    digest = hashlib.sha1(env["AIRFLOW_BASIC_AUTH_PASSWORD"].encode("utf-8")).digest()
-    line = f"{AIRFLOW_BASIC_AUTH_USER}:{{SHA}}{base64.b64encode(digest).decode()}\n"
-    _write_private(run_dir / "htpasswd", line, (NGINX_UID, NGINX_GID))
     return "".join(f",{name}:viewer" for name in sorted(users) if name != AIRFLOW_ADMIN_USER)
 
 
