@@ -1457,7 +1457,13 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     An item this list does not name is a gap in this page: record it, answer it from what its
     own text says if that is a fact you have, and otherwise put it in the sign-in sitting.
 11. **One pipeline run.** The `placeholder` source never syncs, so trigger `dbt_build` by
-    hand. On AWS, through SSM ([A shell on a host](#a-shell-on-a-host)), on the platform host:
+    hand. When running this check on the laptop, start the stack with `vecten up` from the
+    generated project's root. Once `dbt_build` appears in the
+    [local Airflow UI](orchestration.md#reading-airflow-on-the-laptop), unpause that DAG,
+    then trigger it and wait for the run to show `success`. New local DAGs
+    start paused, so a run triggered while paused stays queued.
+
+    On AWS, through SSM ([A shell on a host](#a-shell-on-a-host)), on the platform host:
 
     ```sh
     sudo docker exec $(sudo docker ps --filter name=scheduler --format {{.Names}} | head -1) \
@@ -2015,13 +2021,31 @@ Only once no decision is open and the maintainer has merged the fixes and the ti
    `## [<version>] - <YYYY-MM-DD>` below it, leaving `## [Unreleased]` empty, and update the
    compare links at its foot: `[Unreleased]` compares `v<version>...HEAD`, and a new
    `[<version>]` line compares `v<previous>...v<version>`.
-3. Bump the version and confirm the lock:
+3. Before bumping the version, check that the platform and MCP deployment bundles match
+   their expected SHA-256 hashes. From the repository root, save the test output in a fresh
+   directory so you can compare the bundles after the bump. Confirm the test passes.
+
+   ```sh
+   bundle_check_dir=$(mktemp -d)
+   .venv/bin/pytest -vv --basetemp="$bundle_check_dir/before" packages/vecten/tests/test_git_ship.py \
+     -k ships_the_bytes_it_shipped_before_them
+   ```
+
+   Bump the version and confirm the lock:
 
    ```sh
    ~/vecten-live-tools/scripts/live/live run --github upstream -- \
      uv run vecten dev bump-version <version>
    ~/vecten-live-tools/scripts/live/live run --github upstream -- uv sync --locked --all-packages
    ```
+
+   In the same shell, rerun the test with `--basetemp="$bundle_check_dir/after"`. If the
+   hashes changed, the `before` and `after` directories each hold the test's
+   archives under `*/out/`. For each changed bundle (`platform` or `mcp`), extract its
+   before and after archives into separate directories and run `diff -ru` on their contents.
+   Once the differences match the intended release changes, copy the new hash for that
+   bundle from `found` in the assertion output into the matching `UNCHANGED_BUNDLES` entry in
+   that test file. Rerun the test and include the updated hashes in the release commit.
 
 4. Stage the changed tracked files, commit, push and open the pull request:
 
