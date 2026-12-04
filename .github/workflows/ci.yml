@@ -26,6 +26,12 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check
+      # codex-review is the one workflow that holds a secret on events a stranger's pull request
+      # can cause, so a finding in it must fail CI.
+      - name: audit the codex-review workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run zizmor .github/workflows/codex-review.yml
       - name: lint comments introduced by this change
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
