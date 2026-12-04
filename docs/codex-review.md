@@ -39,7 +39,7 @@ release branch.
   file writes and no network.
 - **The job that writes to the pull request never sees the key.** The review job has
   `contents: read` and `pull-requests: read`; a second job, without the key, posts the comment.
-- **Size and time limits.** A diff over `CODEX_REVIEW_MAX_DIFF_LINES` fails the run before the
+- **Size and time limits.** A diff over `CODEX_REVIEW_MAX_DIFF_BYTES` fails the run before the
   model is called, and the review job stops after 15 minutes.
 - **Limits on the OpenAI project** (budget, model allowlist, rate limits) bound the cost
   whatever else goes wrong.
@@ -69,7 +69,7 @@ An administrator of `vecten/vecten-open` and of the OpenAI organisation does thi
        gh variable set CODEX_REVIEW_USERS --repo vecten/vecten-open --body '["login-one","login-two"]'
        gh variable set CODEX_REVIEW_MODEL --repo vecten/vecten-open --body '<model>'
        gh variable set CODEX_REVIEW_EFFORT --repo vecten/vecten-open --body 'medium'
-       gh variable set CODEX_REVIEW_MAX_DIFF_LINES --repo vecten/vecten-open --body '3000'
+       gh variable set CODEX_REVIEW_MAX_DIFF_BYTES --repo vecten/vecten-open --body '200000'
 
    `CODEX_REVIEW_USERS` is a JSON array of GitHub logins. Choose the model from the ones the
    OpenAI project can use. Confirm: `gh variable list --repo vecten/vecten-open`.

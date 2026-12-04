@@ -33,3 +33,11 @@ def test_a_missing_api_key_fails_the_settings_check_without_the_key_in_the_step(
     assert step["env"]["HAS_OPENAI_API_KEY"] == "${{ secrets.OPENAI_API_KEY != '' }}"
     assert "OPENAI_API_KEY" in step["run"]
     assert not any("secrets." in value and "!=" not in value for value in step["env"].values())
+
+
+def test_the_size_limit_counts_bytes():
+    assert "CODEX_REVIEW_MAX_DIFF_LINES" not in yaml.safe_dump(WORKFLOW)
+    assert REVIEW["env"]["CODEX_REVIEW_MAX_DIFF_BYTES"] == "${{ vars.CODEX_REVIEW_MAX_DIFF_BYTES }}"
+    run = _step("Fetch the diff")["run"]
+    assert "wc -c" in run
+    assert "wc -l" not in run

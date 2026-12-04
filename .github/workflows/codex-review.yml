@@ -47,7 +47,7 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
       CODEX_REVIEW_MODEL: ${{ vars.CODEX_REVIEW_MODEL }}
       CODEX_REVIEW_EFFORT: ${{ vars.CODEX_REVIEW_EFFORT }}
-      CODEX_REVIEW_MAX_DIFF_LINES: ${{ vars.CODEX_REVIEW_MAX_DIFF_LINES }}
+      CODEX_REVIEW_MAX_DIFF_BYTES: ${{ vars.CODEX_REVIEW_MAX_DIFF_BYTES }}
     steps:
       - name: the review settings are configured
         env:
@@ -58,7 +58,7 @@ jobs:
           [[ "$HAS_OPENAI_API_KEY" == true ]] || missing+=(OPENAI_API_KEY)
           [[ -n "$CODEX_REVIEW_MODEL" ]] || missing+=(CODEX_REVIEW_MODEL)
           [[ -n "$CODEX_REVIEW_EFFORT" ]] || missing+=(CODEX_REVIEW_EFFORT)
-          [[ "$CODEX_REVIEW_MAX_DIFF_LINES" =~ ^[1-9][0-9]*$ ]] || missing+=(CODEX_REVIEW_MAX_DIFF_LINES)
+          [[ "$CODEX_REVIEW_MAX_DIFF_BYTES" =~ ^[1-9][0-9]*$ ]] || missing+=(CODEX_REVIEW_MAX_DIFF_BYTES)
           if (( ${#missing[@]} )); then
             echo "::error::Set the repository secret or variables ${missing[*]} (docs/codex-review.md)."
             exit 1
@@ -81,12 +81,14 @@ jobs:
         run: |
           mkdir -p .codex-review
           gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > .codex-review/pr.diff
-          lines=$(wc -l < .codex-review/pr.diff)
-          if (( lines > CODEX_REVIEW_MAX_DIFF_LINES )); then
-            echo "::error::The diff of #$PR_NUMBER has $lines lines, over CODEX_REVIEW_MAX_DIFF_LINES ($CODEX_REVIEW_MAX_DIFF_LINES)."
+          # Bytes, not lines: the model's cost follows the tokens, and a few very long lines can
+          # hold as many as thousands of short ones.
+          bytes=$(wc -c < .codex-review/pr.diff)
+          if (( bytes > CODEX_REVIEW_MAX_DIFF_BYTES )); then
+            echo "::error::The diff of #$PR_NUMBER has $bytes bytes, over CODEX_REVIEW_MAX_DIFF_BYTES ($CODEX_REVIEW_MAX_DIFF_BYTES)."
             exit 1
           fi
-          echo "Diff of #$PR_NUMBER: $lines lines."
+          echo "Diff of #$PR_NUMBER: $bytes bytes."
       # The action's security notes ask for it to be the job's last step: drop-sudo changes the
       # runner, and nothing after it should rely on that host.
       - name: Run Codex
