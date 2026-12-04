@@ -26,3 +26,10 @@ def test_the_job_token_reaches_only_the_steps_that_call_gh():
         "Fetch the diff and hold it to the size limit",
     ]
     assert all("gh " in _step(name)["run"] for name in with_token)
+
+
+def test_a_missing_api_key_fails_the_settings_check_without_the_key_in_the_step():
+    step = _step("the review settings are configured")
+    assert step["env"]["HAS_OPENAI_API_KEY"] == "${{ secrets.OPENAI_API_KEY != '' }}"
+    assert "OPENAI_API_KEY" in step["run"]
+    assert not any("secrets." in value and "!=" not in value for value in step["env"].values())

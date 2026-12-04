@@ -50,13 +50,17 @@ jobs:
       CODEX_REVIEW_MAX_DIFF_LINES: ${{ vars.CODEX_REVIEW_MAX_DIFF_LINES }}
     steps:
       - name: the review settings are configured
+        env:
+          # Only whether the secret is set: the key itself never enters this step.
+          HAS_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
         run: |
           missing=()
+          [[ "$HAS_OPENAI_API_KEY" == true ]] || missing+=(OPENAI_API_KEY)
           [[ -n "$CODEX_REVIEW_MODEL" ]] || missing+=(CODEX_REVIEW_MODEL)
           [[ -n "$CODEX_REVIEW_EFFORT" ]] || missing+=(CODEX_REVIEW_EFFORT)
           [[ "$CODEX_REVIEW_MAX_DIFF_LINES" =~ ^[1-9][0-9]*$ ]] || missing+=(CODEX_REVIEW_MAX_DIFF_LINES)
           if (( ${#missing[@]} )); then
-            echo "::error::Set the repository variables ${missing[*]} (docs/codex-review.md)."
+            echo "::error::Set the repository secret or variables ${missing[*]} (docs/codex-review.md)."
             exit 1
           fi
       - name: Resolve the pull request's base branch
