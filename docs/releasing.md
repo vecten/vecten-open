@@ -993,11 +993,11 @@ command; type it again in that form.
 
    The wrapper takes bare names only, so the CLI of `<cli>` runs through `uv`, which puts
    `<cli>/bin` first on the command's `PATH`. A step that needs `--stdin-file` adds it beside
-   `--cwd`. Every such command goes through the wrapper, even one that needs no credential, so
-   that a `vecten login` session and the commands that use it share the wrapper's home. A
-   `vecten` command that runs in the checkout is written `.venv/bin/vecten …` and needs no
-   wrapper. The form was tried outside the wrapper only (not yet tried against a live
-   account).
+   `--cwd`. Use the wrapper for this shorthand so that a `vecten login` session and the
+   commands that use it share the wrapper's home. Steps that need the laptop's Docker
+   socket give the full command to run outside the wrapper. A `vecten` command that runs
+   in the checkout is written `.venv/bin/vecten …` and needs no wrapper. The form was tried outside
+   the wrapper only (not yet tried against a live account).
 5. `docker` and `ssh` are not allowed in the wrapper: local Docker work, such as
    `.venv/bin/vecten dev check-images`, needs no credential and runs without it, and so does
    `ssh` (see [A shell on a host](#a-shell-on-a-host)).
@@ -1457,26 +1457,30 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     An item this list does not name is a gap in this page: record it, answer it from what its
     own text says if that is a fact you have, and otherwise put it in the sign-in sitting.
 11. **One pipeline run.** The `placeholder` source never syncs, so trigger `dbt_build` by
-    hand. On the laptop, start the generated project with the CLI under test. For the
-    upgrade run, step 12 below switches from the previous release to the candidate.
+    hand. On the laptop, run `vecten up` from the generated project outside the live wrapper
+    because the wrapper blocks the Docker socket. Use the CLI under test. On the upgrade
+    run, step 12 below switches from the previous release to the candidate.
 
     ```sh
-    ~/vecten-live-tools/scripts/live/live run --cwd <project> -- \
-      uv run --no-project --python <cli>/bin/python vecten up
+    cd <project> && VECTEN_IMAGE_REGISTRY=ghcr.io/vecten <cli>/bin/vecten up --json
     ```
 
     New local DAGs start paused. In the generated project’s scheduler, list the DAGs until
     `dbt_build` appears. Then unpause it, trigger it and note the run ID.
 
     ```sh
-    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
-      exec -T airflow-scheduler airflow dags list
-    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
-      exec -T airflow-scheduler airflow dags unpause dbt_build
-    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
-      exec -T airflow-scheduler airflow dags trigger dbt_build
-    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
-      exec -T airflow-scheduler airflow dags list-runs dbt_build
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags list
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags unpause dbt_build
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags trigger dbt_build
+    docker compose --env-file <project>/.env --profile '*' \
+      -f <project>/.vecten/stack/docker-compose.yml exec -T airflow-scheduler \
+      airflow dags list-runs dbt_build
     ```
 
     Repeat the last command until that run reaches `success`. If it fails, record the
