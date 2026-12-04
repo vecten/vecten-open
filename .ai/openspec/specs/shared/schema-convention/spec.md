@@ -7,17 +7,27 @@ Version 1 of the schema convention every rendered project follows, the dbt tests
 
 ### Requirement: Versioned convention document in every project
 
-Every rendered project SHALL contain `docs/schema-convention.md` stating the convention version it follows (version 1 at v0.1) and the pinned Apache Ossie spec version. The document SHALL change only by a version bump.
+Every rendered project SHALL contain `docs/schema-convention.md` stating the convention version it follows (version 3, which adds opt-in restricted staging and snapshots to version 2) and the pinned Apache Ossie spec version. The document SHALL change only by a version bump. Projects following versions 1 or 2 SHALL retain their schema layout when they leave restricted source layers disabled.
 
 #### Scenario: Document present after init
 
 - **WHEN** a project is rendered
-- **THEN** `docs/schema-convention.md` exists and names convention version 1
+- **THEN** `docs/schema-convention.md` exists and names convention version 3
 - **AND** it names the Ossie spec version this repository pins
+
+#### Scenario: Version 1 project after the upgrade
+
+- **WHEN** a project built under version 1, with no area declared, runs the version 3 tests
+- **THEN** every convention test passes
+
+#### Scenario: Existing restricted area after the upgrade
+
+- **WHEN** a version 2 project with a finance area upgrades and leaves `restricted_source_layers` unset
+- **THEN** its area grant still covers `core_finance` and `marts_finance`, and its staging models and snapshots remain in their shared schemas
 
 ### Requirement: Schema names
 
-Models SHALL land in schemas named `raw_<source>`, `staging`, `snapshots`, `core` and `marts`, and these names SHALL be the same on Postgres and Snowflake, independent of the profile's target schema.
+Models SHALL land in schemas named `raw_<source>`, `staging`, `snapshots`, `core` and `marts`, or in the schemas of a restricted area declared in `vecten.toml`, `core_<area>` and `marts_<area>`, plus `staging_<area>` and `snapshots_<area>` for an area with restricted source layers enabled, where `<area>` matches `[a-z][a-z0-9]*`. These names SHALL be the same on Postgres and Snowflake, independent of the profile's target schema.
 
 #### Scenario: Schema names on Postgres
 
@@ -28,6 +38,11 @@ Models SHALL land in schemas named `raw_<source>`, `staging`, `snapshots`, `core
 
 - **WHEN** the same project builds against Snowflake
 - **THEN** the schemas carry the same names with no target-schema prefix
+
+#### Scenario: Area schemas
+
+- **WHEN** `vecten.toml` declares `[areas.finance]` and models are configured with `+schema: marts_finance` and `+schema: core_finance`
+- **THEN** they build into `marts_finance` and `core_finance` on both warehouses
 
 ### Requirement: Model naming rules
 
@@ -189,3 +204,62 @@ A project that passes all convention tests SHALL produce an `osi/` model that th
 - **WHEN** a rule in the convention is changed
 - **THEN** the convention version in `docs/schema-convention.md` is bumped in the same change
 - **AND** the generator change that rule requires lands in the same change
+
+### Requirement: Restricted areas follow their layer's rules
+
+A model in `core_<area>` SHALL follow every rule for `core`, and a model in `marts_<area>` every rule for `marts`: naming, descriptions, a declared primary key and, for marts, one generated dataset whose source names the area schema. The naming test SHALL fail a model in a `core_<name>` or `marts_<name>` schema whose area `vecten.toml` does not declare, naming the model and the missing `[areas.<name>]` entry. `vecten-platform` SHALL pass the declared areas to dbt.
+
+#### Scenario: Undeclared area
+
+- **WHEN** a model is configured with `+schema: marts_fiance` and `vecten.toml` declares only `[areas.finance]`
+- **THEN** the naming test fails naming the model and `[areas.fiance]`
+
+#### Scenario: Mart in an area becomes a dataset
+
+- **WHEN** `marts_finance.finance_revenue` has descriptions and a primary key and `dbt-build-local` passes
+- **THEN** `osi/datasets.json` holds a `finance_revenue` dataset whose source is `<database>.marts_finance.finance_revenue`
+
+#### Scenario: Core model in an area without a key
+
+- **WHEN** a model in `core_finance` declares no primary key
+- **THEN** the convention test fails and names the model
+
+### Requirement: Models declare no grants
+
+A convention test SHALL fail the build when any model, snapshot or seed of the project or of an extension sets dbt's `grants` config, naming the node. On Snowflake it SHALL also fail when a model sets `copy_grants` to `false`.
+
+#### Scenario: Grants config on a mart
+
+- **WHEN** a mart sets `grants: {select: ['analyst']}`
+- **THEN** the convention test fails naming the mart
+
+#### Scenario: Copy grants turned off
+
+- **WHEN** a Snowflake project's mart sets `copy_grants: false`
+- **THEN** the convention test fails naming the mart
+
+### Requirement: Opt-in staging and snapshots for an area
+
+An area with `restricted_source_layers = true` SHALL also own `staging_<area>` and `snapshots_<area>`. Project authors place models and snapshots explicitly using dbt schema configuration. Staging metadata and snapshot naming rules still apply. An area grant SHALL include those schemas only while the area opts in. Shared staging and snapshots remain independently grantable. Areas without this opt-in keep their core and marts schemas.
+
+#### Scenario: Public staging alongside private ledger history
+
+- **WHEN** a group holds a grant on shared staging and another holds the opted-in finance area
+- **THEN** the area group alone can read ledger rows placed in the finance staging and snapshots schemas
+
+#### Scenario: Confirm the installed Snowflake source areas
+
+- **WHEN** an environment has the procedures its layout requires (7 for fixed names, 8 for a shared account) and no opted-in areas
+- **THEN** next requires no administrator rerun for source areas
+- **WHEN** the configured area list differs from the list last confirmed for version 9
+- **THEN** next names the provisioner command until the new list is confirmed, and expanding an area preserves the group's existing core and mart reads
+
+#### Scenario: Retry a revoke after opting out
+
+- **WHEN** an area opts out and a source-layer revoke fails
+- **THEN** the failed revoke is retried and the group retains its core and mart reads
+
+#### Scenario: Reinstall PostgreSQL helpers after opting out
+
+- **WHEN** the administrator reinstalls helpers after removing an area from the opted-in list
+- **THEN** existing helpers for that area’s staging and snapshot schemas can revoke outstanding reads and refuse new grants
