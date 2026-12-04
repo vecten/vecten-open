@@ -42,8 +42,8 @@ jobs:
     outputs:
       final_message: ${{ steps.run_codex.outputs.final-message }}
       pr_number: ${{ steps.pull_request.outputs.number }}
+    # GH_TOKEN goes on the gh steps only: codex-action starts Codex with the job's environment.
     env:
-      GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
       CODEX_REVIEW_MODEL: ${{ vars.CODEX_REVIEW_MODEL }}
       CODEX_REVIEW_EFFORT: ${{ vars.CODEX_REVIEW_EFFORT }}
@@ -61,6 +61,8 @@ jobs:
           fi
       - name: Resolve the pull request's base branch
         id: pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           base=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json baseRefName --jq .baseRefName)
           echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
@@ -70,6 +72,8 @@ jobs:
           ref: ${{ steps.pull_request.outputs.base }}
           persist-credentials: false
       - name: Fetch the diff and hold it to the size limit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .codex-review
           gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > .codex-review/pr.diff
