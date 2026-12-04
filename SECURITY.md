@@ -32,6 +32,18 @@ vulnerability, but a way to exploit one beyond what is written here is.
 [MCP identity and access](docs/mcp-identity.md#connections-credentials-and-compromise) gives
 the details.
 
+## Verifying a release
+
+Each wheel and each image is published with a signed build provenance record, made by the
+release workflow through Sigstore. To check that a file or image was built by this
+repository's workflow from a tagged commit, run the GitHub CLI:
+
+    gh attestation verify vecten-0.2.0-py3-none-any.whl --repo vecten/vecten-open --signer-workflow vecten/vecten-open/.github/workflows/publish.yml --source-ref refs/tags/v0.2.0
+    gh attestation verify oci://ghcr.io/vecten/vecten-mcp:0.2.0 --repo vecten/vecten-open --signer-workflow vecten/vecten-open/.github/workflows/publish.yml --source-ref refs/tags/v0.2.0
+
+Each image also carries an SBOM, listed by
+`docker buildx imagetools inspect ghcr.io/vecten/vecten-mcp:0.2.0 --format '{{ json .SBOM }}'`.
+
 ## Supported versions
 
 Only the latest 0.x release receives fixes. Pin the minor and upgrade with `vecten update`.

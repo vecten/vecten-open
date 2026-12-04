@@ -1,0 +1,29 @@
+# Findings in commits already on the release branches. gitleaks reads each commit's own patch, so
+# a `gitleaks:allow` added later cannot clear them, and a scan whose range reaches these commits
+# (a release pull request to main, the push after it) would fail on them without this file. Each
+# is a test fixture (throwaway keys, placeholder passwords, the RFC 6455 sample WebSocket key, the
+# AWS documentation key) or a public ID (Azure's built-in Key Vault role definitions). A new
+# fixture carries `gitleaks:allow` on its line instead of joining this list.
+2eb00c312f94dbf321797ca4515955562276d3c4:packages/vecten/src/vecten/deploy/azure/bootstrap.py:generic-api-key:55
+2eb00c312f94dbf321797ca4515955562276d3c4:packages/vecten/src/vecten/deploy/azure/bootstrap.py:generic-api-key:56
+5112755ebe81f25665acbc7707f13b5f0866ca0f:packages/vecten/tests/test_live_cost.py:generic-api-key:885
+5112755ebe81f25665acbc7707f13b5f0866ca0f:packages/vecten/tests/test_live_cost.py:generic-api-key:900
+5fd23f45042659707a1600bea3b12a107e712fc8:packages/vecten/tests/test_stack_nginx_gate_docker.py:generic-api-key:204
+6e9745aa358069823b87012eeb028916e9a7af8d:packages/vecten/tests/test_cmd_dbt_env.py:generic-api-key:17
+90a4c33f69dcc4e63f0d9f75d5bb123f3b2ff1eb:packages/vecten/tests/test_live_cost.py:generic-api-key:167
+90a4c33f69dcc4e63f0d9f75d5bb123f3b2ff1eb:packages/vecten/tests/test_live_cost.py:generic-api-key:173
+90a4c33f69dcc4e63f0d9f75d5bb123f3b2ff1eb:packages/vecten/tests/test_live_cost.py:generic-api-key:176
+90a4c33f69dcc4e63f0d9f75d5bb123f3b2ff1eb:packages/vecten/tests/test_live_sandbox_project.py:generic-api-key:19
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten-platform/tests/test_dbt_dag_tasks.py:private-key:430
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten-shared/tests/test_issues_shape.py:aws-access-token:86
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/fixtures/eval_harness/cases.py:generic-api-key:14
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/fixtures/eval_harness/cases.py:generic-api-key:17
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/fixtures/eval_harness/cases.py:generic-api-key:178
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/test_cmd_deploy.py:private-key:277
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/test_cmd_deploy.py:private-key:401
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/test_cmd_destroy.py:private-key:38
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/test_deploy_snowflake.py:private-key:154
+90c8eabadd8a44f060735b861bc04ab345b22ed9:packages/vecten/tests/test_deploy_snowflake.py:private-key:29
+90c8eabadd8a44f060735b861bc04ab345b22ed9:terraform/scaleway/tests/secrets.tftest.hcl:generic-api-key:177
+cf586495d587beb822bc6b1f5164ad99d4e78d0e:packages/vecten/tests/test_snowflake_leftovers.py:private-key:11
+e3ed2717852b4084a52f995d525b104df2b084aa:packages/vecten/tests/test_stack_nginx_services_docker.py:generic-api-key:193

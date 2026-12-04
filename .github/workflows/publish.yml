@@ -56,6 +56,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A publishing job restores no cache, since a run on another ref may have written it.
@@ -64,6 +65,14 @@ jobs:
           enable-cache: false
       - run: uv python install 3.14
       - run: uv build --all-packages --out-dir dist
+      # Signed with the workflow's own identity through Sigstore, before anything is published,
+      # so every file on the index has a provenance record. `gh attestation verify <wheel> --repo
+      # vecten/vecten-open --signer-workflow vecten/vecten-open/.github/workflows/publish.yml
+      # --source-ref refs/tags/<tag>` checks it; --repo alone would accept any workflow a writer
+      # pushes to a branch.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -86,7 +95,9 @@ jobs:
   # A tag already pushed is never pushed over, since buildx output is not byte-reproducible and a
   # rebuild would change a published digest: before each push the job asks the registry, on
   # every attempt, a rerun of the failed jobs included. The job names no environment, so a
-  # release takes one approval: it starts only once the approved packages job has succeeded.
+  # release takes one approval: it starts only once the approved packages job has succeeded. It
+  # holds no OIDC token, which an escape from BuildKit could use to sign provenance for any
+  # subject: attest-images signs each digest this job hands on.
   images:
     needs: [target, packages]
     if: contains(fromJSON('["candidate", "release"]'), needs.target.outputs.target)
@@ -96,6 +107,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      airflow_digest: ${{ steps.airflow_build.outputs.digest || steps.airflow_exists.outputs.digest }}
+      mcp_digest: ${{ steps.mcp_build.outputs.digest || steps.mcp_exists.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,17 +136,24 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Exit 0 means the tag exists; only a failure that names this ref as not found means it does
-      # not, and any other failure stops the job, so a registry that cannot answer is never read
-      # as absent. Both checks share this text and differ only in REF.
+      # Exit 0 means the tag exists, and its digest goes on to attest-images; only a failure that
+      # names this ref as not found means it does not, and any other failure stops the job, so a
+      # registry that cannot answer is never read as absent. Both checks share this text and
+      # differ only in REF.
       - id: airflow_exists
         shell: bash
         env:
           REF: ghcr.io/vecten/vecten-airflow:${{ steps.version.outputs.version }}
         run: |
           if output=$(docker buildx imagetools inspect "$REF" 2>&1); then
-            echo "$REF exists; it is not pushed again"
+            digest=$(sed -n 's/^Digest: *//p' <<< "$output")
+            if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "refused: inspecting $REF named no digest: $output" >&2
+              exit 1
+            fi
+            echo "$REF exists as $digest; it is not pushed again"
             echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
           elif [[ $output == *"$REF: not found"* ]]; then
             echo "$REF does not exist; building and pushing it"
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -145,8 +166,11 @@ jobs:
       # is the checkout's path: the action's default git context would pass the job's token to
       # the build as a secret.
       - if: steps.airflow_exists.outputs.exists == 'false'
+        id: airflow_build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          provenance: mode=max
+          sbom: true
           context: .
           file: images/airflow/Dockerfile
           platforms: linux/amd64,linux/arm64
@@ -162,8 +186,14 @@ jobs:
           REF: ghcr.io/vecten/vecten-mcp:${{ steps.version.outputs.version }}
         run: |
           if output=$(docker buildx imagetools inspect "$REF" 2>&1); then
-            echo "$REF exists; it is not pushed again"
+            digest=$(sed -n 's/^Digest: *//p' <<< "$output")
+            if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "refused: inspecting $REF named no digest: $output" >&2
+              exit 1
+            fi
+            echo "$REF exists as $digest; it is not pushed again"
             echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
           elif [[ $output == *"$REF: not found"* ]]; then
             echo "$REF does not exist; building and pushing it"
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -172,8 +202,11 @@ jobs:
             exit 1
           fi
       - if: steps.mcp_exists.outputs.exists == 'false'
+        id: mcp_build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          provenance: mode=max
+          sbom: true
           context: .
           file: images/mcp/Dockerfile
           platforms: linux/amd64,linux/arm64
@@ -183,8 +216,42 @@ jobs:
             BASE_IMAGE=${{ needs.target.outputs.mcp_base_image }}
             VECTEN_VERSION=${{ steps.version.outputs.version }}
 
+  # Signs each image's provenance with the workflow's own identity through Sigstore and pushes the
+  # record next to the image. Every attempt attests both digests, an image an earlier attempt
+  # pushed included, so a rerun after a failed attestation leaves no image unsigned; attesting a
+  # digest twice is harmless. The job checks out nothing and runs pinned actions only, so the OIDC
+  # token and the registry credential reach nothing from the tagged tree.
+  attest-images:
+    needs: [target, images]
+    if: contains(fromJSON('["candidate", "release"]'), needs.target.outputs.target)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # A storage record needs artifact-metadata write, which this job has no use for.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/vecten/vecten-airflow
+          subject-digest: ${{ needs.images.outputs.airflow_digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/vecten/vecten-mcp
+          subject-digest: ${{ needs.images.outputs.mcp_digest }}
+          push-to-registry: true
+          create-storage-record: false
+
   verify:
-    needs: [target, packages, images]
+    needs: [target, packages, images, attest-images]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
