@@ -24,8 +24,6 @@ vulnerability, but a way to exploit one beyond what is written here is.
 - **The MCP VM can reach the database master credentials.** It is also the database setup
   host, and the MCP container can use its cloud identity, so code running in that container
   can administer the databases. Under the `minimal` profile, DAG code shares that VM.
-- **Postgres connections do not verify the server.** Deployed connections use TLS but rely on
-  the private network for the database's identity.
 - **The AWS deploy role carries `PowerUserAccess`.** Use an AWS account dedicated to the
   project, as [Deploying to AWS](docs/deploy-aws.md) says.
 

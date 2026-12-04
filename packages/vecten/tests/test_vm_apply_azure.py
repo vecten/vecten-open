@@ -356,7 +356,8 @@ def test_pg_dump_runs_from_the_pinned_image_with_the_credential_in_its_environme
     dump(agent, fake)
     first = pg_dump.read_text().splitlines()[0]
     assert first.startswith(
-        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE postgres:17 pg_dump -Fc "
+        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE "
+        "-e PGSSLROOTCERT postgres:17 pg_dump -Fc "
         "-h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -d airflow"
     )
     assert "user=vecten_admin password=set vecten_env=" in first
@@ -407,7 +408,8 @@ def test_each_instances_roles_go_to_a_blob_of_their_own(agent, fake, pg_dump, ma
     assert f"backups/{STAMP}state-roles.sql 350" in lines
     [roles] = [ln for ln in pg_dump.read_text().splitlines() if "pg_dumpall" in ln]
     assert roles.startswith(
-        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE postgres:17 pg_dumpall "
+        "run --rm --network host -e PGUSER -e PGPASSWORD -e PGSSLMODE "
+        "-e PGSSLROOTCERT postgres:17 pg_dumpall "
         "--roles-only --no-role-passwords "
         "-h vecten-acme-prod-state-abcdef.postgres.database.azure.com -p 5432 -l postgres"
     )

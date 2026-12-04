@@ -1,0 +1,4 @@
+- [x] Include the database CA in each host release built from existing Terraform outputs.
+- [x] Set verification parameters for each database client and the AWS admin tunnel.
+- [x] Test upgrade compatibility, rollback to a legacy bundle, and certificate rejection.
+- [x] Verify client reconnection, wrong CA, and wrong tunnel hostname on private AWS RDS.

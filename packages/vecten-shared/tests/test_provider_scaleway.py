@@ -7,13 +7,14 @@ import socket
 import sys
 import threading
 import urllib.error
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import LogTarget, get_provider, scope_for
+from vecten_shared.provider import LogTarget, PostgresTLS, get_provider, scope_for
 from vecten_shared.provider import scaleway as scaleway_module
 from vecten_shared.provider.aws import AwsRuntimeProvider
 from vecten_shared.provider.scaleway import (
@@ -316,10 +317,12 @@ def test_region_comes_from_the_outputs(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("db", ["warehouse", "airflow", "mcp_state"])
-def test_connections_equal_the_aws_ones_for_the_same_outputs(root, monkeypatch, db):
+def test_managed_connections_use_the_instance_ca(root, monkeypatch, db):
     aws_credentials(monkeypatch, root)
-    assert provider(root).connection("prod", db) == AwsRuntimeProvider(root, "prod").connection(
-        "prod", db
+    aws = AwsRuntimeProvider(root, "prod").connection("prod", db)
+    assert aws.tls and aws.tls.sslmode == "verify-full"
+    assert provider(root).connection("prod", db) == replace(
+        aws, tls=PostgresTLS("verify-ca", aws.tls.sslrootcert)
     )
 
 

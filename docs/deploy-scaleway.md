@@ -64,6 +64,12 @@ and what the connectors load; the command is the estimate the project ships with
 
 ## Operating it
 
+When you run `vecten ship --env <env>`, the CLI retrieves each managed PostgreSQL
+instance’s certificate authority (CA) from the Scaleway API. The server certificate names the
+instance’s private address. Endpoints such as the public admin endpoint use a different
+address, so clients check the certificate chain against the instance’s CA and skip the
+hostname check. After renewing an instance CA, ship the environment again to distribute it.
+
 [Operating a running platform](operations.md) covers shipping, issues, rollback and key rotation;
 the [admin panel](admin-panel.md) covers usage analytics; the rendered project's `docs/runbook.md`
 covers restore and destroy for this cloud.

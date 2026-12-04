@@ -4,6 +4,7 @@ import json
 import re
 from uuid import uuid4
 
+from vecten.deploy.postgres_tls import external_ca
 from vecten.deploy.snowflake import environment_names, identity_ship_command, owed_ship_record
 from vecten.mcp_url import mcp_url
 from vecten.secrets import provisioner_secret_names
@@ -196,7 +197,8 @@ def _catalog_query(root, config, user, sql, params):
                 user=user or "postgres",
                 password=password,
                 connect_timeout=10,
-                sslmode="require",
+                sslmode="verify-full",
+                sslrootcert=str(external_ca(root)),
                 options="-c default_transaction_read_only=on -c statement_timeout=30000",
             )
         else:

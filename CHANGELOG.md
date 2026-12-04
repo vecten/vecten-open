@@ -12,6 +12,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Security
 
+- Deployed PostgreSQL clients verify server certificates during setup, runtime and admin
+  access. Existing projects receive their database CAs on the next ship with the updated CLI
+  and runtime images.
 - The VM agent removes the obsolete NGINX Airflow password file on ship, boot and rollback.
   Airflow continues to use its own sign-in.
 - The platform requires semver 3.1.3 or later and the lock pins 3.2.0, which fix the

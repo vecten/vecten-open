@@ -13,6 +13,7 @@ from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import (
     ConnectionSpec,
     LogTarget,
+    PostgresTLS,
     get_provider,
 )
 from vecten_shared.provider.aws import RUNTIME_WRITABLE, AwsRuntimeProvider
@@ -127,6 +128,7 @@ def test_warehouse_connection_comes_from_the_outputs_file_without_a_cloud_api(ro
         auth="password",
         host=WAREHOUSE_HOST,
         port=5432,
+        tls=PostgresTLS("verify-full", "/opt/vecten-env/postgres-ca/warehouse.pem"),
     )
     airflow = provider.connection("prod", "airflow")
     assert (airflow.host, airflow.database, airflow.role) == (STATE_HOST, "airflow", "airflow")
@@ -193,6 +195,7 @@ def test_existing_postgres_warehouse_connects_as_the_impersonator(tmp_path, monk
         auth="impersonation",
         host="db.acme.internal",
         port=6432,
+        tls=PostgresTLS("verify-full", "/opt/vecten-env/postgres-ca/external.pem"),
     )
 
 

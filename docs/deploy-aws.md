@@ -66,6 +66,11 @@ and what the connectors load; the command is the estimate the project ships with
 
 ## Operating it
 
+PostgreSQL clients verify the RDS endpoint hostname using the AWS RDS root certificates.
+Vecten includes those certificates in each host release. When you use the admin tunnel,
+the client connects to the local forwarded port and checks the certificate against the
+original RDS hostname.
+
 [Operating a running platform](operations.md) covers shipping, issues, rollback and key rotation;
 the [admin panel](admin-panel.md) covers usage analytics; the rendered project's `docs/runbook.md`
 covers restore and destroy for this cloud.
