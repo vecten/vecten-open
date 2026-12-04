@@ -1,0 +1,10 @@
+# Shared Snowflake account isolation
+
+- [ ] 9.6 (live, Snowflake) Verify that one environment cannot read another’s reporting tables and that removing the first environment preserves the second. Use two disposable environments named `dev` and `prod` in the same approved test account. Both names below refer to those fixtures.
+
+  1. Use the [shared-account guide](../../../../../docs/mcp-identity.md#several-environments-in-one-snowflake-account) to identify each environment’s objects. Inventory the `prod` database, schemas and tables, warehouse, roles, users, security integration and authentication policies. Confirm a `prod` reader can read a known table in its `MARTS` schema.
+  2. Open three test sessions in `dev`: one with the loader’s key, one with the provisioner’s key, and one as a test user through the [Vecten warehouse server](../../../../../docs/mcp-identity.md#connections-credentials-and-compromise), which signs that user’s Snowflake token. In each session, confirm `SELECT CURRENT_USER(), CURRENT_ROLE()` returns the expected `dev` identity and role. Check the same fully qualified `prod` table from each session and record Snowflake’s response. A permissions error, including Snowflake’s “does not exist or not authorized” response for that confirmed table, counts as a denial. A connection failure leaves the check open.
+  3. Follow the [release teardown procedure](../../../../../docs/releasing.md#destroy) with `dev` as the target throughout. Complete `vecten destroy --env dev --confirm dev --delete-data dev`, including its Terraform workflow. Verify the `dev` objects are gone, compare the `prod` inventory with the original, and repeat the successful `prod` read.
+  4. Record the release candidate, cloud, access results and teardown result here. Tick 9.6 once all three denials and the sibling environment’s survival are verified.
+
+The [earlier SQL rehearsal](tasks.md) removed the target objects in dependency order. The sibling’s user, integration, policy and test table survived. The full CLI destroy and the three access checks still need a two-environment run.

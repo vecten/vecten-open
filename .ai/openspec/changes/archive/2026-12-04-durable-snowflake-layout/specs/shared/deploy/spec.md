@@ -11,9 +11,14 @@ Before applying any root, deploy SHALL refuse a saved plan that would rename an 
 - **WHEN** a Snowflake project with no `shared_account` setting deploys `prod`
 - **THEN** every Snowflake object carries the name "Fixed Snowflake names" lists, and `[environments.prod]` records `snowflake_shared_account = false`
 
-#### Scenario: First deploy unsuccessful
+#### Scenario: Dispatch refused
 
-- **WHEN** `deploy --env prod` runs for the first time with `shared_account = true` and the dispatch or the workflow fails
+- **WHEN** `deploy --env prod` runs for the first time with `shared_account = true` and `gh workflow run` fails, so no run exists
+- **THEN** it exits non-zero and `[environments.prod]` records no layout, so `shared_account` may still be changed
+
+#### Scenario: First workflow unsuccessful
+
+- **WHEN** `deploy --env prod` runs for the first time with `shared_account = true` and the dispatched workflow fails
 - **THEN** it exits non-zero and `[environments.prod]` records no layout, so `shared_account` may still be changed
 
 #### Scenario: Setting changed after the first deploy
