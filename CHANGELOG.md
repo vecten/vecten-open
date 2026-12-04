@@ -5,6 +5,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `vecten group add-member` and `remove-member` accept a person's email address as well as a
+  principal ID in the selected environment.
+
 ### Security
 
 - The platform requires semver 3.1.3 or later and the lock pins 3.2.0, which fix the

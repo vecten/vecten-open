@@ -48,6 +48,46 @@ def test_user_without_token_returns_json_login_guidance(invoke):
     assert "vecten login" in json.loads(result.output)["error"]
 
 
+def test_group_membership_accepts_email_or_principal_id(invoke, monkeypatch):
+    assert (
+        invoke("init", ".", "--name", "demo", "--users", "5", "--source", "hubspot").exit_code == 0
+    )
+    calls = []
+
+    def call(client, operation, data=None):
+        assert client.env == "local"
+        calls.append((operation, data))
+        if operation == "users":
+            return [
+                {"email": "jane@other.test", "id": "other-id"},
+                {"email": "jane@example.com", "id": "jane-id"},
+            ]
+        return data
+
+    monkeypatch.setattr("vecten.mcp_client.AdminClient.call", call)
+    for action, grant in (("add-member", True), ("remove-member", False)):
+        calls.clear()
+        result = invoke("group", action, "finance", "Jane@Example.com", "--env", "local", "--json")
+        assert result.exit_code == 0, result.output
+        assert calls == [
+            ("users", None),
+            ("groups/member", {"group": "finance", "id": "jane-id", "member": grant}),
+        ]
+
+    calls.clear()
+    result = invoke("group", "add-member", "finance", "service-id", "--env", "local", "--json")
+    assert result.exit_code == 0, result.output
+    assert calls == [("groups/member", {"group": "finance", "id": "service-id", "member": True})]
+
+    calls.clear()
+    result = invoke(
+        "group", "add-member", "finance", "absent@example.com", "--env", "local", "--json"
+    )
+    assert result.exit_code == 4
+    assert "vecten user list --env local" in json.loads(result.output)["error"]
+    assert calls == [("users", None)]
+
+
 def test_partial_reconciliation_is_not_reported_as_success(invoke, monkeypatch):
     invoke("init", ".", "--name", "demo", "--users", "5", "--source", "hubspot")
     partial = {"complete": False, "reconciled": 1, "failures": [{"error": "NotImplementedError"}]}
