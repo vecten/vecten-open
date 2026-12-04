@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tarfile
 from dataclasses import replace
@@ -30,6 +31,10 @@ from .deploy_fixtures import COMMIT, minimal_outputs, render_aws
 from .docker_util import docker_available, pg_container
 
 pytestmark = [pytest.mark.docker, pytest.mark.xdist_group("postgres-tls")]
+
+
+# Some libpq builds lose OpenSSL's error text after a failed certificate handshake.
+TLS_REFUSAL = r"certificate verify failed|SSL error: no SSL error reported"
 
 
 @pytest.fixture(scope="module")
@@ -77,7 +82,8 @@ psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c 'ALTER SYSTEM SET ssl
 
 
 @pytest.mark.parametrize("trusted", [True, False], ids=["trusted", "untrusted"])
-def test_clients_verify_postgres(server, trusted):
+def test_clients_verify_postgres(server, trusted, monkeypatch):
+    monkeypatch.setenv("PGHOSTADDR", "127.0.0.1")
     project, _, spec = server
     if not trusted:
         spec = replace(spec, tls=PostgresTLS("verify-full", certifi.where()))
@@ -92,7 +98,7 @@ def test_clients_verify_postgres(server, trusted):
         else:
             from sqlalchemy.exc import OperationalError
 
-            with pytest.raises(OperationalError, match="certificate verify failed"):
+            with pytest.raises(OperationalError, match=TLS_REFUSAL):
                 engine.connect()
     finally:
         engine.dispose()
@@ -122,7 +128,7 @@ def test_clients_verify_postgres(server, trusted):
         else:
             with pytest.raises(
                 (psycopg.OperationalError, psycopg2.OperationalError),
-                match="certificate verify failed",
+                match=TLS_REFUSAL,
             ):
                 connect()
 
@@ -134,7 +140,7 @@ def test_clients_verify_postgres(server, trusted):
         assert result.returncode == 0, result.stdout
     else:
         assert result.returncode != 0
-        assert "certificate verify failed" in result.stdout + result.stderr
+        assert re.search(TLS_REFUSAL, result.stdout + result.stderr)
 
 
 def test_shipped_setup_and_airflow_use_the_mounted_ca(server, tmp_path, monkeypatch):
