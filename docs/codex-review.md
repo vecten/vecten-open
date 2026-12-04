@@ -28,8 +28,12 @@ release branch.
 
 ## What protects the key and the budget
 
-- **Who can start it.** Only the logins in `CODEX_REVIEW_USERS`. Write access alone is not
-  enough, so a collaborator added later does not get it without a settings change.
+- **Who can start it.** Only the logins in `CODEX_REVIEW_USERS` can start a review through
+  the automatic trigger, the label or the comment, so a collaborator added later cannot start
+  one without a settings change. The list does not keep the key from anyone who can push a
+  branch here: a pull request from a branch of this repository runs that branch's copy of the
+  workflow, so a writer can edit it to drop the check and read the key. Grant write access
+  accordingly.
 - **No pull request code runs next to the key.** The review job checks out the pull request's
   base branch and reads the change as a diff file. A fork's `AGENTS.md`, scripts or workflow
   changes are never checked out in a job that holds the key.
@@ -71,8 +75,14 @@ An administrator of `vecten/vecten-open` and of the OpenAI organisation does thi
        gh variable set CODEX_REVIEW_EFFORT --repo vecten/vecten-open --body 'medium'
        gh variable set CODEX_REVIEW_MAX_DIFF_BYTES --repo vecten/vecten-open --body '200000'
 
-   `CODEX_REVIEW_USERS` is a JSON array of GitHub logins. Choose the model from the ones the
-   OpenAI project can use. Confirm: `gh variable list --repo vecten/vecten-open`.
+   `CODEX_REVIEW_USERS` is a JSON array of GitHub logins. A value that is not valid JSON
+   fails the workflow on every comment and label in the repository, and a JSON string
+   (`"login"`) would let in any login that is part of it. Choose the model from the ones the OpenAI project can use. Confirm:
+   `gh variable list --repo vecten/vecten-open`, and
+
+       gh variable get CODEX_REVIEW_USERS --repo vecten/vecten-open | jq -e 'type == "array" and all(type == "string")'
+
+   prints `true`.
 5. Create the label:
 
        gh label create codex-review --repo vecten/vecten-open --description "Ask Codex to review this pull request"
