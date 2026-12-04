@@ -1136,10 +1136,11 @@ command; type it again in that form.
 
 ### The release's own list
 
-1. List the unticked tasks that need a real system:
+1. Find outstanding checks in active task lists and in archived changes’ live-check lists:
 
    ```sh
-   grep -n -E '^- \[ \]' .ai/openspec/changes/*/tasks.md
+   find .ai/openspec/changes \( -name tasks.md -o -name live-checks.md \) \
+     -exec grep -nH -E '^- \[ \]' {} +
    ```
 
    Keep each task marked `live`, `[deploy]` or `[private repo]`, and any other whose text
@@ -1966,7 +1967,7 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    candidate it last passed on. It writes the checkout's own `scripts/live/ledger.toml`, and
    refuses where there is none; it prints `ledger <that file>`, then
    `<combination> = v<candidate>`.
-2. For each passed check, tick its task in `.ai/openspec/changes/<change>/tasks.md` and add one
+2. For each passed check, tick its task in the `tasks.md` or `live-checks.md` found during planning and add one
    evidence line under it, in the form the file already uses:
    `  - Live, <candidate> on <cloud>: <what was seen>.` A check that passed on some of the clouds
    but not all stays unticked, with `  - Partly run live for <version> (<candidate>, <cloud>): …`. No
