@@ -996,8 +996,8 @@ command; type it again in that form.
    `--cwd`. Use the wrapper for this shorthand so that a `vecten login` session and the
    commands that use it share the wrapper's home. Steps that need the laptop's Docker
    socket give the full command to run outside the wrapper. A `vecten` command that runs
-   in the checkout is written `.venv/bin/vecten …` and needs no wrapper. The form was tried outside
-   the wrapper only (not yet tried against a live account).
+   in the checkout is written `.venv/bin/vecten …` and needs no wrapper. The form was tried
+   outside the wrapper only (not yet tried against a live account).
 5. `docker` and `ssh` are not allowed in the wrapper: local Docker work, such as
    `.venv/bin/vecten dev check-images`, needs no credential and runs without it, and so does
    `ssh` (see [A shell on a host](#a-shell-on-a-host)).
@@ -1457,9 +1457,12 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     An item this list does not name is a gap in this page: record it, answer it from what its
     own text says if that is a fact you have, and otherwise put it in the sign-in sitting.
 11. **One pipeline run.** The `placeholder` source never syncs, so trigger `dbt_build` by
-    hand. On the laptop, run `vecten up` from the generated project outside the live wrapper
-    because the wrapper blocks the Docker socket. Use the CLI under test. On the upgrade
-    run, step 12 below switches from the previous release to the candidate.
+    hand on the deployed host using the cloud instructions below.
+
+    **Postgres laptop substitute.** Use the following commands only when the maintainer
+    has narrowed a Postgres combination to the laptop. They replace the deployed trigger.
+    Start the generated project with the CLI under test outside the live wrapper, which
+    blocks the Docker socket. On the upgrade run, step 12 switches to the candidate.
 
     ```sh
     cd <project> && VECTEN_IMAGE_REGISTRY=ghcr.io/vecten <cli>/bin/vecten up --json
@@ -1486,7 +1489,12 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     Repeat the last command until that run reaches `success`. If it fails, record the
     failure in the [results file](#the-results-file).
 
-    On AWS, through SSM ([A shell on a host](#a-shell-on-a-host)), on the platform host:
+    If the maintainer narrows a Snowflake combination to the laptop, check Airflow and run
+    `<cli>/bin/vecten dbt-build-local --json` from `<project>` to build on the emulator.
+    The local Snowflake stack has no warehouse for the `dbt_build` DAG.
+
+    **Deployed trigger.** On AWS, run this on the platform host through SSM
+    ([A shell on a host](#a-shell-on-a-host)):
 
     ```sh
     sudo docker exec $(sudo docker ps --filter name=scheduler --format {{.Names}} | head -1) \
