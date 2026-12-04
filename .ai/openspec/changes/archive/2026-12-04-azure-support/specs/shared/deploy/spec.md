@@ -237,7 +237,7 @@ No managed Postgres instance SHALL be reachable from the internet, unless `datab
 
 ### Requirement: Admin access goes through a tunnel or an opt-in endpoint
 
-Admin access from a laptop SHALL go through a tunnel the cloud offers, SSM port forwarding on AWS. Scaleway offers no SSH and no run-command API to tunnel through; Azure's Run Command carries no stream, and its tunnel service, Bastion, is billed per environment at several times a small environment's cost; so admin access on both SHALL go through the instances' public endpoint and SHALL accept SCRAM authentication only; on Scaleway it SHALL verify the server against the instance's own certificate authority, and on Azure, whose server certificates chain to a public root, it SHALL verify the server's name and chain (`verify-full`) against the public certificate authorities the system trusts. On every cloud a public endpoint with an address allow-list SHALL be an explicit opt-in in tfvars, `database_public_cidrs`, and the first deploy after the opt-in is cleared SHALL leave no public endpoint.
+Admin access from a laptop SHALL go through a tunnel the cloud offers, SSM port forwarding on AWS. Scaleway offers no SSH and no run-command API to tunnel through; Azure's Run Command carries no stream, and its tunnel service, Bastion, is billed per environment at several times a small environment's cost; so admin access on both SHALL go through the instances' public endpoint and SHALL accept SCRAM authentication only; on Scaleway it SHALL verify the server against the instance's own certificate authority, and on Azure, whose server certificates chain to a public root, it SHALL verify the server's name and chain (`verify-full`) against the public CA bundle supplied by `certifi`. On every cloud a public endpoint with an address allow-list SHALL be an explicit opt-in in tfvars, `database_public_cidrs`, and the first deploy after the opt-in is cleared SHALL leave no public endpoint.
 
 #### Scenario: Admin from the laptop on AWS
 
@@ -262,7 +262,7 @@ Admin access from a laptop SHALL go through a tunnel the cloud offers, SSM port 
 #### Scenario: Admin on Azure with the opt-in
 
 - **WHEN** `vecten user add-admin jane --env prod` runs on Azure after a deploy with `database_public_cidrs` listing the laptop's address
-- **THEN** it connects to the `warehouse` instance's public endpoint with `verify-full` against the system's public certificate authorities and SCRAM authentication, and the endpoint admits only the listed ranges
+- **THEN** it connects to the `warehouse` instance's public endpoint with `verify-full` against the `certifi` CA bundle and SCRAM authentication, and the endpoint admits only the listed ranges
 
 #### Scenario: Opt-in cleared
 

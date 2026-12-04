@@ -7,17 +7,22 @@ The scaffold that `init` renders: its parameters, all from the intake, the layou
 
 ### Requirement: Scaffold parameters are the intake answers
 
-The scaffold SHALL take these parameters and no others: `cloud` (`aws` or `scaleway`), `region` (defaulting per cloud), `warehouse` (`postgres` by default or `snowflake`), `project_name`, `domain`, `dns_zone`, `github_repository`, `users`, `sources` (a list of names, possibly empty), `size` (`small`, `medium` or `large`, derived from `users` unless given), `components`, `profile`, `has_warehouse` and `warehouse_url`. Any other setting SHALL take a default at render time.
+The scaffold SHALL take these parameters and no others: `cloud` (`aws`, `scaleway` or `azure`), `region` (defaulting per cloud), `warehouse` (`postgres` by default or `snowflake`), `project_name`, `domain`, `dns_zone`, `github_repository`, `users`, `sources` (a list of names, possibly empty), `size` (`small`, `medium` or `large`, derived from `users` unless given), `components`, `profile`, `has_warehouse` and `warehouse_url`. Any other setting SHALL take a default at render time.
 
 #### Scenario: Defaults
 
 - **WHEN** `init` is given no warehouse, no region, no size, no components and no profile, with a small number of users
 - **THEN** the project renders for Postgres in the chosen cloud's default region at the `small` tier with both components under the `standard` profile
 
+#### Scenario: Azure default region
+
+- **WHEN** `init` is given `cloud=azure` and no region
+- **THEN** the project's `deploy/envs/prod.tfvars` names `germanywestcentral`
+
 #### Scenario: Unsupported cloud
 
 - **WHEN** `cloud` is given as `digitalocean`
-- **THEN** the render is refused with a message listing the two supported clouds
+- **THEN** the render is refused with a message listing the three supported clouds
 
 #### Scenario: Unsupported warehouse
 
@@ -70,12 +75,18 @@ The rendered project SHALL contain `deploy/terraform/<cloud>/` for the chosen cl
 
 - **WHEN** `init` is run with `cloud=aws` and `warehouse=postgres`
 - **THEN** `deploy/terraform/aws/` exists
-- **AND** no `deploy/terraform/scaleway/` or `snowflake/` exists
+- **AND** no `deploy/terraform/scaleway/`, `azure/` or `snowflake/` exists
 
 #### Scenario: Scaleway with Snowflake
 
 - **WHEN** `init` is run with `cloud=scaleway` and `warehouse=snowflake` and both components
 - **THEN** `deploy/terraform/scaleway/` and `deploy/terraform/snowflake/` both exist
+
+#### Scenario: Azure with Postgres
+
+- **WHEN** `init` is run with `cloud=azure` and `warehouse=postgres` and both components
+- **THEN** `deploy/terraform/azure/` exists and the workflows sign in to Azure with the job's OIDC token, holding no Azure secret
+- **AND** no `deploy/terraform/aws/`, `scaleway/` or `snowflake/` exists, and no workflow names AWS or Scaleway credentials
 
 #### Scenario: MCP-only over an existing Snowflake
 

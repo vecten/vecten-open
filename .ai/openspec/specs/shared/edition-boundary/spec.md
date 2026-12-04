@@ -7,7 +7,7 @@ The line between Vecten Open and the Enterprise extensions: the open product is 
 
 ### Requirement: Vecten Open is the complete product
 
-Vecten Open SHALL include both components, deployment to AWS and Scaleway, password and OIDC login, per-person warehouse identity, audit, usage analytics, the feedback loop, the admin panel and admin tools, every skill, the Ossie generator and the dbt importer. The open code MUST contain no licence key check and no telemetry.
+Vecten Open SHALL include both components, deployment to AWS, Scaleway and Azure, password and OIDC login, per-person warehouse identity, audit, usage analytics, the feedback loop, the admin panel and admin tools, every skill, the Ossie generator and the dbt importer. The open code MUST contain no licence key check and no telemetry.
 
 #### Scenario: Fresh open install
 
