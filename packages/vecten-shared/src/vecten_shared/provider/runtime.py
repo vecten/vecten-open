@@ -11,10 +11,12 @@ from pathlib import Path
 from vecten_shared.config import VectenConfig, load_config
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import (
+    POSTGRES_CA_DIR,
     ROLE_FOR_DB,
     ConnectionSpec,
     DbName,
     LogTarget,
+    PostgresTLS,
     check_db_name,
     shipped_account,
     snowflake_names,
@@ -28,6 +30,8 @@ POSTGRES_PORT = 5432
 
 
 class OutputsRuntimeProvider:
+    postgres_verify_ca_only = False
+
     def __init__(self, project_root: Path, env: str):
         self.project_root = project_root
         self.env = env
@@ -99,7 +103,7 @@ class OutputsRuntimeProvider:
                 return self._snowflake_warehouse()
             if warehouse.existing:
                 return self._existing_postgres_warehouse()
-        for instance in self.outputs().postgres.values():
+        for key, instance in self.outputs().postgres.items():
             if db in instance.databases:
                 return ConnectionSpec(
                     kind="postgres",
@@ -108,6 +112,10 @@ class OutputsRuntimeProvider:
                     auth="password",
                     host=instance.host,
                     port=instance.port,
+                    tls=PostgresTLS(
+                        "verify-ca" if self.postgres_verify_ca_only else "verify-full",
+                        f"{POSTGRES_CA_DIR}/{key}.pem",
+                    ),
                 )
         raise Failure(
             ExitCode.PREREQUISITE,
@@ -133,6 +141,7 @@ class OutputsRuntimeProvider:
             auth="impersonation",
             host=host,
             port=warehouse.port or POSTGRES_PORT,
+            tls=PostgresTLS("verify-full", f"{POSTGRES_CA_DIR}/external.pem"),
         )
 
     def _snowflake_warehouse(self) -> ConnectionSpec:

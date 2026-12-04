@@ -67,6 +67,7 @@ from vecten.deploy.outputs import (
     save_outputs,
     write_outputs,
 )
+from vecten.deploy.postgres_tls import RDS_ROOTS
 from vecten.deploy.snowflake import snowflake_root
 from vecten.deploy.terraform import (
     PlannedRoot,
@@ -582,8 +583,13 @@ class AwsProvider(AwsRuntimeProvider):
         with get_tunnel().open(
             host.instance_id, instance.host, instance.port, local_port, self.region()
         ):
-            # At 127.0.0.1 no RDS certificate name can match; SSM picks the far end instead.
-            yield {"host": "127.0.0.1", "port": local_port, "sslmode": "require"}
+            yield {
+                "host": instance.host,
+                "hostaddr": "127.0.0.1",
+                "port": local_port,
+                "sslmode": "verify-full",
+                "sslrootcert": str(RDS_ROOTS),
+            }
 
     def ship(self, env: str, component: str, project_dir: Path) -> None:
         """Ship the content of `project_dir` at its HEAD to the host carrying `component`."""

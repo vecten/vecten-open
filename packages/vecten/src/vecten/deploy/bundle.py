@@ -22,12 +22,14 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+import certifi
 import yaml
 
 from vecten import git_extensions
 from vecten.deploy.feedback import feedback_manifest
 from vecten.deploy.names import name_prefix
 from vecten.deploy.outputs import outputs_text
+from vecten.deploy.postgres_tls import RDS_ROOTS, external_ca
 from vecten.deploy.sizing import tier
 from vecten.deploy.tfvars import DAGS_PAUSED_AT_CREATION, check_tfvars
 from vecten.deploy.vm.apply import HOST_KEYS, OPTIONAL_HOST_KEYS, PLUGIN_DIRS
@@ -336,6 +338,7 @@ def host_document(
         "compose_plugin_version": VERSIONS.docker_compose_plugin,
         "buildx_plugin_version": VERSIONS.docker_buildx_plugin,
         "certbot_image": VERSIONS.certbot_image,
+        "postgres_ca_mount": True,
         "postgres_image": f"postgres:{VERSIONS.postgres_major}",
         "airflow_parallelism": sizing["airflow_parallelism"],
         "mcp_pool_cap": sizing["mcp_pool_cap"],
@@ -365,6 +368,31 @@ def _write_ship_files(stage: Path, env: str, outputs: EnvironmentOutputs, host_d
     agent = resources.files("vecten.deploy.vm").joinpath("apply.py").read_text(encoding="utf-8")
     write_text_atomic(ship_dir / "apply.py", agent)
     shutil.copyfile(setup_sql_path(), ship_dir / "warehouse_setup.sql")
+
+
+def _write_postgres_authorities(
+    project_root: Path,
+    directory: Path,
+    config: VectenConfig,
+    outputs: EnvironmentOutputs,
+    authorities: Mapping[str, bytes] | None,
+) -> None:
+    directory.mkdir()
+    assert config.deploy is not None
+    for key in outputs.postgres:
+        if key not in {"state", "warehouse"}:
+            raise Failure(ExitCode.CONFIG, f"unknown managed PostgreSQL instance {key!r}")
+        target = directory / f"{key}.pem"
+        if config.deploy.cloud == "scaleway":
+            if not authorities or not authorities.get(key):
+                raise Failure(ExitCode.PREREQUISITE, f"missing Scaleway CA for instance {key}")
+            target.write_bytes(authorities[key])
+        elif config.deploy.cloud == "aws":
+            shutil.copyfile(RDS_ROOTS, target)
+        else:
+            shutil.copyfile(certifi.where(), target)
+    if config.warehouse.kind == "postgres" and config.warehouse.existing:
+        shutil.copyfile(external_ca(project_root), directory / "external.pem")
 
 
 def content_mtime(data: bytes) -> int:
@@ -446,6 +474,7 @@ def build_host_bundle(
     metadata: tuple | None = None,
     sources: Mapping[str, Path] | None = None,
     host_extra: Mapping[str, str] | None = None,
+    postgres_authorities: Mapping[str, bytes] | None = None,
 ) -> Path:
     """Write `<out_dir>/<host>-<commit>.tar.gz`; equal inputs give byte-identical tarballs.
 
@@ -483,6 +512,9 @@ def build_host_bundle(
             _served(config, record, outputs, host),
         )
         _write_ship_files(stage, env, outputs, host_doc)
+        _write_postgres_authorities(
+            project_root, stage / SHIP_DIR / "postgres-ca", config, outputs, postgres_authorities
+        )
         lineage, feedback = metadata or prepare_bundle_metadata(
             project_root, config, commit, with_mcp="mcp" in host_doc["components"]
         )

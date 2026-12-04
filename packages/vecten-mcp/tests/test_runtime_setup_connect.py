@@ -1,10 +1,11 @@
 import logging
+from dataclasses import replace
 
 import psycopg
 import pytest
 
 from vecten_mcp.runtime_setup import connect_role, state_url
-from vecten_shared.provider import ConnectionSpec
+from vecten_shared.provider import ConnectionSpec, PostgresTLS
 
 HOST = 'connection failed: connection to server at "10.0.0.5", port 5432 failed: FATAL:  '
 WRONG_PASSWORD = HOST + 'password authentication failed for user "provisioner"'
@@ -97,8 +98,9 @@ STATE = ConnectionSpec(
 
 @pytest.mark.parametrize("cloud", ["aws", "scaleway"])
 def test_a_deployed_state_connection_refuses_plain_text(cloud):
-    url = state_url(STATE, "secret", cloud)
-    assert url.query == {"sslmode": "require"}
+    tls = PostgresTLS("verify-ca" if cloud == "scaleway" else "verify-full", "/ca.pem")
+    url = state_url(replace(STATE, tls=tls), "secret", cloud)
+    assert url.query == tls.parameters()
     assert (url.host, url.port, url.database, url.username) == (
         "db",
         5432,

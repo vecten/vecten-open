@@ -94,6 +94,7 @@ HOST_KEYS = (
     "buildx_plugin_version",
     "certbot_image",
     "postgres_image",
+    "postgres_ca_mount",
     "airflow_parallelism",
     "mcp_pool_cap",
     "plugin_dir",
@@ -101,6 +102,7 @@ HOST_KEYS = (
     "service_network",
 )
 LEGACY_HOST_DEFAULTS = {
+    "postgres_ca_mount": False,
     "private_package_index": False,
     "cloud": "aws",
     "project_id": "",
@@ -1036,10 +1038,10 @@ def _grant_advice(name: str, backend: Backend, env: str) -> str:
     return f"{lead} {backend.grant_steps(env)}, then ship again"
 
 
-def _instance(outputs: dict, database: str) -> dict:
-    for instance in outputs["postgres"].values():
+def _instance_key(outputs: dict, database: str) -> str:
+    for key, instance in outputs["postgres"].items():
         if database in instance["databases"]:
-            return instance
+            return key
     raise AgentError(f"no instance in the outputs holds {database}")
 
 
@@ -1059,7 +1061,7 @@ def _required(backend: Backend, name: str) -> str:
 
 
 def secret_env(
-    host: dict, outputs: dict, run: Run, backend: Backend | None = None
+    host: dict, outputs: dict, run: Run, backend: Backend | None = None, *, restarting: bool = False
 ) -> dict[str, str]:
     backend = backend or backend_for(host, run)
     env = {}
@@ -1074,11 +1076,17 @@ def secret_env(
             value = backend.read_secret(name)
             if value is not None:
                 env[name] = value
-        state = _instance(outputs, "airflow")
+        key = _instance_key(outputs, "airflow")
+        state = outputs["postgres"][key]
+        mode = "verify-ca" if host["cloud"] == "scaleway" else "verify-full"
+        query = f"sslmode={mode}&sslrootcert=/opt/vecten-env/postgres-ca/{key}.pem"
+        # A rollback or reboot can select an older Compose file without the CA mount.
+        if restarting and host["postgres_ca_mount"] is False:
+            query = "sslmode=require"
         password = urllib.parse.quote(env["AIRFLOW_DB_PASSWORD"], safe="")
         env["AIRFLOW_DATABASE_URL"] = (
             f"postgresql+psycopg2://airflow:{password}@{state['host']}:{state['port']}"
-            "/airflow?sslmode=require"
+            f"/airflow?{query}"
         )
     if "mcp" in components:
         env["MCP_STATE_DB_PASSWORD"] = _required(backend, "MCP_STATE_DB_PASSWORD")
@@ -1326,6 +1334,7 @@ def dump(
     urls: dict[str, str],
     backend: Backend,
     image: str,
+    ship_dir: Path,
     http_send: Http | None = None,
 ) -> list[str]:
     """Stream `pg_dump -Fc` of each database `urls` names into its blob, and for a
@@ -1370,7 +1379,8 @@ def dump(
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "PGUSER": user,
             "PGPASSWORD": password,
-            "PGSSLMODE": "require",
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": f"/sql/postgres-ca/{key}.pem",
         }
         args = [
             DOCKER,
@@ -1378,7 +1388,9 @@ def dump(
             "--rm",
             "--network",
             "host",
-            *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE"),
+            "-v",
+            f"{ship_dir}:/sql:ro",
+            *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE", "-e", "PGSSLROOTCERT"),
             image,
             *(
                 ("pg_dumpall", "--roles-only", "--no-role-passwords")
@@ -1426,7 +1438,7 @@ def dump_current(releases: Path, run: Run) -> list[str]:
     release = (releases / "current").resolve()
     host = load_host(release)
     outputs = load_outputs(release, host["env"])
-    return dump(outputs, urls, backend_for(host, run), host["postgres_image"])
+    return dump(outputs, urls, backend_for(host, run), host["postgres_image"], release / SHIP_DIR)
 
 
 def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = None) -> None:
@@ -1446,7 +1458,12 @@ def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = Non
                 f"the {key} instance's master secret is not username/password JSON"
             ) from None
         flags = setup_flags(instance["databases"], with_mcp, _needs_gate_password(host))
-        env = {"PGPASSWORD": password, "PGSSLMODE": "require", "MASTER_ROLE": user}
+        env = {
+            "PGPASSWORD": password,
+            "PGSSLMODE": "verify-ca" if host["cloud"] == "scaleway" else "verify-full",
+            "PGSSLROOTCERT": f"/sql/postgres-ca/{key}.pem",
+            "MASTER_ROLE": user,
+        }
         for flag, pairs in SETUP_PASSWORDS.items():
             if flags[flag] == "true":
                 for sql_name, cloud_name in pairs:
@@ -1828,7 +1845,7 @@ def _start(
         try:
             with step("read secrets"):
                 backend = backend_for(host, run, http)
-                env = secret_env(host, outputs, run, backend)
+                env = secret_env(host, outputs, run, backend, restarting=True)
             with step("run files"):
                 viewers = write_run_files(host, env, run_dir, skip_missing_accounts=True)
             break

@@ -49,6 +49,18 @@ def secret_id(project: str, env: str, name: str) -> str:
     return f"{secret_prefix(project, env)}{scope_for(name)}/{name}"
 
 
+POSTGRES_CA_DIR = "/opt/vecten-env/postgres-ca"
+
+
+@dataclass(frozen=True)
+class PostgresTLS:
+    sslmode: Literal["verify-ca", "verify-full"]
+    sslrootcert: str
+
+    def parameters(self) -> dict[str, str]:
+        return {"sslmode": self.sslmode, "sslrootcert": self.sslrootcert}
+
+
 @dataclass(frozen=True)
 class ConnectionSpec:
     kind: Literal["postgres", "snowflake"]
@@ -59,6 +71,7 @@ class ConnectionSpec:
     port: int | None = None
     account: str | None = None
     warehouse: str | None = None
+    tls: PostgresTLS | None = None
 
 
 @dataclass(frozen=True)

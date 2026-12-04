@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from vecten.deploy.postgres_tls import RDS_ROOTS, external_ca
 from vecten.mcp_onboarding import catalog_rows
 from vecten_shared.config import parse_warehouse_locator
 from vecten_shared.identity_setup import introspection_document, provisioner_script
@@ -130,9 +131,32 @@ def test_postgres_introspection_connects_as_the_locator_user_unless_told_otherwi
     seen = _connect_recorder(monkeypatch, psycopg, "connect")
     locator = "postgresql://mcp_admin@warehouse.acme.test/analytics"
     config = SimpleNamespace(warehouse=parse_warehouse_locator(locator))
+    if flag:
+        ca = tmp_path / "deploy" / "warehouse-ca.pem"
+        ca.parent.mkdir()
+        ca.write_bytes(RDS_ROOTS.read_bytes())
     with pytest.raises(Failure):
         catalog_rows(tmp_path, config, ["marts"], flag)
     assert seen["user"] == user
+    assert seen["sslmode"] == "verify-full"
+    assert seen["sslrootcert"] == str(external_ca(tmp_path))
+    if flag:
+        assert seen["sslrootcert"] == str(tmp_path / "deploy" / "warehouse-ca.pem")
+
+
+@pytest.mark.parametrize("invalid", ["invalid-certificate", "extra-data", "outside"])
+def test_warehouse_ca_refuses_invalid_or_external_files(tmp_path, invalid):
+    root = tmp_path / "project"
+    ca = root / "deploy" / "warehouse-ca.pem"
+    ca.parent.mkdir(parents=True)
+    if invalid == "outside":
+        ca.symlink_to(RDS_ROOTS)
+    elif invalid == "extra-data":
+        ca.write_bytes(RDS_ROOTS.read_bytes() + b"unrelated file data")
+    else:
+        ca.write_text("-----BEGIN CERTIFICATE-----\naaaa\n-----END CERTIFICATE-----\n")
+    with pytest.raises(Failure, match="only public PEM certificates"):
+        external_ca(root)
 
 
 def _snowflake_connect(monkeypatch, *, refuse=None):

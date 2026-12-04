@@ -250,6 +250,7 @@ def ship_hosts(
         if sources is None:
             # Every source is fetched and checked before any host changes.
             sources = git_extensions.write_sources(project_root, config, Path(tmp) / "sources")
+        authorities = plane.postgres_authorities(outputs)
         for host in ship_order(outputs):
             bundle = build_host_bundle(
                 project_root,
@@ -259,6 +260,7 @@ def ship_hosts(
                 host,
                 commit,
                 Path(tmp),
+                postgres_authorities=authorities,
                 metadata=metadata,
                 sources=sources,
             )

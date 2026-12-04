@@ -467,6 +467,17 @@ class ScalewayProvider(ScalewayRuntimeProvider):
                     details={"instance": name},
                 ) from None
 
+    def postgres_authorities(self, outputs: EnvironmentOutputs) -> dict[str, bytes]:
+        rdb = clients.client("rdb", outputs.region)
+        authorities = {}
+        for key in outputs.postgres:
+            name = rds_identifier(self.config().project.name, self.env, key)
+            found = find_instance(rdb, self.cloud_id("project"), name)
+            if not found:
+                raise Failure(ExitCode.PREREQUISITE, f"cannot find the database CA for {name}")
+            authorities[key] = instance_certificate(rdb, str(found["id"]), name)
+        return authorities
+
     def ship_hosts(
         self,
         project_root: Path,

@@ -43,10 +43,10 @@ def project(tmp_path):
     return root
 
 
-def build(root, out_dir, host="platform", outputs=None, commit=COMMIT):
+def build(root, out_dir, host="platform", outputs=None, commit=COMMIT, **kwargs):
     config = load_config(root)
     outputs = EnvironmentOutputs.model_validate(outputs or STANDARD_OUTPUTS)
-    return build_host_bundle(root, config, "prod", outputs, host, commit, out_dir)
+    return build_host_bundle(root, config, "prod", outputs, host, commit, out_dir, **kwargs)
 
 
 def members(path: Path) -> dict[str, tarfile.TarInfo]:
@@ -494,7 +494,12 @@ def test_host_json_carries_the_aws_cloud_contract(project, tmp_path):
 def test_host_json_carries_the_scaleway_cloud_contract(tmp_path):
     root = render_aws(tmp_path / "proj", cloud="scaleway")
     set_facts(root, cloud_ids={"project": SCW_PROJECT_ID})
-    bundle = build(root, tmp_path / "out", outputs=scaleway_outputs())
+    certificates = {"state": b"test state CA", "warehouse": b"test warehouse CA"}
+    bundle = build(
+        root, tmp_path / "out", outputs=scaleway_outputs(), postgres_authorities=certificates
+    )
+    for key, certificate in certificates.items():
+        assert read(bundle, f".vecten/ship/postgres-ca/{key}.pem").encode() == certificate
     host = json.loads(read(bundle, ".vecten/ship/host.json"))
     assert set(host) == set(agent.HOST_KEYS)
     assert host["cloud"] == "scaleway"
@@ -764,3 +769,18 @@ def test_a_bundle_without_services_renders_the_nginx_of_a_project_without_them(p
     outputs = EnvironmentOutputs.model_validate(STANDARD_OUTPUTS)
     expected = generate_nginx_conf(["platform"], vm_hostnames(outputs), "vm")
     assert nginx_conf(build(project, tmp_path / "p")) == expected
+
+
+def test_upgrade_ships_database_trust_with_020_outputs(project, tmp_path):
+    import ssl
+
+    bundle = build(project, tmp_path / "out")
+    trusted = read(bundle, ".vecten/ship/postgres-ca/state.pem")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=trusted)
+    assert context.cert_store_stats()["x509_ca"] > 0
+    compose = yaml.safe_load(read(bundle, ".vecten/stack/docker-compose.yml"))
+    assert (
+        "../ship/postgres-ca:/opt/vecten-env/postgres-ca:ro"
+        in (compose["services"]["airflow-scheduler"]["volumes"])
+    )

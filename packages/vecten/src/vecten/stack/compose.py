@@ -27,7 +27,7 @@ from vecten_shared.declarations import component_for, secret_problem
 from vecten_shared.extension_record import RECORD_FILE, Extension, read_record
 from vecten_shared.names import SECRET_NAME, SECRET_RULE
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import SNOWFLAKE_ACCOUNT_VAR
+from vecten_shared.provider import POSTGRES_CA_DIR, SNOWFLAKE_ACCOUNT_VAR
 from vecten_shared.provider.environment import EnvironmentOutputs
 from vecten_shared.provider.local import local_pg_published_port
 from vecten_shared.services import SERVICE_COMPONENT, Bound, bound_services
@@ -50,6 +50,7 @@ VM_RUN_DIR = "/run/vecten"
 VM_ENVIRONMENT_FILE = "/opt/vecten-env/environment.json"
 # The release holds the outputs under .vecten/environments, one level above the stack.
 VM_ENVIRONMENT_MOUNT = f"../environments/${{VECTEN_ENV}}.json:{VM_ENVIRONMENT_FILE}:ro"
+VM_POSTGRES_CA_MOUNT = f"../ship/postgres-ca:{POSTGRES_CA_DIR}:ro"
 PASSWORDS_FILE_TARGET = "/opt/airflow/simple_auth_manager_passwords.json.generated"
 LOCAL_AUTH_DIR = "/run/vecten-airflow-auth"
 LOCAL_PASSWORDS_FILE = f"{LOCAL_AUTH_DIR}/passwords.json"
@@ -323,6 +324,7 @@ def _airflow_common(
             "../ship/build-lineage.json:/opt/airflow/build-lineage.json:ro",
             f"{VM_RUN_DIR}/airflow_passwords.json:{PASSWORDS_FILE_TARGET}",
             VM_ENVIRONMENT_MOUNT,
+            VM_POSTGRES_CA_MOUNT,
         ]
     else:
         common["environment"]["AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE"] = (
@@ -773,7 +775,7 @@ def generate_compose(
                 "VECTEN_FEEDBACK_MANIFEST": "/app/feedback.json",
             }
             services["mcp-server"]["environment"] |= account_env
-            services["mcp-server"]["volumes"].append(VM_ENVIRONMENT_MOUNT)
+            services["mcp-server"]["volumes"].extend([VM_ENVIRONMENT_MOUNT, VM_POSTGRES_CA_MOUNT])
             services["mcp-server"]["volumes"].append("../ship/feedback.json:/app/feedback.json:ro")
             if config.mcp.admin_panel == "off":
                 # NGINX refuses /admin publicly; a tunnel to the VM's loopback reaches the panel.
@@ -817,7 +819,7 @@ def generate_compose(
         }
         if mode == "vm":
             services["login-gate"]["environment"]["VECTEN_ENVIRONMENT_FILE"] = VM_ENVIRONMENT_FILE
-            services["login-gate"]["volumes"].append(VM_ENVIRONMENT_MOUNT)
+            services["login-gate"]["volumes"].extend([VM_ENVIRONMENT_MOUNT, VM_POSTGRES_CA_MOUNT])
         else:
             services["postgres"]["networks"] = ["default", "login-gate"]
     nginx_depends = {}

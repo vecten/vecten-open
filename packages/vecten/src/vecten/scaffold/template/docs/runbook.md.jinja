@@ -290,18 +290,20 @@ plugin and stays open until you stop it:
       --document-name AWS-StartPortForwardingSessionToRemoteHost \
       --parameters host=<instance host>,portNumber=5432,localPortNumber=15432
 
-and connect in another:
+and connect in another. Download the public RDS root bundle from AWS first:
+
+    curl -fsSLo rds-roots.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
 [% if 'platform' in components and warehouse == 'postgres' %]
-    psql "host=127.0.0.1 port=15432 dbname=warehouse user=admin_<firstname> sslmode=require gssencmode=disable"
+    psql "host=<instance host> hostaddr=127.0.0.1 port=15432 dbname=warehouse user=admin_<firstname> sslmode=verify-full sslrootcert=rds-roots.pem gssencmode=disable"
 [% else %]
-    psql "host=127.0.0.1 port=15432 dbname=postgres user=vecten_master sslmode=require gssencmode=disable"
+    psql "host=<instance host> hostaddr=127.0.0.1 port=15432 dbname=postgres user=vecten_master sslmode=verify-full sslrootcert=rds-roots.pem gssencmode=disable"
 [% endif %]
 `.vecten/environments/<env>.json` names the setup host (`setup_host`), each host's instance id
 (`hosts.<host>.instance_id`) and each instance's address (`postgres.<instance>.host`). The
 master credential of an instance is the secret its `postgres.<instance>.master_secret` names,
 which RDS creates and rotates; its JSON holds `username` (`vecten_master`) and `password`.
-`sslmode=require` rather than `verify-full`, because the certificate names the RDS endpoint,
-not `127.0.0.1`; the connection is still encrypted end to end.
+`hostaddr` directs the connection into the local tunnel. Use the RDS endpoint for `host`
+so `verify-full` checks the name in the server certificate.
 `gssencmode=disable`, because a `psql` built with Kerberos support first asks for GSS
 encryption, and through the tunnel that request hangs without an error.
 [% if 'platform' in components and warehouse == 'postgres' %]
