@@ -274,3 +274,9 @@ def test_the_workflow_runs_the_locked_script_on_release_pushes_with_least_privil
     assert step["env"]["BEFORE"] == "${{ github.event.before }}"
     assert step["env"]["AFTER"] == "${{ github.event.after }}"
     assert (REPO / "scripts/close_issues.py.lock").is_file()
+
+
+def test_the_workflow_restores_no_cache_into_a_job_that_writes_issues():
+    steps = WORKFLOW["jobs"]["close-issues"]["steps"]
+    (setup_uv,) = [s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@")]
+    assert setup_uv["with"]["enable-cache"] is False
