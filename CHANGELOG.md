@@ -5,6 +5,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `vecten group add-member` and `remove-member` accept a person's email address as well as a
+  principal ID in the selected environment.
+
 ### Security
 
 - The VM agent removes the obsolete NGINX Airflow password file on ship, boot and rollback.

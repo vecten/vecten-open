@@ -522,6 +522,13 @@ A successful `vecten login` SHALL leave a record under `.vecten/` naming the ses
 
 `vecten group add <group>`, `vecten group list`, `vecten grant <dataset> --group <group>`, `vecten grant --schema <schema> --group <group>` and `vecten revoke` with the same forms SHALL act through the admin API with the same effect as the panel: a group maps to one warehouse role, a dataset grant becomes `GRANT SELECT` on the dataset's source for that role, and a schema grant covers the schema's tables including future ones. Grants are recorded as desired state and reconciled by the server.
 
+`vecten group add-member` and `vecten group remove-member` SHALL accept a principal ID or a person's email address. An email SHALL match a person in the selected environment by full address, case-insensitively. An unknown address SHALL be refused before membership changes.
+
+#### Scenario: Add a group member by email
+
+- **WHEN** an administrator runs `vecten group add-member sales Grace@acme.test` for the provisioned person `grace@acme.test`
+- **THEN** the command adds the same principal to `sales` as using that person's ID
+
 #### Scenario: Grant from the CLI
 
 - **WHEN** `vecten grant orders --group sales` runs
