@@ -1,4 +1,5 @@
 import importlib
+import json
 import re
 import sys
 import tomllib
@@ -254,3 +255,22 @@ def test_repository_ci_runs_the_browser_tests_in_the_table_playwright_image():
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())["jobs"]
     images = {name: job["container"]["image"] for name, job in jobs.items() if "container" in job}
     assert images == {"browser-auth": VERSIONS.ci_playwright_image}
+
+
+def _renovate_patterns(file: str) -> list[re.Pattern[str]]:
+    config = json.loads((REPO / "renovate.json").read_text())
+    return [
+        re.compile(pattern.replace("(?<", "(?P<"))
+        for manager in config["customManagers"]
+        if any(re.search(p.strip("/"), file) for p in manager["managerFilePatterns"])
+        for pattern in manager["matchStrings"]
+    ]
+
+
+def test_renovate_reads_every_action_pin_and_the_ci_image_in_the_table():
+    # A pin its patterns stop matching would silently stop being updated.
+    table = "packages/vecten-shared/src/vecten_shared/versions.toml"
+    text = (REPO / table).read_text()
+    matched = {m["depName"] for p in _renovate_patterns(table) for m in p.finditer(text)}
+    actions = {uses.split("@")[0] for uses in VERSIONS.github_actions.values()}
+    assert matched == actions | {VERSIONS.ci_playwright_image.split(":")[0]}
