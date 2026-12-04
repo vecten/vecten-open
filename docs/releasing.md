@@ -1457,11 +1457,30 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     An item this list does not name is a gap in this page: record it, answer it from what its
     own text says if that is a fact you have, and otherwise put it in the sign-in sitting.
 11. **One pipeline run.** The `placeholder` source never syncs, so trigger `dbt_build` by
-    hand. When running this check on the laptop, start the stack with `vecten up` from the
-    generated project's root. Once `dbt_build` appears in the
-    [local Airflow UI](orchestration.md#reading-airflow-on-the-laptop), unpause that DAG,
-    then trigger it and wait for the run to show `success`. New local DAGs
-    start paused, so a run triggered while paused stays queued.
+    hand. On the laptop, start the generated project with the CLI under test. For the
+    upgrade run, step 12 below switches from the previous release to the candidate.
+
+    ```sh
+    ~/vecten-live-tools/scripts/live/live run --cwd <project> -- \
+      uv run --no-project --python <cli>/bin/python vecten up
+    ```
+
+    New local DAGs start paused. In the generated project’s scheduler, list the DAGs until
+    `dbt_build` appears. Then unpause it, trigger it and note the run ID.
+
+    ```sh
+    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
+      exec -T airflow-scheduler airflow dags list
+    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
+      exec -T airflow-scheduler airflow dags unpause dbt_build
+    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
+      exec -T airflow-scheduler airflow dags trigger dbt_build
+    docker compose --profile '*' -f <project>/.vecten/stack/docker-compose.yml \
+      exec -T airflow-scheduler airflow dags list-runs dbt_build
+    ```
+
+    Repeat the last command until that run reaches `success`. If it fails, record the
+    failure in the [results file](#the-results-file).
 
     On AWS, through SSM ([A shell on a host](#a-shell-on-a-host)), on the platform host:
 
@@ -2022,13 +2041,14 @@ Only once no decision is open and the maintainer has merged the fixes and the ti
    compare links at its foot: `[Unreleased]` compares `v<version>...HEAD`, and a new
    `[<version>]` line compares `v<previous>...v<version>`.
 3. Before bumping the version, check that the platform and MCP deployment bundles match
-   their expected SHA-256 hashes. From the repository root, save the test output in a fresh
-   directory so you can compare the bundles after the bump. Confirm the test passes.
+   their expected SHA-256 hashes. From the repository root, keep the archives under
+   `.claude/bundle-check-<version>/` so they can be compared after the bump. Confirm the
+   test passes.
 
    ```sh
-   bundle_check_dir=$(mktemp -d)
-   .venv/bin/pytest -vv --basetemp="$bundle_check_dir/before" packages/vecten/tests/test_git_ship.py \
-     -k ships_the_bytes_it_shipped_before_them
+   mkdir -p .claude/bundle-check-<version>
+   .venv/bin/pytest -vv --basetemp=.claude/bundle-check-<version>/before \
+     packages/vecten/tests/test_git_ship.py -k ships_the_bytes_it_shipped_before_them
    ```
 
    Bump the version and confirm the lock:
@@ -2039,13 +2059,21 @@ Only once no decision is open and the maintainer has merged the fixes and the ti
    ~/vecten-live-tools/scripts/live/live run --github upstream -- uv sync --locked --all-packages
    ```
 
-   In the same shell, rerun the test with `--basetemp="$bundle_check_dir/after"`. If the
-   hashes changed, the `before` and `after` directories each hold the test's
+   From the repository root, run the same check against the bumped version.
+
+   ```sh
+   .venv/bin/pytest -vv --basetemp=.claude/bundle-check-<version>/after \
+     packages/vecten/tests/test_git_ship.py -k ships_the_bytes_it_shipped_before_them
+   ```
+
+   If the hashes changed, the `before` and `after` directories each hold the test's
    archives under `*/out/`. For each changed bundle (`platform` or `mcp`), extract its
    before and after archives into separate directories and run `diff -ru` on their contents.
-   Once the differences match the intended release changes, copy the new hash for that
-   bundle from `found` in the assertion output into the matching `UNCHANGED_BUNDLES` entry in
-   that test file. Rerun the test and include the updated hashes in the release commit.
+   Use the working-tree diff from `bump-version` to account for each archive change, such as
+   an image tag moving to the release version. Investigate any unexplained difference before
+   updating a hash. For each accounted-for change, copy the new hash from `found` in the
+   assertion output into that bundle’s `UNCHANGED_BUNDLES` entry. Rerun the test and include
+   the updated hashes in the release commit.
 
 4. Stage the changed tracked files, commit, push and open the pull request:
 
