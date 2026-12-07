@@ -63,6 +63,33 @@ dependency.
 Questions, cell values, field descriptions and `ai_context` are rendered as text nodes only.
 The card does not use `innerHTML`, does not evaluate content, and builds no links from data.
 
+### Claude Code is the target host, and its route is open
+
+Claude Code does not document rendering MCP Apps in the CLI, the VS Code and JetBrains
+extensions, the desktop app or the web. It documents images in tool results and, in the VS
+Code extension, plugin mods that draw panels. The routes, in the order they should be tried:
+
+1. **A link to the same panel on the MCP host.** When the client did not declare
+   `io.modelcontextprotocol/ui`, the text content ends with one line linking to
+   `https://mcp.<domain>/apps/answer/<receipt id>`. The page serves the same bundle behind the
+   existing sign-in gate, opens only for the receipt's owner or an admin (the
+   `verify_receipt` rule), and makes its calls to the tool service as the signed-in person.
+   It works in every client, including a terminal. The audit stores no rows, so opening the
+   page reruns the request: the page states the time it ran, its new receipt and the original
+   receipt, and the audit links both in one request chain. Numbers can differ from the chat
+   answer if the warehouse changed in between; the page says so when the SQL hashes match but
+   the row counts differ.
+2. **A mod in the Vecten Claude Code plugin** that renders `ui://` resources in the VS Code
+   extension's panel. Vecten already ships a Claude Code plugin. Whether a mod can host a
+   sandboxed frame and relay tool calls through the session is unknown; the spike answers it.
+3. **Claude Code adds MCP Apps support.** Nothing in the server would change.
+4. **An inline chart image** in the tool result. Static, adds image tokens to the model's
+   context on every answer, and carries no receipt link. Last resort.
+
+Task 0.1 spikes routes 1 and 2 and records the result here before task 1 starts. Route 1
+changes the text content for clients without the extension, which the next decision
+otherwise forbids; that exception is part of what the spike decides.
+
 ## Risks
 
 - **A wrong chart.** Mitigated by the additivity rule above and by tests that assert which
@@ -72,13 +99,16 @@ The card does not use `innerHTML`, does not evaluate content, and builds no link
 - **Data leaving the audited path.** There is no download or copy-all control in v1.
   Clients may still allow selecting text in the frame; that is the same exposure as the
   text answer.
-- **Spec maturity.** The extension's spec and SDK are pinned to one version. Hosts
-  differ: claude.ai, Claude Desktop, ChatGPT and VS Code render apps; terminal clients such
-  as Claude Code do not, and keep today's text.
+- **The main host does not render apps.** Until the Claude Code route lands, most people
+  see no change. The spike comes first so this change does not ship value only to Claude
+  chat users.
+- **Spec maturity.** The extension's spec and SDK are pinned to one version.
 - **SDK support.** Whether `mcp>=2.3,<2.4` already passes `_meta` on tools and resources and
   `structuredContent` on results is checked first (task 1.1). If it does not, the change waits for an SDK
   release rather than patching the SDK.
 
 ## Open questions
+
+- The Claude Code route (see above), decided by task 0.1.
 
 - The default for `mcp_apps` once the card is proven: stay off, or turn on in the next minor.

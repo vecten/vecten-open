@@ -2,6 +2,10 @@
 
 Each task starts with a failing test.
 
+## 0. Claude Code route
+
+- [ ] 0.1 Spike: (a) the receipt-scoped panel page on the MCP host behind the sign-in gate, opened from a link in a Claude Code CLI session; (b) a Vecten plugin mod rendering `ui://vecten/answer-card` in the VS Code extension and relaying tool calls. Record which works, and the decision, in design.md; add the chosen route's requirements to the spec before task 1
+
 ## 1. Server
 
 - [ ] 1.1 Check that `mcp>=2.3,<2.4` passes `_meta` on tools and resources, `structuredContent` on results, and the client's declared extensions at initialize; if not, stop and record which SDK release is needed
