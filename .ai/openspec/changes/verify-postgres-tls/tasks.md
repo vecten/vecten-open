@@ -3,7 +3,12 @@
 - [x] Test upgrade compatibility, rollback to a legacy bundle, and certificate rejection.
 - [x] Verify client reconnection, wrong CA, and wrong tunnel hostname on private AWS RDS.
 
-- [ ] Upgrade a live Scaleway deployment from 0.2.0, verify reconnection, and confirm the clients refuse an unrelated CA.
-- [ ] Upgrade a live Azure deployment from 0.2.0, verify reconnection, and confirm the clients refuse an unrelated CA.
-- [ ] Run the live Azure final backup and restore rehearsal with both the database and roles dumps.
+- [x] Upgrade a live Scaleway deployment from 0.2.0, verify reconnection, and confirm the clients refuse an unrelated CA.
+  - Live, 0.2.1rc1 on Scaleway: Postgres and Snowflake projects deployed on 0.2.0 and upgraded. Airflow, the MCP state store, dbt and dlt use `verify-ca` with the instance CA and connect over TLS 1.3. With an unrelated CA, Airflow (psycopg2) and the MCP (psycopg 3) both fail with "certificate verify failed". Every container came back healthy after a reboot.
+- [x] Upgrade a live Azure deployment from 0.2.0, verify reconnection, and confirm the clients refuse an unrelated CA.
+  - Live, 0.2.1rc1 on Azure: Postgres and Snowflake projects deployed on 0.2.0, where Airflow used `sslmode=require`, and upgraded. Airflow, the MCP state store, dbt and dlt use `verify-full` and connect over TLS 1.3. With an unrelated CA, Airflow and the MCP both fail with "certificate verify failed". `dbt_build` succeeds after the upgrade.
+  - Live, 0.2.1rc1 on AWS: the same checks pass for the full candidate upgraded from 0.2.0 on Postgres and Snowflake.
+- [x] Run the live Azure final backup and restore rehearsal with both the database and roles dumps.
+  - Live, 0.2.1rc1 on Azure: `vecten destroy` took the `warehouse`, `airflow` and `mcp_state` dumps and the roles dump with `verify-full`. After a redeploy, the generated runbook's restore path restored them. The roles file reported the 40 expected errors, every `pg_restore` step exited 0, and `vecten ship` succeeded. Owners and role memberships matched the pre-destroy listing exactly, Airflow's history returned and `dbt_build` succeeded on the restored data.
 - [ ] Ship a live self-managed PostgreSQL warehouse project with its private CA in `deploy/warehouse-ca.pem` and confirm the deployed MCP can query the warehouse.
+  - Not run for 0.2.1rc1: the maintainer skipped it. The Docker onboarding tests cover the private-CA path.
