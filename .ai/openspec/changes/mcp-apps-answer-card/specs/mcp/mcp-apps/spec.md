@@ -1,0 +1,136 @@
+## ADDED Requirements
+
+### Requirement: The mcp_apps setting switches apps on
+
+The server SHALL offer MCP Apps only while the `mcp_apps` setting is `true`. It defaults to
+`false`. While it is `false`, no tool carries `_meta.ui`, no `ui://` resource is listed or
+readable, and `answer_card_query` is neither listed nor callable.
+
+#### Scenario: Setting off
+
+- **WHEN** `mcp_apps` is `false` and a person lists tools and resources
+- **THEN** `query_metrics` and `sql-exec` carry no `_meta.ui`, no `ui://` resource is listed, and `answer_card_query` is absent
+
+#### Scenario: Setting switched on
+
+- **WHEN** an admin sets `mcp_apps` to `true`
+- **THEN** sessions that list tools afterwards see `_meta.ui.resourceUri` of `ui://vecten/answer-card` on `query_metrics` and `sql-exec`
+
+### Requirement: Query tools return structured content
+
+While `mcp_apps` is on, `query_metrics` and `sql-exec` SHALL return their response body as
+`structuredContent` as well as the text content they return today, including on refusals
+and errors. The text content SHALL be unchanged, so the model reads the same rows as before.
+
+#### Scenario: Compiled answer
+
+- **WHEN** a `query_metrics` request compiles and runs
+- **THEN** `structuredContent` holds the rows, columns, SQL, definitions, additivity, `rows_may` and receipt
+- **AND** the text content is identical to the response with `mcp_apps` off
+
+#### Scenario: Client without app support
+
+- **WHEN** a client that did not declare `io.modelcontextprotocol/ui` calls `query_metrics`
+- **THEN** it receives the same text content as with `mcp_apps` off
+
+### Requirement: The answer card resource
+
+The server SHALL serve `ui://vecten/answer-card` with MIME type `text/html;profile=mcp-app`
+from a file shipped in the `vecten-mcp` wheel. The resource SHALL declare a content security
+policy with no connect, resource, frame or base-URI domains, and the document SHALL load
+nothing from any origin. The resource SHALL be listed and readable by every authenticated
+principal who can call `query_metrics`.
+
+#### Scenario: Reading the resource
+
+- **WHEN** a person reads `ui://vecten/answer-card`
+- **THEN** the result is the shipped HTML with MIME type `text/html;profile=mcp-app` and a CSP naming no external domain
+
+#### Scenario: Every declared resource exists
+
+- **WHEN** the server starts
+- **THEN** every `_meta.ui.resourceUri` on a registered tool resolves to a shipped resource, or startup fails naming the tool and the URI
+
+### Requirement: answer_card_query re-queries an answer
+
+`answer_card_query` SHALL accept a `query_metrics` request plus `parent_receipt`, and SHALL
+compile and run it exactly as `query_metrics` does: same identity, row cap, timeout, deny
+policy, refusals and receipt. Its `_meta.ui.visibility` SHALL be `["app"]`. The server SHALL
+list it only in sessions whose client declared `io.modelcontextprotocol/ui` at initialize.
+
+#### Scenario: Change of grain
+
+- **WHEN** the card calls `answer_card_query` with the original request at grain `quarter` and the original receipt as `parent_receipt`
+- **THEN** the response is what `query_metrics` returns for that request, with a new receipt
+
+#### Scenario: Another principal's receipt
+
+- **WHEN** `parent_receipt` names a receipt of a different principal, an unknown id or one past retention
+- **THEN** the call is refused with reason `invalid_parent_receipt` before any warehouse connection opens, and the refusal is audited
+
+#### Scenario: Client without app support
+
+- **WHEN** a client that did not declare the extension lists tools
+- **THEN** `answer_card_query` is absent
+
+### Requirement: The card shows only server-produced figures
+
+The answer card SHALL display only values present in a server response. It MUST NOT compute
+totals, subtotals, averages or any other aggregate of loaded rows. It SHALL offer a stacked
+or summed chart only for metrics whose `rows_may` includes `sum_across_dimensions`, and for
+metrics with `sum_across_non_time` only across non-time dimensions. A change of grouping or
+grain SHALL be an `answer_card_query` call.
+
+#### Scenario: Ratio metric
+
+- **WHEN** the card shows `product_share`, marked `non_additive`
+- **THEN** it offers a table and an unstacked line or bar chart, and no stacked view or total row
+
+#### Scenario: Regrouping
+
+- **WHEN** the person changes the grouping from `country` to `region`
+- **THEN** the card calls `answer_card_query` and renders that response with its receipt, not a regrouping of the loaded rows
+
+### Requirement: The card shows provenance
+
+The answer card SHALL show the receipt id, the model commit, the definitions used and,
+behind a disclosure, the SQL that ran. A refusal SHALL show its reason and context and no
+rows. A result cut by the row cap SHALL say so.
+
+#### Scenario: Receipt shown
+
+- **WHEN** the card renders a compiled answer
+- **THEN** it shows the receipt id and model commit from that response's `receipt`
+
+### Requirement: The card reports a wrong answer through report_feedback
+
+The answer card SHALL let the person send a report by choosing one of the five feedback
+categories and writing what they expected. It SHALL call `report_feedback` with
+`raised_by: "user"`, the question, the text of what was returned, and as `tool_calls` the
+original call and every `answer_card_query` call that followed it, at most 20.
+
+#### Scenario: Report from the card
+
+- **WHEN** the person flags an answer as `wrong definition` and writes "Revenue excluding refunds"
+- **THEN** the card calls `report_feedback` with those values and `raised_by: "user"`, and shows the returned report id
+
+### Requirement: The card renders content as untrusted text
+
+The answer card SHALL render questions, cell values, column names, descriptions and
+`ai_context` as text only. It MUST NOT insert them as markup, evaluate them, or build links
+from them.
+
+#### Scenario: Markup in a cell
+
+- **WHEN** a cell holds `<img src=x onerror=alert(1)>`
+- **THEN** the card shows that string as text and runs no script
+
+### Requirement: The card keeps the model informed
+
+After each `answer_card_query` that returns, the answer card SHALL update the model's
+context with one line naming the new request and its receipt id.
+
+#### Scenario: Re-query summary
+
+- **WHEN** the person changes the grain to `quarter` and the call returns
+- **THEN** the card sends `ui/update-model-context` naming the metric, dimensions, grain and new receipt id
