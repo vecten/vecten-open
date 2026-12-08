@@ -27,18 +27,25 @@ TAIL_LINES = 20
 LOCK_TIMEOUT = "-lock-timeout=10m"
 LOCK_RETRIES = 3
 LOCK_RETRY_DELAY = 5
-# Terraform's lock wait gives up at once when the lock object is gone again before it reads
-# the holder's details: its conditional write's 412 meets a 404 on the read. That command
-# never held the lock and changed nothing, so it runs again.
-_LOCK_VANISHED = (
-    "Error acquiring the state lock",
-    "unable to retrieve file from S3 bucket",
-    "StatusCode: 404",
+# Two lock races that a command loses at once, without the lock wait. Neither command held
+# the lock or changed anything, so it runs again.
+_LOCK_RACES = (
+    # S3: the lock object is gone again before Terraform reads the holder's details, so its
+    # conditional write's 412 meets a 404 on the read.
+    (
+        "Error acquiring the state lock",
+        "unable to retrieve file from S3 bucket",
+        "StatusCode: 404",
+    ),
+    # Azure: `init` of a state blob that does not exist yet writes an empty one under a lease
+    # it takes once, so a plan and a deploy initialising a new environment together collide.
+    ("failed to lock azure state",),
 )
 # A failing provider can print variable values, request parameters or a remote URL holding
-# credentials on stderr, so any line that looks like one never reaches a message.
+# credentials on stderr, so any line that looks like one never reaches a message. A bare
+# "private" would also drop every line naming a private network.
 _SECRET_LINE = re.compile(
-    r"password|secret|token|credential|private|key\s*[=:]|://[^\s/@]+@", re.IGNORECASE
+    r"password|secret|token|credential|private[ _-]?key|key\s*[=:]|://[^\s/@]+@", re.IGNORECASE
 )
 OWNED_ENV_PREFIXES = ("SNOWFLAKE_",)
 FRAGMENT = 16
@@ -115,18 +122,27 @@ def redacted_tail(stderr: str, lines: int = TAIL_LINES, secrets: Iterable[str] =
     Each of `secrets` is masked where it appears whole, and a line holding any `FRAGMENT`
     characters of one is dropped: a provider can quote one line of a multi-line key.
     """
+    return _redacted(stderr, secrets)[0][-lines:]
+
+
+def _redacted(stderr: str, secrets: Iterable[str]) -> tuple[list[str], int]:
+    """The non-blank lines `redacted_tail` keeps, and how many non-blank lines it drops."""
     values = sorted({s for s in secrets if s}, key=len, reverse=True)
     fragments = set().union(*(_fragments(v) for v in values)) if values else set()
     kept = []
+    dropped = 0
     for line in (stderr or "").splitlines():
         for value in values:
             line = line.replace(value, REDACTED)
-        if not line.strip() or _SECRET_LINE.search(line):
+        if not line.strip():
             continue
-        if any(line[i : i + FRAGMENT] in fragments for i in range(len(line) - FRAGMENT + 1)):
+        if _SECRET_LINE.search(line) or any(
+            line[i : i + FRAGMENT] in fragments for i in range(len(line) - FRAGMENT + 1)
+        ):
+            dropped += 1
             continue
         kept.append(line)
-    return kept[-lines:]
+    return kept, dropped
 
 
 def _login_hint(step: str, stderr: str) -> str | None:
@@ -143,10 +159,10 @@ def _login_hint(step: str, stderr: str) -> str | None:
     )
 
 
-def _lock_vanished(stderr: str) -> bool:
+def _lost_lock_race(stderr: str) -> bool:
     # Terraform wraps its messages, so a phrase can span lines.
     flat = " ".join((stderr or "").split())
-    return all(phrase in flat for phrase in _LOCK_VANISHED)
+    return any(all(phrase in flat for phrase in race) for race in _LOCK_RACES)
 
 
 def _run(
@@ -159,7 +175,7 @@ def _run(
 ) -> subprocess.CompletedProcess:
     result = runner.run(args, cwd, env)
     for _ in range(LOCK_RETRIES):
-        if result.returncode == 0 or not _lock_vanished(result.stderr):
+        if result.returncode == 0 or not _lost_lock_race(result.stderr):
             break
         sleep(LOCK_RETRY_DELAY)
         result = runner.run(args, cwd, env)
@@ -167,11 +183,16 @@ def _run(
         return result
     # Only the filtered tail of stderr is reported: stdout carries the plan, which can name
     # every resource attribute.
-    tail = redacted_tail(result.stderr, secrets=secrets)
+    kept, withheld = _redacted(result.stderr, secrets)
+    tail = kept[-TAIL_LINES:]
     message = f"terraform {step} in {cwd.name} failed (exit {result.returncode})"
     hint = _login_hint(step, result.stderr)
     if hint:
         message += f"; {hint}"
+    if withheld:
+        # Without this, a failure whose every line was withheld reads as one with no output.
+        noun = "line" if withheld == 1 else "lines"
+        message += f"; {withheld} {noun} of its error output withheld as possibly secret"
     if tail:
         message += "; the last lines of its error output:\n" + "\n".join(tail)
     raise Failure(

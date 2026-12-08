@@ -970,6 +970,21 @@ destroy refuses and applies nothing: the environment differs from the committed 
 in a way that would replace a resource, and a person reconciles the two, starting from
 `terraform plan` in `deploy/terraform/scaleway`, before running destroy again.
 
+### Several database instances of one name
+
+An apply that the Scaleway API answered with errors can leave several database instances of
+one name, because the provider retried the create. Deploy, ship and destroy then refuse with
+exit 4, naming each instance's ID and status. Terraform's state holds one of them. To read its
+ID, initialise `deploy/terraform/scaleway` as step 4 of "Restore the warehouse" shows, then run
+this with `<key>` as the instance's key, `state` or `warehouse`:
+
+    terraform state show 'module.environment.module.postgres["<key>"].scaleway_rdb_instance.this' \
+      | grep -E '^\s+id\s'
+
+Delete each other instance with `scw rdb instance delete <instance id> region=<region>`, then
+run the command again. Scaleway refuses to delete an instance stuck in `provisioning`; its
+support removes it.
+
 ### Choose before the first deploy
 
 - `region` in `deploy/envs/<env>.tfvars` must equal `region` under `[deploy]` in

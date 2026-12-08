@@ -59,10 +59,12 @@ def final_snapshots(
     `absent` instead.
     """
     taken: list[tuple[str, str]] = []
-    for key in sorted(outputs.postgres):
-        name = rds_identifier(project, env, key)
+    # Every instance is found before the first snapshot, so a refused lookup leaves none.
+    names = {key: rds_identifier(project, env, key) for key in sorted(outputs.postgres)}
+    found = {key: find_instance(rdb, project_id, name) for key, name in names.items()}
+    for key, name in names.items():
         snapshot = snapshot_name(project, env, key, now)
-        instance = find_instance(rdb, project_id, name)
+        instance = found[key]
         if instance is None:
             absent.append(name)
             continue
