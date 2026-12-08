@@ -2106,9 +2106,60 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    (every entry of `<created>` without `destroyed_at`, and why), every hand-off of the run with
    its cause, and the pull requests opened.
 
+### The Snowflake check
+
+`snowflake-live.yml` runs the MCP's tests against the shared Snowflake account: provisioning,
+acting as the signed-in person, app SQL and cleanup. No other check covers them on a real
+account, and nothing starts the workflow but this check. It runs on the release branch's head
+once the maintainer has merged the fixes and the ticks.
+
+1. Fetch, and note the commit the release will be made from, `<sha>`:
+
+   ```sh
+   ~/vecten-live-tools/scripts/live/live run --github upstream -- git fetch origin
+   ~/vecten-live-tools/scripts/live/live run --github upstream -- \
+     git rev-parse origin/release/<version>
+   ```
+
+2. Start the workflow on the release branch:
+
+   ```sh
+   ~/vecten-live-tools/scripts/live/live run --github upstream -- \
+     gh workflow run snowflake-live.yml --repo vecten/vecten-open --ref release/<version>
+   ```
+
+   It prints the new run's URL, whose last segment is `<run id>`, when GitHub returns one.
+   When it prints none, find the run by branch, commit and event, repeating every few seconds
+   until it appears. An unfiltered `gh run list` returns the latest run of any ref, so it can
+   name an older run of another commit:
+
+   ```sh
+   ~/vecten-live-tools/scripts/live/live run --github upstream -- \
+     gh run list --repo vecten/vecten-open --workflow snowflake-live.yml \
+     --branch release/<version> --commit <sha> --event workflow_dispatch --limit 1 \
+     --json databaseId,headSha,createdAt
+   ```
+
+3. Watch that run, then confirm it ran the commit of step 1 and passed:
+
+   ```sh
+   ~/vecten-live-tools/scripts/live/live run --github upstream -- \
+     gh run watch <run id> --repo vecten/vecten-open --exit-status
+   ~/vecten-live-tools/scripts/live/live run --github upstream -- \
+     gh run view <run id> --repo vecten/vecten-open --json headSha,conclusion,url
+   ```
+
+   It counts only when `headSha` is the commit of step 1 and `conclusion` is `success`.
+   Record one row, `snowflake-live: release head`, with the commit and the run's URL.
+
+A failure is a finding ([Findings](#findings)). When anything merges into the release branch
+after step 1, its head is no longer the commit that passed: run the steps again on the new
+head before the release commit.
+
 ### The release commit
 
-Only once no decision is open and the maintainer has merged the fixes and the ticks:
+Only once no decision is open, the maintainer has merged the fixes and the ticks, and
+[the Snowflake check](#the-snowflake-check) has passed on the release branch's head:
 
 1. Branch from the release branch:
 
