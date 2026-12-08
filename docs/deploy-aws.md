@@ -14,10 +14,11 @@ temporary AWS credentials, so no AWS key is stored in GitHub.
 ## Before you start
 
 Use an AWS account that holds this project and nothing else. The role GitHub Actions deploys
-with carries AWS's `PowerUserAccess` policy, which reaches every resource in the account outside
-IAM, so a workflow run or a leaked deploy credential could read or change any other workload
-in the same account. That includes the project's other environments: when `staging` and `prod`
-share an account, a `staging` deploy job can read `prod`'s secrets and run commands on its VMs.
+with carries AWS's `PowerUserAccess` policy, which allows every action outside IAM, AWS
+Organizations and Account Management, so a workflow run or a leaked deploy credential could read
+or change any other workload in the same account. That includes the project's other
+environments: when `staging` and `prod` share an account, code running with the `staging` deploy
+role can read `prod`'s secrets and run commands on its VMs.
 One account per project keeps that reach to the project; one account per environment keeps
 each environment's deploy role away from the others.
 
