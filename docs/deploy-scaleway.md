@@ -48,6 +48,11 @@ database first, the only guard against deletion Managed Databases offer. The ren
 `docs/runbook.md` covers what bootstrap creates, the VM's key and its rotation, shipping by
 pull, admin access, restore and destroy.
 
+An apply that the Scaleway API answered with errors can leave several database instances of
+one name. Deploy, ship and destroy then refuse with exit 4, naming each instance's ID; the
+runbook's "Several database instances of one name" says how to find the one Terraform holds and
+delete the others.
+
 ## Cost
 
 `vecten estimate --cloud scaleway --json` prints the approximate monthly hosting cost for a

@@ -9,6 +9,14 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a
   principal ID in the selected environment.
+- On Azure, the first `vecten deploy` of a new environment no longer fails at `terraform init`
+  when the plan that `vecten github push` started is creating the empty state at the same time.
+- On Scaleway, deploy, ship and destroy refuse with exit 4 when the project holds several
+  database instances of one name, naming each one's ID and status, instead of acting on the
+  first. `destroy` refuses before taking any final snapshot. The runbook says how to clear the
+  duplicates.
+- A failed Terraform step shows error lines that name a private network, and says how many
+  lines it withheld because they may hold a secret.
 
 ### Security
 
