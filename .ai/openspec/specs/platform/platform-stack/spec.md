@@ -7,11 +7,11 @@ The Docker Compose stack that runs both components on a laptop and on cloud VMs:
 
 ### Requirement: Compose services are grouped into profiles
 
-The stack SHALL define the profiles `platform` (`airflow-api-server`, `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer`, `log-cleaner`), `mcp` (`mcp-server`) and `local` (`postgres`), with `nginx` in every profile, and no other services. `up` SHALL start the profiles that `components` names plus `local`. A VM SHALL run the profile of the component shipped to it and never the `local` profile.
+The stack SHALL define `platform` (Airflow API server, scheduler, DAG processor, triggerer and log cleaner), `mcp` (MCP server and, for a bound login route, login gate) and `local` (Postgres), with NGINX in every profile. The other services SHALL be bound extensions in their host component's profile. Local up SHALL start the configured components and local profile. A VM SHALL run its assigned components and never the local profile.
 
 #### Scenario: Both components on a laptop
 
-- **WHEN** `up` completes in a project with both components
+- **WHEN** `up` completes in a project with both components and no bound service
 - **THEN** the `platform`, `mcp` and `local` profiles are running: the five platform services, `mcp-server`, `postgres` and `nginx`
 
 #### Scenario: MCP-only on a laptop
@@ -23,6 +23,11 @@ The stack SHALL define the profiles `platform` (`airflow-api-server`, `airflow-s
 
 - **WHEN** a project with both components under the `standard` profile is deployed
 - **THEN** the platform VM runs the `platform` profile and `nginx`, the MCP VM runs the `mcp` profile and `nginx`, and neither runs `postgres`
+
+#### Scenario: Bound service on the platform host
+
+- **WHEN** a project under `standard` binds one service with `host = "platform"` and is deployed
+- **THEN** the service runs on the platform VM and not on the MCP VM
 
 ### Requirement: State lives on the managed Postgres
 
@@ -55,7 +60,7 @@ The stack SHALL run Airflow 3.x with the LocalExecutor. The Airflow version SHAL
 
 ### Requirement: NGINX routes by hostname
 
-NGINX SHALL route `airflow.<domain>` to the Airflow UI and `mcp.<domain>` to the MCP server, which serves the MCP endpoint, the OAuth pages and the admin panel, and SHALL refuse any other host or path. Both hostnames SHALL be issued under every profile. On the laptop `up` SHALL print one URL per started component, distinguished by port or by local hostnames.
+NGINX SHALL route the Airflow hostname to Airflow and the MCP hostname to the MCP server for its MCP endpoint, OAuth, gate authorization and admin panel. On the MCP hostname, the service gate's start, callback, logout and verify paths SHALL go to the separate gate. A bound service hostname SHALL serve only its bound routes, gate paths and health path, and no service route SHALL be served on `airflow.<domain>` or `mcp.<domain>`. Unknown hosts and paths SHALL be refused. Both built-in names SHALL be issued under every profile and local up SHALL print the started routes.
 
 #### Scenario: Airflow host
 
@@ -67,15 +72,20 @@ NGINX SHALL route `airflow.<domain>` to the Airflow UI and `mcp.<domain>` to the
 - **WHEN** a client requests `https://mcp.<domain>/`
 - **THEN** the MCP server answers, with the MCP endpoint, login and consent pages and the panel under it
 
+#### Scenario: Service host
+
+- **WHEN** a client requests `https://portal.<domain>/` and `portal` is bound to a service with a route at `/`
+- **THEN** the service answers, subject to the route's access
+
 #### Scenario: Other host or path
 
-- **WHEN** a client requests an unknown hostname or a path neither component serves
+- **WHEN** a client requests an unknown hostname or a path no component or bound route serves
 - **THEN** the request is refused with an HTTP error, not proxied
 
 #### Scenario: Minimal profile routing
 
-- **WHEN** both components run on one VM
-- **THEN** one `nginx` routes `airflow.<domain>` and `mcp.<domain>` to the two profiles on that host
+- **WHEN** both components and one service run on one VM
+- **THEN** one `nginx` routes `airflow.<domain>`, `mcp.<domain>` and the service's hostname to their services on that host
 
 ### Requirement: TLS on cloud and locally
 
@@ -98,7 +108,7 @@ On a cloud deployment NGINX SHALL serve HTTPS with a Let's Encrypt certificate f
 
 ### Requirement: Airflow's own login guards the Airflow host
 
-NGINX SHALL pass every path on the Airflow host to Airflow without HTTP authentication of its own, and Airflow's auth manager SHALL require its login for the UI and the API; its admin password SHALL come from the secrets provider, not from a file in the project. Airflow's health path `/api/v2/monitor/health` answers without a login, so the ship health poll reads Airflow's own verdict; it answers component states only. The MCP host SHALL NOT add HTTP authentication either, because the MCP server authenticates with its own OAuth flow. NGINX basic auth MUST NOT sit in front of Airflow: Airflow 3's UI sends its token in the `Authorization` header, which basic auth reads as missing credentials, so a browser would be challenged again on every call.
+NGINX SHALL pass every path on the Airflow host to Airflow without HTTP authentication of its own, and Airflow's auth manager SHALL require its login for the UI and the API; with password authentication its admin password SHALL come from the secrets provider, not from a file in the project. Airflow's health path `/api/v2/monitor/health` answers without a login, so the ship health poll reads Airflow's own verdict; it answers component states only. The MCP host SHALL NOT add HTTP authentication either, because the MCP server authenticates with its own OAuth flow. NGINX basic auth MUST NOT sit in front of Airflow: Airflow 3's UI sends its token in the `Authorization` header, which basic auth reads as missing credentials, so a browser would be challenged again on every call.
 
 #### Scenario: No credentials
 
@@ -112,12 +122,12 @@ NGINX SHALL pass every path on the Airflow host to Airflow without HTTP authenti
 
 #### Scenario: Browser sign-in
 
-- **WHEN** a person opens `https://airflow.<domain>/` and signs in as `admin` with `AIRFLOW_ADMIN_PASSWORD`
+- **WHEN** Airflow uses password authentication (the default, or `[airflow] auth = "password"`) and a person opens `https://airflow.<domain>/` and signs in as `admin` with `AIRFLOW_ADMIN_PASSWORD`
 - **THEN** the UI loads and stays signed in, with no further browser credential prompt
 
 #### Scenario: Credential source
 
-- **WHEN** the Airflow admin password is rotated in the secrets provider
+- **WHEN** Airflow uses password authentication and the Airflow admin password is rotated in the secrets provider
 - **THEN** the next stack start uses the new password with no project file changed
 
 #### Scenario: MCP host without basic auth
@@ -172,7 +182,7 @@ The only runtime write SHALL be the MCP server rotating the `impersonator` crede
 
 ### Requirement: Same images and Compose file, different profiles
 
-The Compose file, the images, the DAGs, the dbt project and the `osi/` documents SHALL be identical on the laptop and on every VM. Only the profiles started, the source of secrets, the source of connection strings and the destination of logs SHALL differ, and all four SHALL be determined by `components`, `profile` and the provider.
+The Compose file, the images, the DAGs, the dbt project and the `osi/` documents SHALL be identical on the laptop and on every VM. Only the profiles started, the source of secrets, the source of connection strings, the destination of logs and whether new DAGs start paused SHALL differ. The first four SHALL be determined by `components`, `profile` and the provider, and the last by whether the stack runs on the laptop and by the environment's `dags_paused_at_creation`.
 
 #### Scenario: Shipped project
 
@@ -223,3 +233,313 @@ The runtime packages SHALL read and write the environment's bucket through one o
 
 - **WHEN** the same code runs on an AWS or Scaleway VM
 - **THEN** it reads and writes the same keys in the S3 bucket as before
+
+### Requirement: An allow-list narrows who reaches the deployed Airflow host
+
+`[airflow] allow` in `vecten.toml` SHALL list the IPv4 or IPv6 networks that may reach `airflow.<domain>` on a deployed host. Each entry SHALL be parsed as a network, a bare address meaning that one address, and normalised to CIDR notation, as `[mcp] admin_allow` is. An entry that is not a network, or that has host bits set, SHALL be refused, and so SHALL a non-empty list in a project without the `platform` component. When the list is non-empty, NGINX on the host serving Airflow SHALL answer every request from another address with 403, except requests for Airflow's health path `/api/v2/monitor/health`, which SHALL stay open to every address, because `ship` polls it from wherever it runs. That opening SHALL admit only `GET` and `HEAD`, answering any other method with 403, and SHALL forward exactly `/api/v2/monitor/health` to Airflow, whatever form of the URI NGINX matched, so a request NGINX normalises onto the path reaches no other Airflow route. When the list is empty, the default, the Airflow server SHALL be rendered exactly as without the setting. The laptop's stack SHALL ignore the list. The certificate challenge and the redirect on port 80, and the MCP host, SHALL be unaffected by it. Airflow's own login SHALL still apply to every address the list admits.
+
+#### Scenario: Address outside the list
+
+- **WHEN** `[airflow] allow = ["203.0.113.0/24"]` is shipped and a client at 198.51.100.7 requests `https://airflow.<domain>/`
+- **THEN** NGINX answers 403 and nothing is proxied to Airflow
+
+#### Scenario: Address inside the list
+
+- **WHEN** a client at 203.0.113.9 requests `https://airflow.<domain>/`
+- **THEN** Airflow's sign-in is served
+
+#### Scenario: Ship health poll from a runner
+
+- **WHEN** `ship` polls `https://airflow.<domain>/api/v2/monitor/health` from an address outside the list
+- **THEN** Airflow's health answer is served, and the ship is judged on it
+
+#### Scenario: Another request through the open health path
+
+- **WHEN** a client outside the list sends `POST /api/v2/monitor/health`, or a GET whose encoded path NGINX normalises to `/api/v2/monitor/health`
+- **THEN** the POST is answered 403, and the GET reaches Airflow as `GET /api/v2/monitor/health` and nothing else
+
+#### Scenario: Invalid entry
+
+- **WHEN** `vecten.toml` sets `[airflow] allow = ["10.0.0.1/8"]`
+- **THEN** loading the configuration fails with a configuration error naming `airflow.allow`
+
+#### Scenario: Issues from outside the list
+
+- **WHEN** `vecten issues --env <env>` runs from an address outside the list
+- **THEN** the Airflow source is reported as unreadable, with the 403 and a pointer to `[airflow] allow`
+
+### Requirement: New DAGs start paused on the laptop, and on a VM when the environment opts in
+
+The laptop's Airflow SHALL start every new DAG paused. On a VM, a new DAG SHALL start unpaused unless the environment's `deploy/envs/<env>.tfvars` sets `dags_paused_at_creation = true`. `ship` SHALL read the setting when it renders the host's Compose file. The setting SHALL be optional and SHALL be `true` or `false`; any other value SHALL be refused. Because Airflow applies the setting only when it first sees a DAG, a DAG that already exists SHALL keep its paused state when the setting changes.
+
+#### Scenario: Default deployed environment
+
+- **WHEN** an environment whose tfvars do not set `dags_paused_at_creation` is shipped
+- **THEN** its Airflow services run with `AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=False`
+
+#### Scenario: Environment opts in
+
+- **WHEN** `deploy/envs/staging.tfvars` sets `dags_paused_at_creation = true` and a new sync DAG is shipped to staging
+- **THEN** the DAG appears paused in staging's Airflow, and no run starts until someone unpauses it
+- **AND** an environment whose tfvars do not set it still starts the same DAG unpaused
+
+#### Scenario: Laptop
+
+- **WHEN** `up` starts the stack
+- **THEN** every new DAG starts paused
+
+#### Scenario: Invalid value
+
+- **WHEN** the tfvars set `dags_paused_at_creation = "yes"`
+- **THEN** `ship` refuses the environment with a configuration error naming the key
+
+### Requirement: Declared secrets reach the component that reads them
+
+Every declared secret SHALL reach its component the way a connector's secret reaches Airflow today. That includes a connector declaration's secrets, an extension manifest's secrets and the names in the top-level `secrets` list of `vecten.toml`. On the laptop the Compose file SHALL pass each declared name other than `MCP_*` to the Airflow services, and each declared `MCP_*` name to `mcp-server`, as `${NAME:-}`, so the stack starts before a secret is set and the read names it. On a VM, the bundle SHALL list the declared names other than `MCP_*` among the secrets the VM agent passes to the platform profile, with no change to the agent. The MCP server SHALL read declared `MCP_*` names from its scope through the provider. A declared name that collides with a variable the stack sets SHALL be refused before the Compose file is written.
+
+#### Scenario: Extension secret on the laptop
+
+- **WHEN** an extension's manifest declares `ACME_API_KEY` and `MCP_ACME_TOKEN`, both are in `.env`, and `vecten up` runs
+- **THEN** the Airflow services' environment holds `ACME_API_KEY`, `mcp-server`'s holds `MCP_ACME_TOKEN`, and neither container holds the other's name
+
+#### Scenario: Extension secret on a platform VM
+
+- **WHEN** `ship` builds the platform host's bundle for a project whose extension declares `ACME_API_KEY`
+- **THEN** `host.json` lists `ACME_API_KEY` beside the connector secrets, and the started Airflow services hold its value from the `platform` scope
+
+#### Scenario: Collision with the stack
+
+- **WHEN** a manifest declares `LOADER_PASSWORD`
+- **THEN** `vecten lock` and `up` exit with the configuration error code naming the secret, and no Compose file is written
+
+### Requirement: Settings and the extension record reach both runtimes
+
+The Airflow services and `mcp-server` SHALL mount `vecten.toml` and `extensions.lock.json` read-only from the project on the laptop and from the bundle on a VM. Each SHALL set `VECTEN_ENV`, `VECTEN_PROJECT_ROOT` and `VECTEN_COMPONENT` (`platform` or `mcp`), so the shared read API resolves settings and secrets with no other input. No setting SHALL be passed as a container environment variable.
+
+#### Scenario: Setting changed on the laptop
+
+- **WHEN** a person changes `[settings.acme-resolution.env.local]` while the laptop stack runs
+- **THEN** the next read in a DAG or a tool returns the new value without a rebuild
+
+#### Scenario: Setting changed for prod
+
+- **WHEN** a commit changes `[settings.acme-resolution.env.prod]` and is shipped to prod
+- **THEN** prod's containers read the new value, and the previous bundle, if restored, brings back the previous one
+
+### Requirement: A service runs from its host component's project image
+
+Each bound service SHALL run as one Compose service named `svc-<extension>-<service>`, from the project image of its `host` component (the Airflow project image for `platform`, the MCP project image for `mcp`), with the declared command, in the Compose profile of that component, with `restart: unless-stopped`. Its environment SHALL hold `VECTEN_ENV`, `VECTEN_COMPONENT=service`, `VECTEN_SERVICE` (`<extension>.<service>`), `VECTEN_PROJECT_ROOT`, `PORT` and, when a hostname is bound, `VECTEN_PUBLIC_URL` (`https://<hostname>`), and it SHALL mount `vecten.toml` and `extensions.lock.json` read-only, so the shared read API resolves its settings. It SHALL run with the memory and CPU limits of its binding, a limit of 512 processes and threads, every Linux capability dropped and `no-new-privileges` set, as its image's non-root user. When `volume` is declared, the named volume `svc-<extension>-<service>-data` SHALL be mounted at that path, writable by the image's runtime user. No other service SHALL depend on it, and `nginx` SHALL NOT wait for it.
+
+#### Scenario: Bot on the platform host
+
+- **WHEN** `acme-bot`'s service `bot` is bound with `host = "platform"` and the platform host is shipped
+- **THEN** `svc-acme-bot-bot` runs from the platform project image in the `platform` profile, with a 256 MB memory limit and its declared command
+
+#### Scenario: No privileges
+
+- **WHEN** a bound service, or a container app, is running and healthy
+- **THEN** its main process has no effective, permitted or bounding capability, `NoNewPrivs` is set, and its container's pid limit is 512
+
+#### Scenario: Volume survives a ship
+
+- **WHEN** the service writes a file under its declared volume and the next bundle is shipped
+- **THEN** the file is still there after the service restarts
+
+#### Scenario: Broken service
+
+- **WHEN** a service exits at startup and restarts in a loop
+- **THEN** `nginx`, Airflow and the MCP server keep serving, and the service's hostname answers 502
+
+### Requirement: Services are isolated from the stack
+
+Each running extension service and container app SHALL join its own Docker network.
+Only NGINX SHALL also join that network. The service SHALL publish no host port. Its
+environment SHALL contain only its declared secrets within the scopes its host may read and
+SHALL exclude cloud credentials and Airflow connections. The shared read API SHALL read
+its secrets from its environment. On a VM, the agent SHALL block access from service bridges
+to the cloud metadata address.
+
+#### Scenario: Two services on one host
+
+- **WHEN** the project renders a laptop or VM stack with two running services
+- **THEN** NGINX joins the default network and both service networks
+- **AND** each service joins only its own network
+
+### Requirement: Routes and their access modes
+
+For each bound route whose hostname the environment serves, NGINX SHALL serve the route's path prefix on that hostname and forward it to the service's port, passing `Upgrade: websocket` and `Connection: upgrade` only when the client's `Upgrade` is `websocket`, in any letter case; any other request, including one asking to upgrade to another protocol such as `h2c`, SHALL be forwarded with `Connection: close` and no `Upgrade`. The Airflow hostname SHALL forward upgrades on the same rule. A route with `websocket = true` SHALL use a one-day read timeout with proxy buffering off; any other route a 300-second read timeout. The request body limit SHALL be the route's `max_body_mb`, 1 MB by default. A `public` route SHALL be forwarded for any client. A `login` route SHALL be forwarded only after the gate admits the request, as the `mcp/mcp-auth` spec states, and SHALL redirect an unauthenticated browser to the gate's sign-in on the same hostname and answer 403 to a person outside the route's groups. A non-empty `allow` SHALL answer 403 to every other address before any gate check, on deployed hosts only. On every service hostname, a path no bound route covers SHALL answer 404 and reach no service, and so SHALL a path whose longest covering declared route is one `vecten.toml` does not bind, even when a bound route's shorter prefix covers it. Route prefixes SHALL be compared case-sensitively: a request whose longest declared prefix compared ignoring case (after NGINX decodes and normalises the path) is not spelled as declared SHALL answer 404 before any route is chosen; a route at `/` SHALL never cause this answer.
+
+#### Scenario: Webhook
+
+- **WHEN** a client posts to `https://bot.<domain>/api/messages` and the route `webhook` is `public`
+- **THEN** the request reaches the service with the client's address in `X-Forwarded-For` and no `X-Vecten-*` header
+
+#### Scenario: Person outside the groups
+
+- **WHEN** a person signed in to the MCP and not in `finance` opens a `login` route bound to `["finance"]`
+- **THEN** NGINX answers 403 and nothing is forwarded to the service
+
+#### Scenario: Unbound path
+
+- **WHEN** a client requests `https://bot.<domain>/internal/debug` and no route covers it
+- **THEN** NGINX answers 404 and nothing is forwarded
+
+#### Scenario: Unbound route under a bound one
+
+- **WHEN** a service declares `/` as `public` and `/admin` as `login`, the project binds only `/`, and a client requests `https://portal.<domain>/admin/users`
+- **THEN** NGINX answers 404 and nothing is forwarded
+
+#### Scenario: Case variant of a protected prefix
+
+- **WHEN** a service binds `/` as `public` and `/admin` as `login`, and a client requests `https://portal.<domain>/ADMIN/users` or `/%41dmin/users`
+- **THEN** NGINX answers 404 and nothing is forwarded, while `/admin/users` still goes through the gate
+
+#### Scenario: Public route nested under a login route
+
+- **WHEN** a service binds `/admin` as `login` and `/admin/public` as `public`
+- **THEN** `/admin/public/x` is served without sign-in, `/admin/x` requires it, and `/ADMIN/public/x` answers 404
+
+#### Scenario: Upgrade to another protocol
+
+- **WHEN** a client sends a request with `Upgrade: h2c` to a route
+- **THEN** the service receives the request without an `Upgrade` header, and later requests on that connection still pass through NGINX's checks
+
+#### Scenario: Streamlit WebSocket
+
+- **WHEN** a signed-in person's browser opens the WebSocket of a `login` route with `websocket = true`
+- **THEN** the upgrade is admitted by the gate and the connection stays open past five minutes of silence
+
+### Requirement: The gate passes the person's identity, and nothing else may
+
+On every location NGINX renders for a service hostname, it SHALL set `X-Vecten-User`, `X-Vecten-Principal`, `X-Vecten-Name`, `X-Vecten-Groups` and `X-Vecten-Admin` itself: on a `login` route to the values the gate returned for the request, and everywhere else to empty, so the header is not forwarded. No client-sent header of these names, in any letter case, SHALL reach a service. NGINX SHALL remove the gate's cookie from the `Cookie` header it forwards. `X-Vecten-Groups` SHALL list the person's current groups, comma-separated and sorted, and `X-Vecten-Admin` SHALL be `true` or `false`.
+
+#### Scenario: Forged identity on a public route
+
+- **WHEN** a client sends `X-Vecten-User: ada@acme.com` to a `public` route
+- **THEN** the service receives no `X-Vecten-User` header
+
+#### Scenario: Forged identity on a login route
+
+- **WHEN** Bob, signed in, sends `x-vecten-user: ada@acme.com` to a `login` route
+- **THEN** the service receives `X-Vecten-User: bob@acme.com` only
+
+#### Scenario: Groups change while signed in
+
+- **WHEN** an admin adds Bob to `finance` while Bob has a gate session
+- **THEN** Bob's next request on a route bound to `["finance"]` is admitted and carries `finance` in `X-Vecten-Groups`
+
+### Requirement: Service health is served openly and never blocks the front door
+
+Each service SHALL have a Compose health check from its declaration. On a service hostname, NGINX SHALL serve `/_vecten/health` to every address, outside any `allow` list and the gate, admitting `GET` and `HEAD` only (any other method answers 403) and forwarding exactly the declared health path, whatever form of the URI it matched. A service declaring a health command and no health path SHALL have no such location.
+
+#### Scenario: Health from a CI runner
+
+- **WHEN** `ship` requests `https://portal.<domain>/_vecten/health` from an address outside the route's `allow` list
+- **THEN** the service's health answer is returned
+
+#### Scenario: Another request through the health path
+
+- **WHEN** a client sends `POST /_vecten/health`, or a GET whose encoded path NGINX normalises to `/_vecten/health`
+- **THEN** the POST is answered 403, and the GET reaches the service as a GET of its declared health path and nothing else
+
+### Requirement: Local Airflow password lives in memory
+
+The laptop SHALL persist the Airflow admin password only in the project's `.env`. Airflow SHALL receive its password file on memory-backed storage. Starting an existing project SHALL remove its old generated host password file.
+
+#### Scenario: Rotate a local password
+
+- **WHEN** a person changes the admin password in `.env` and restarts the local stack with `down` and `up`
+- **THEN** the UI and loopback API accept the new password and refuse the old password
+
+### Requirement: Clear incoming viewer attribution on service hostnames
+
+NGINX SHALL clear `X-Vecten-On-Behalf-Of` when forwarding a service hostname, including
+login, public, gate and health paths.
+
+#### Scenario: An app reports its viewer
+
+- **WHEN** the gate admits a signed-in viewer
+- **THEN** the app receives the gate's identity and can set viewer attribution on its own
+  authenticated request to the MCP endpoint
+
+### Requirement: Declare Airflow resources
+
+The stack SHALL support project and extension declarations of pools, variable defaults and read-only API accounts. The stack SHALL apply pool sizes and create missing variables on local up and deployed ship. Each viewer account SHALL reference a platform-scoped password secret declared by its owner. Removing the account SHALL prevent new logins. Tokens already issued stay valid until they expire. Updating pool slots SHALL preserve operator settings for the pool description and deferred tasks.
+
+#### Scenario: Existing environment starts with updated declarations
+
+- **WHEN** an operator changes a variable and ships a release increasing the slots of a declared pool
+- **THEN** the pool has the declared size and the variable retains the operator's value
+- **AND** a declared API account can read the pool and cannot change it
+
+#### Scenario: A declared viewer password is missing
+
+- **WHEN** a local up or ship finds no password for a declared viewer
+- **THEN** it SHALL refuse before starting the new stack and name the account and secret
+- **AND** a failed ship SHALL keep the previous release serving
+- **WHEN** the VM agent starts the current release outside a ship without that password
+- **THEN** it SHALL log the account and secret names, omit the account, and start the stack
+
+### Requirement: Independent service gate
+
+A project with a bound login route SHALL run the service-host gate in a separate container using the MCP image. The container SHALL have a dedicated database login and a dedicated network, receive no warehouse or provider secrets, and run on a bridge guarded against metadata access on a VM. Session verification SHALL continue while the MCP process restarts.
+
+#### Scenario: State access is limited to the gate
+
+- **WHEN** the standalone gate connects to the state database
+- **THEN** it can read principals, memberships and app admission, spend gate codes and write its own session and logout state. PostgreSQL refuses writes to principals, memberships and the issuer's browser and panel sessions.
+
+#### Scenario: The MCP process stops
+
+- **WHEN** a service receives a valid gate session while the MCP process is down
+- **THEN** the gate checks the current state and forwards the same authorized viewer identity
+
+#### Scenario: A new browser signs in
+
+- **WHEN** the browser starts a service login
+- **THEN** the gate hands it to the issuer and redeems the resulting one-time code at the service hostname
+
+#### Scenario: Upgrade an environment without a login route
+
+- **WHEN** a deployed project has no bound login route, including an older release with no gate declaration
+- **THEN** its VM agent SHALL neither access the gate password nor provision its database role
+
+#### Scenario: Upgrade a split environment with a platform login route
+
+- **WHEN** a deployed platform service has a login route and the MCP runs on a separate VM
+- **THEN** the setup host SHALL provision the gate login only on the MCP state database instance, and only the MCP host SHALL pass its password to the gate
+
+### Requirement: Deployed Airflow can use the project's OpenID Connect provider
+
+When `[airflow] auth = "oidc"`, a deployed Airflow SHALL use the configured MCP issuer and administrator email list. It SHALL issue an administrator session only after verifying an ID token, its nonce and a verified email on the list. New projects and existing projects without this setting SHALL retain password login. The laptop SHALL retain password login in either mode.
+
+#### Scenario: Administrator signs in with the configured provider
+
+- **WHEN** a user completes authorization code with PKCE through the configured issuer with a verified administrator email
+- **THEN** Airflow issues its normal secure UI cookie for that user
+
+#### Scenario: The identity does not establish admission
+
+- **WHEN** a verified email is absent or outside the administrator list, or the callback fails token or state validation
+- **THEN** the user receives no Airflow session
+
+#### Scenario: Automation reads Airflow in OIDC mode
+
+- **WHEN** an API client supplies valid credentials at the Airflow token endpoint
+- **THEN** it receives at most viewer access, even when the password previously belonged to the Airflow administrator
+
+### Requirement: Airflow uses the project's OIDC email verification claim
+
+When deployed Airflow uses OIDC, its callback SHALL require the JSON boolean `true`
+in the claim named by `[mcp] oidc_email_verified_claim` before matching the email against
+`[mcp] admins`.
+
+#### Scenario: A configured administrator signs in with Entra
+
+- **WHEN** a valid ID token contains the listed administrator's email and `xms_edov: true` and the project selects `xms_edov`
+- **THEN** Airflow grants an administrator session
+
+#### Scenario: Another verification claim is present
+
+- **WHEN** the selected claim is missing or is not the boolean `true`
+- **THEN** Airflow refuses sign-in even if the other supported claim is true

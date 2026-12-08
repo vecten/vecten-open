@@ -31,7 +31,8 @@ jobs before a push.
   the standard library only; terraform/scaleway/modules/host/agent/apply.py is its
   byte-identical copy.
 - Requirements live in .ai/openspec/specs/ (one folder per capability); a behaviour
-  change starts there. The glossary is docs/GLOSSARY.md.
+  change starts there. The pull request that ticks a change's last task archives it, as
+  CONTRIBUTING.md describes. The glossary is docs/GLOSSARY.md.
 - A code comment states the constraint that makes the code correct, never the change
   history.
 - Branch from the open release/<version> branch and open pull requests against it; main

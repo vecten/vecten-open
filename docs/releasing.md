@@ -2158,7 +2158,8 @@ head before the release commit.
 
 ### The release commit
 
-Only once no decision is open, the maintainer has merged the fixes and the ticks, and
+Only once no decision is open, the maintainer has merged the fixes and the ticks, every
+finished OpenSpec change is archived (`packages/vecten/tests/test_openspec.py` passes), and
 [the Snowflake check](#the-snowflake-check) has passed on the release branch's head:
 
 1. Branch from the release branch:

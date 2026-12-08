@@ -35,6 +35,24 @@ The server SHALL resolve a person's identity through an identity backend selecte
 - **WHEN** the deployment names an identity backend that no installed plugin provides
 - **THEN** the server refuses to start and reports the missing backend by name
 
+#### Scenario: Extension receives a verified sign-in
+
+- **WHEN** a configured sign-in hook receives the verified identity and its token claims
+- **THEN** it may write human memberships only for its own declared groups through the access service. Manual changes to those human memberships are refused, access health identifies the owner, and deleting a group still removes its members.
+
+
+#### Scenario: A person awaits provisioning
+
+- **WHEN** an invited person or first administrator signs in before their warehouse account is provisioned
+- **THEN** the server skips membership hooks and continues sign-in
+
+#### Scenario: A hook cannot complete the sign-in check
+
+- **WHEN** a hook for a provisioned administrator raises an exception
+- **THEN** the server discards all membership changes requested during that sign-in, records a separate `login` event with outcome `hook_failed`, and allows the administrator to sign in with their existing memberships
+- **AND** if the provisioned person is not an administrator, the server instead refuses sign-in with HTTP 503 and records a denied login
+- **AND** the server logs only the exception type for the hook error and does not disclose its text to the person
+
 ### Requirement: OIDC is the default on a cloud deployment
 A deployed environment SHALL use the `oidc` backend unless `[mcp] auth = "password"` is set in `vecten.toml` explicitly. The `password` backend SHALL be the default only under `up`. When it is used, passwords SHALL be stored with argon2id, logins SHALL be rate-limited per principal and per source address, and a person SHALL set their password through a one-time link rather than receive one.
 
@@ -168,7 +186,7 @@ Every limit the server keys by source address SHALL use the address of the clien
 
 ### Requirement: Setting a password ends the person's other sessions
 
-When a person sets a password through a one-time link or the first admin's link, the server SHALL revoke every OAuth session the person holds, end every browser session the person holds, and invalidate every other pending set-password link issued for the person, before the request that sets the password returns. Revoked sessions' access and refresh tokens MUST stop working immediately.
+When a person sets a password through a one-time link or the first admin's link, the server SHALL revoke every OAuth session the person holds, end every browser session and every gate session the person holds, and invalidate every other pending set-password link issued for the person, before the request that sets the password returns. Revoked sessions' access and refresh tokens MUST stop working immediately.
 
 #### Scenario: Stolen tokens after a reset
 
@@ -179,6 +197,11 @@ When a person sets a password through a one-time link or the first admin's link,
 
 - **WHEN** a person signed in to the browser pages sets a new password through a link
 - **THEN** the earlier browser session no longer signs them in
+
+#### Scenario: Gate session after a reset
+
+- **WHEN** a person with a gate session on `portal.<domain>` sets a new password through a link
+- **THEN** the next request with that gate cookie is redirected to sign in
 
 #### Scenario: Older reset link
 
@@ -203,3 +226,134 @@ Every cookie the server sets for a browser on its HTTPS hostname SHALL carry the
 
 - **WHEN** an admin signs in to the panel at `http://127.0.0.1:8001/admin`
 - **THEN** the sign-in completes with cookies without the prefix and not `Secure`, and the panel's own cookies are scoped to `/admin`
+
+### Requirement: The gate signs people in for service routes
+
+NGINX SHALL proxy service-host start, callback and logout to the standalone gate and packaged `/_vecten/assets/` files to the gate upstream. Start SHALL bind a random verifier to a short-lived HttpOnly host cookie and redirect to the MCP issuer. The issuer SHALL authenticate the user and bind a one-time code to the known host, relative return path and challenge. The gate SHALL redeem it only with the matching verifier, set a host-only session cookie, store its hash and revoke it on logout.
+
+#### Scenario: Host-only code and cookie binding
+
+- **WHEN** the gate starts the service login
+- **THEN** it sets an HttpOnly state cookie with a random verifier, sends only its hash to `/gate/authorize`, and accepts the same-host callback with a code valid for at most 60 seconds
+- **AND** the redeemed session cookie is named `__Host-vecten-gate`, uses Secure, HttpOnly and SameSite=Lax, and has no Domain attribute
+
+#### Scenario: Ineligible principal
+
+- **WHEN** the issuer receives a gate authorization request for a disabled, unprovisioned or service principal
+- **THEN** it refuses to issue a code
+
+#### Scenario: First visit
+
+- **WHEN** Ada, not signed in anywhere, opens `https://portal.<domain>/docs` on a `login` route
+- **THEN** she signs in on `mcp.<domain>` and lands on `https://portal.<domain>/docs` with a gate cookie for `portal.<domain>` only
+
+#### Scenario: The sign-out page loads after the session ends
+
+- **WHEN** a signed-out browser requests the sign-out page's favicon, stylesheet or fonts on a service hostname with a `login` route
+- **THEN** NGINX forwards only `GET` and `HEAD` for the packaged files to fixed upstream paths without client credentials or a sign-in check
+- **AND** unknown paths under `/_vecten/assets/` return 404
+
+#### Scenario: Second service, same browser
+
+- **WHEN** Ada, signed in to the server's browser pages, then opens `https://dash.<domain>/`
+- **THEN** she reaches the dashboard without entering credentials again
+
+#### Scenario: Open redirect attempt
+
+- **WHEN** a link sends a browser to `/gate/authorize` for `evil.example` or with a return path of `https://evil.example/`
+- **THEN** the server refuses it and issues no code
+
+#### Scenario: Code replayed
+
+- **WHEN** a callback code is presented a second time, or on another hostname
+- **THEN** the server refuses it and creates no session
+
+#### Scenario: Leaked callback URL
+
+- **WHEN** someone else's client presents a valid, unused callback URL without the state cookie of the browser that started the flow
+- **THEN** the server refuses it and creates no session
+
+### Requirement: The gate verifies every request with live groups
+
+The standalone gate SHALL verify the service cookie and bound route against the active principal and current memberships. It SHALL return 200 and verified identity headers when admitted, 401 without a valid session, or 403 when outside the groups. NGINX SHALL reach it over the local bridge or verified HTTPS through the MCP host. Verification SHALL be exempt from per-address limits. Logout, disable, deletion and expiry SHALL end access.
+
+#### Scenario: Trusted verification response
+
+- **WHEN** NGINX verifies an admitted person's session
+- **THEN** the gate returns only the defined identity headers for the person's email, principal ID, display name, current groups and administrator status
+- **AND** an invalid session's response contains no principal details
+
+#### Scenario: Person disabled
+
+- **WHEN** an admin disables Bob while he has a gate session
+- **THEN** Bob's next request on any `login` route is redirected to sign in, and signing in fails
+
+#### Scenario: Route groups changed by a ship
+
+- **WHEN** a ship changes a route's `groups` from `["default"]` to `["finance"]`
+- **THEN** the next request of a person outside `finance` on that route is answered 403
+
+### Requirement: Public clients identified by HTTPS metadata documents
+
+The server SHALL advertise HTTPS client metadata document support, validate the document, constrain outbound requests and display the client and redirect hosts as separate labelled fields on consent.
+
+#### Scenario: Matching the redirect
+
+- **WHEN** the client requests a redirect
+- **THEN** it must match a registered URI exactly except for the port on HTTP loopback IP literals (127.0.0.1 or ::1)
+
+#### Scenario: Grants available to the client
+
+- **WHEN** a metadata client asks for a token
+- **THEN** the server issues refresh tokens only when its document lists `refresh_token` and refuses the device grant
+
+#### Scenario: Document lists grants the server does not offer
+
+- **WHEN** the document lists `authorization_code` together with grants this server does not issue, such as the JWT bearer grant
+- **THEN** the server accepts the document and ignores those grants
+
+#### Scenario: Public client signs in
+
+- **WHEN** a public client presents its document URL and a listed redirect URI with S256 PKCE
+- **THEN** the person can consent and the client can exchange the code
+
+#### Scenario: Unusable client document
+
+- **WHEN** the document cannot be fetched from a public address within the bounds or fails validation
+- **THEN** the authorization request fails before a login flow is created
+
+### Requirement: Forwarded requests to the service login gate
+
+A proxy SHALL be able to ask the gate to check access using the original request's
+`X-Forwarded-Host`, `X-Forwarded-Uri` and `X-Forwarded-Method`. The gate SHALL match
+the longest declared route on the host and verify the gate session against that route's
+current admission. Unbound paths, ambiguous paths and public routes sent to this endpoint
+SHALL be refused. Public routes remain the proxy's responsibility.
+
+#### Scenario: Proxy requests browser sign-in
+
+- **WHEN** the proxy calls `/gate/verify?forwarded=1&redirect=1` for a browser GET to a bound login route with no session
+- **THEN** the gate returns a redirect to sign-in on the bound host, retaining the original path and query
+
+#### Scenario: Proxy checks a restricted route
+
+- **WHEN** a session is valid on a host but the person lacks the group required by the longest matching route
+- **THEN** the gate returns 403 without identity headers or a redirect
+
+### Requirement: Select the MCP identity provider's email verification claim
+
+The built-in OIDC backend SHALL require the configured top-level ID token claim to equal
+the JSON boolean `true`. The `[mcp] oidc_email_verified_claim` setting SHALL default to
+`email_verified`. Only `email_verified` and `xms_edov` SHALL be accepted in project configuration
+and by `vecten answer mcp.oidc_email_verified_claim`. The server SHALL continue to validate the ID token and bind the user
+by issuer and subject.
+
+#### Scenario: A single-tenant provider uses another claim
+
+- **WHEN** a valid ID token carries an email and `xms_edov: true` as its only email verification claim
+- **THEN** MCP sign-in accepts it when the configured claim is `xms_edov` and refuses it with the default setting
+
+#### Scenario: The selected claim is missing or has the wrong value
+
+- **WHEN** the selected claim is absent, false, or has a non-boolean value
+- **THEN** the callback refuses the sign-in, even when another claim is true

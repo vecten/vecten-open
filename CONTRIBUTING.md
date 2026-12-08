@@ -105,9 +105,14 @@ tests follow them.
 - A fix, a doc change or a test needs no spec change.
 - A change in behaviour starts as an issue. Once agreed, it becomes an OpenSpec change under
   `.ai/openspec/changes/<name>/` with a delta spec, a design and a task list, in the same pull
-  request as the code; the maintainer archives it into `.ai/openspec/specs/` on merge. The
-  [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI generates the scaffolding, but a
-  hand-written delta in the same shape is fine.
+  request as the code. The [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI generates
+  the scaffolding, but a hand-written delta in the same shape is fine.
+- The pull request that ticks a change's last task also archives it: it merges the delta into
+  `.ai/openspec/specs/` and moves the folder to
+  `.ai/openspec/changes/archive/<YYYY-MM-DD>-<name>/`. A live check the test accounts cannot
+  run moves to a `live-checks.md` beside the archived tasks, linked from the task it came from.
+  `packages/vecten/tests/test_openspec.py` fails while a finished change is outside the archive
+  or an archived requirement is missing from the specs.
 
 ## Agents
 
