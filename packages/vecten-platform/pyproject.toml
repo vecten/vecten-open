@@ -1,6 +1,6 @@
 [project]
 name = "vecten-platform"
-version = "0.2.0"
+version = "0.2.1rc2"
 description = "Airflow, dlt and dbt runtime for Vecten Open"
 requires-python = ">=3.14"
 license = "Apache-2.0"
@@ -16,7 +16,7 @@ classifiers = [
     "Topic :: Database",
 ]
 dependencies = [
-    "vecten-shared==0.2.0",
+    "vecten-shared==0.2.1rc2",
     "dlt[duckdb,postgres,snowflake,sql_database,filesystem]>=1.31,<1.32",
     # dlt accepts semver 3.1.0, which has the ReDoS in GHSA-3qgw-g8j9-rcg4.
     "semver>=3.1.3,<4",

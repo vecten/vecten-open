@@ -3171,7 +3171,7 @@ wheels = [
 
 [[package]]
 name = "vecten"
-version = "0.2.0"
+version = "0.2.1rc2"
 source = { editable = "packages/vecten" }
 dependencies = [
     { name = "copier" },
@@ -3210,7 +3210,7 @@ requires-dist = [
 
 [[package]]
 name = "vecten-mcp"
-version = "0.2.0"
+version = "0.2.1rc2"
 source = { editable = "packages/vecten-mcp" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -3288,7 +3288,7 @@ dev = [
 
 [[package]]
 name = "vecten-platform"
-version = "0.2.0"
+version = "0.2.1rc2"
 source = { editable = "packages/vecten-platform" }
 dependencies = [
     { name = "authlib" },
@@ -3329,7 +3329,7 @@ requires-dist = [
 
 [[package]]
 name = "vecten-shared"
-version = "0.2.0"
+version = "0.2.1rc2"
 source = { editable = "packages/vecten-shared" }
 dependencies = [
     { name = "azure-core" },
