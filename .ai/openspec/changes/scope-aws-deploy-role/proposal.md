@@ -1,3 +1,7 @@
+## Status
+
+The plan was revised on 2026-12-08, before any implementation: [revised plan on issue #11](https://github.com/vecten/vecten-open/issues/11#issuecomment-7511613769). It binds DNS writes to the environment's domain suffix and master reads to the instance tag, both proven in a sandbox, scopes by service and resource in place of a per-action allow-list, and proves the role in the regular release live check. The inventory stands. Where that plan and the design, specs and tasks here differ, the plan holds until this change is rewritten to match it. No implementation starts from the tasks as written.
+
 ## Why
 
 The GitHub Actions deploy role for one Vecten environment currently has AWS's `PowerUserAccess`. Its non-IAM access extends to other workloads in the account. An environment should be able to apply its Terraform and ship a release with a policy whose resources and remaining account-wide actions an operator can review. [Issue #11](https://github.com/vecten/vecten-open/issues/11) · [Current AWS guidance](../../../../docs/deploy-aws.md)
