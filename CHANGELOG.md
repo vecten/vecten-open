@@ -33,6 +33,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The platform requires semver 3.1.3 or later and the lock pins 3.2.0, which fix the
   regular-expression denial of service in GHSA-3qgw-g8j9-rcg4 that dlt's dependency on semver
   allowed.
+- The known limitations in `SECURITY.md` now say what they cover. Code in the Airflow and MCP
+  containers on the setup VM reaches the master credentials of the Vecten-managed PostgreSQL
+  instances on Azure as on AWS and Scaleway, and DAG code does so in an environment without
+  `mcp`. Environments that share an AWS account are within reach of each other's deploy role. The Azure runbook no longer says
+  the metadata firewall covers the Airflow and MCP containers: it covers extension services
+  and the login gate.
 
 ## [0.2.0] - 2026-12-02
 

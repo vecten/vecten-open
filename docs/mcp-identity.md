@@ -462,12 +462,16 @@ Secrets Manager, Scaleway Secret Manager, or Azure Key Vault. Cloud credentials 
 environment and component secrets.
 
 In a deployed environment with `mcp`, the MCP VM is also the setup host: its cloud identity
-reads the database instances' master credentials to run the setup SQL. The MCP container can
-use that identity, through the instance metadata service on AWS and Azure and through the VM's
-API key in its environment on Scaleway. Code that runs inside the MCP container can therefore act as the
-database administrator, which includes changing or deleting audit records. Under the `minimal`
-profile, DAG code runs on the same VM and has the same reach. Treat a compromise of the MCP
-process, or of DAG code under `minimal`, as a compromise of the databases.
+reads the master credentials of the Vecten-managed PostgreSQL instances to run the setup SQL:
+the state instance always, and the warehouse when Vecten manages it. The MCP container
+can use that identity, through the instance metadata service on AWS and Azure and through the
+VM's API key in its environment on Scaleway. Code that runs inside the MCP container can
+therefore act as the administrator of those instances, which includes changing or deleting
+audit records. With Snowflake or an existing warehouse, the credential gives no administrator
+access to the warehouse. Under the `minimal` profile, DAG code runs on the same VM and has the
+same reach. In an environment without `mcp` the platform VM is the setup host, so DAG code has
+that reach there too. Treat a compromise of the MCP process, or of DAG code on the setup host,
+as a compromise of the Vecten-managed PostgreSQL instances.
 
 On deployed PostgreSQL connections, MCP, Airflow, dlt and dbt verify the server
 certificate. AWS uses the RDS roots and Azure uses public roots. Both check the endpoint
