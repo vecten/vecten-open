@@ -132,6 +132,41 @@ def test_a_lock_released_while_terraform_read_it_is_taken_again(tmp_path, slept)
     assert len(slept) == 1
 
 
+AZURE_INIT_LEASE = "Error loading state: failed to lock azure state: state blob is already\nlocked"
+
+
+def test_init_waits_for_the_azure_state_blob(tmp_path, slept):
+    runner = Sequenced({"init": [(1, "", AZURE_INIT_LEASE), (0, "", "")]})
+    terraform_mod.init_backend(runner, tmp_path, {"container_name": "tfstate"})
+    assert len(slept) == 1
+    assert runner.calls[0] == runner.calls[1]
+
+
+def test_azure_init_reports_the_lock_if_it_outlasts_the_wait(tmp_path, slept, monkeypatch):
+    times = iter((0, 0, 601))
+    monkeypatch.setattr(terraform_mod, "clock", lambda: next(times))
+    runner = Scripted({"init": (1, "", AZURE_INIT_LEASE)})
+    with pytest.raises(Failure, match="state blob is already"):
+        terraform_mod.init_backend(runner, tmp_path, {"container_name": "tfstate"})
+    assert len(slept) == 1
+    assert len(runner.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("step", "stderr"),
+    [("init", "failed to lock azure state: AuthorizationFailure"), ("apply", AZURE_INIT_LEASE)],
+)
+def test_other_azure_failures_are_reported_immediately(tmp_path, slept, step, stderr):
+    runner = Scripted({step: (1, "", stderr)})
+    with pytest.raises(Failure):
+        if step == "init":
+            terraform_mod.init_backend(runner, tmp_path, {"container_name": "tfstate"})
+        else:
+            terraform_apply(runner, tmp_path, tmp_path / "p")
+    assert slept == []
+    assert len(runner.calls) == 1
+
+
 def test_a_lock_still_held_after_the_timeout_is_not_retried(tmp_path, slept):
     runner = Sequenced({"plan": [(1, "", LOCK_HELD)]})
     with pytest.raises(Failure) as caught:
@@ -211,11 +246,12 @@ def test_apply_applies_the_saved_plan(tmp_path):
 
 def test_state_locking_commands_wait_for_the_lock(tmp_path):
     runner = Scripted()
+    terraform_init(runner, tmp_path, bucket="b", key="env/root.tfstate", region="r")
     terraform_plan(runner, tmp_path, "v.tfvars", tmp_path / "p")
     terraform_apply(runner, tmp_path, tmp_path / "p")
     terraform_destroy(runner, tmp_path, "v.tfvars")
     by_command = {args[0]: args for args, _, _ in runner.calls}
-    for command in ("plan", "apply", "destroy"):
+    for command in ("init", "plan", "apply", "destroy"):
         assert "-lock-timeout=10m" in by_command[command], command
 
 

@@ -24,7 +24,9 @@ TERRAFORM_RUNNER_VAR = "VECTEN_TERRAFORM_RUNNER"
 TAIL_LINES = 20
 # A pull request's plan, a push's plan and a deploy share one state lock and can start in the
 # same second; waiting for the lock lets each run in turn instead of the later ones failing.
-LOCK_TIMEOUT = "-lock-timeout=10m"
+LOCK_WAIT_MINUTES = 10
+LOCK_TIMEOUT = f"-lock-timeout={LOCK_WAIT_MINUTES}m"
+_AZURE_INIT_LEASE = "failed to lock azure state: state blob is already locked"
 LOCK_RETRIES = 3
 LOCK_RETRY_DELAY = 5
 # Terraform's lock wait gives up at once when the lock object is gone again before it reads
@@ -45,6 +47,7 @@ FRAGMENT = 16
 REDACTED = "***"
 
 sleep = time.sleep
+clock = time.monotonic
 AWS_LOGIN_MARKERS = (
     "ExpiredToken",
     "InvalidClientTokenId",
@@ -157,7 +160,19 @@ def _run(
     env: dict[str, str] | None,
     secrets: Iterable[str] = (),
 ) -> subprocess.CompletedProcess:
+    deadline = clock() + LOCK_WAIT_MINUTES * 60
     result = runner.run(args, cwd, env)
+    # The Azure backend takes the initial blob lease directly, outside Terraform's lock wait.
+    while (
+        step == "init"
+        and result.returncode
+        and _AZURE_INIT_LEASE in " ".join((result.stderr or "").split())
+    ):
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        sleep(min(LOCK_RETRY_DELAY, remaining))
+        result = runner.run(args, cwd, env)
     for _ in range(LOCK_RETRIES):
         if result.returncode == 0 or not _lock_vanished(result.stderr):
             break
@@ -216,7 +231,7 @@ def init_backend(
     secrets: Iterable[str] = (),
 ) -> None:
     """Init the root with one `-backend-config` argument per setting in `backend`, in order."""
-    args = ["init", "-input=false", "-reconfigure", "-no-color"]
+    args = ["init", "-input=false", "-reconfigure", "-no-color", LOCK_TIMEOUT]
     args += [f"-backend-config={name}={value}" for name, value in backend.items()]
     _run(runner, "init", args, root_dir, env, secrets)
 

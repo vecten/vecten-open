@@ -7,6 +7,7 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
+- Azure deploy waits for a concurrent plan to release the Terraform state blob during init.
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a
   principal ID in the selected environment.
 
