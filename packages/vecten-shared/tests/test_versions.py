@@ -80,6 +80,7 @@ def test_table_has_every_governed_entry():
         "docker_compose_plugin",
         "docker_buildx_plugin",
         "ci_playwright_image",
+        "ci_cache_action",
     ):
         assert getattr(VERSIONS, name), name
 
@@ -195,12 +196,17 @@ def test_github_actions_are_pinned_to_release_commits():
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", uses), name
 
 
+def test_ci_cache_action_is_pinned_to_a_release_commit():
+    uses = VERSIONS.ci_cache_action
+    assert re.fullmatch(r"actions/cache@[0-9a-f]{40} # v\d+\.\d+\.\d+", uses), uses
+
+
 def test_repository_ci_uses_the_table_actions_and_runner():
     lines = (REPO / ".github" / "workflows" / "ci.yml").read_text().splitlines()
     uses = [line.split("uses:", 1)[1].strip() for line in lines if "uses:" in line]
     runners = [line.split("runs-on:", 1)[1].strip() for line in lines if "runs-on:" in line]
     assert uses and runners
-    assert set(uses) <= set(VERSIONS.github_actions.values())
+    assert set(uses) <= {*VERSIONS.github_actions.values(), VERSIONS.ci_cache_action}
     assert set(runners) == {VERSIONS.github_runner}
 
 
