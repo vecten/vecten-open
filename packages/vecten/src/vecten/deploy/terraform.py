@@ -149,6 +149,29 @@ def _lock_vanished(stderr: str) -> bool:
     return all(phrase in flat for phrase in _LOCK_VANISHED)
 
 
+def _error_output(step: str, result: subprocess.CompletedProcess) -> str:
+    if step != "destroy":
+        return result.stderr or ""
+    # The JSON UI also emits plans, progress and configuration snippets on stdout.
+    # Only the error diagnostic fields belong in a failure message.
+    lines = []
+    for line in (result.stdout or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "diagnostic":
+            continue
+        diag = event.get("diagnostic")
+        if isinstance(diag, dict) and diag.get("severity") == "error":
+            lines.extend(
+                value
+                for key in ("address", "summary", "detail")
+                if isinstance(value := diag.get(key), str)
+            )
+    return "\n".join([*lines, result.stderr or ""]).strip()
+
+
 def _run(
     runner: TerraformRunner,
     step: str,
@@ -159,21 +182,26 @@ def _run(
 ) -> subprocess.CompletedProcess:
     result = runner.run(args, cwd, env)
     for _ in range(LOCK_RETRIES):
-        if result.returncode == 0 or not _lock_vanished(result.stderr):
+        if result.returncode == 0 or not _lock_vanished(_error_output(step, result)):
             break
         sleep(LOCK_RETRY_DELAY)
         result = runner.run(args, cwd, env)
     if result.returncode == 0:
         return result
-    # Only the filtered tail of stderr is reported: stdout carries the plan, which can name
-    # every resource attribute.
-    tail = redacted_tail(result.stderr, secrets=secrets)
+    errors = _error_output(step, result)
+    tail = redacted_tail(errors, secrets=secrets)
     message = f"terraform {step} in {cwd.name} failed (exit {result.returncode})"
     hint = _login_hint(step, result.stderr)
     if hint:
         message += f"; {hint}"
     if tail:
         message += "; the last lines of its error output:\n" + "\n".join(tail)
+    elif step == "destroy":
+        message += (
+            "; the error output was withheld because it may contain credentials"
+            if errors
+            else "; Terraform returned no error diagnostic"
+        )
     raise Failure(
         ExitCode.TOOL_FAILED, message, details={"step": step, "exit_code": result.returncode}
     )
@@ -316,6 +344,7 @@ def terraform_destroy(
     """Destroy every resource in the root's state; the caller has already confirmed it."""
     args = [
         "destroy",
+        "-json",
         "-auto-approve",
         "-input=false",
         "-no-color",

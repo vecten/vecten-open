@@ -1,3 +1,4 @@
+import json
 import subprocess
 
 import pytest
@@ -370,3 +371,33 @@ def test_a_failed_init_names_the_aws_login(tmp_path, marker):
     message = caught.value.message
     assert "AWS login" in message
     assert marker.removesuffix(" found") in message
+
+
+def test_destroy_retries_a_vanished_lock_reported_as_json(tmp_path, slept):
+    error = {
+        "severity": "error",
+        "summary": "Error acquiring the state lock",
+        "detail": LOCK_VANISHED,
+    }
+    event = json.dumps({"type": "diagnostic", "diagnostic": error})
+    runner = Sequenced({"destroy": [(1, event, ""), (0, "", "")]})
+    terraform_destroy(runner, tmp_path, "v.tfvars")
+    assert len(slept) == 1
+    assert len(runner.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("stderr", "expected"),
+    [
+        ("", "Terraform returned no error diagnostic"),
+        ("secret_key=sample", "the error output was withheld"),
+        ("Backend unavailable", "Backend unavailable"),
+    ],
+)
+def test_destroy_explains_failures_without_a_json_diagnostic(tmp_path, stderr, expected):
+    runner = Scripted({"destroy": (1, "raw plan data", stderr)})
+    with pytest.raises(Failure) as caught:
+        terraform_destroy(runner, tmp_path, "v.tfvars")
+    assert expected in caught.value.message
+    assert "raw plan data" not in caught.value.message
+    assert "secret_key=sample" not in caught.value.message

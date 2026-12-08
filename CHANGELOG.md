@@ -10,6 +10,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a
   principal ID in the selected environment.
 
+- `vecten destroy` reports Terraform’s error diagnostics with credential values redacted.
+
 ### Security
 
 - Deployed PostgreSQL clients verify server certificates during setup, runtime and admin

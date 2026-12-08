@@ -77,11 +77,15 @@ class FakeTerraform:
     changes: list = UPDATE_ONLY
     targets: list = []
 
+    destroy_diagnostic = ""
+
     def which(self):
         return None if self.missing else "/usr/local/bin/terraform"
 
     def run(self, args, cwd, env=None):
         type(self).events.append(("terraform", list(args), Path(cwd).name))
+        if args[0] == "destroy" and self.destroy_diagnostic:
+            return subprocess.CompletedProcess(args, 1, self.destroy_diagnostic, "")
         if args[0] in self.failing:
             return subprocess.CompletedProcess(args, self.failing[args[0]], "", "Error: boom")
         if args[0] == "plan":
@@ -537,6 +541,30 @@ def test_delete_data_with_a_held_lock_refuses(invoke, project, monkeypatch):
         r = invoke("destroy", "--env", "prod", "--delete-data", "prod", "--confirm", "prod")
     assert r.exit_code == 4
     assert FakeTerraform.calls() == []
+
+
+def test_destroy_reports_only_redacted_terraform_error_diagnostics(invoke, project, monkeypatch):
+    events = [
+        {"type": "planned_change", "@message": "plan-should-stay-hidden"},
+        {
+            "type": "diagnostic",
+            "diagnostic": {
+                "severity": "error",
+                "summary": "Database deletion failed",
+                "detail": "Server is provisioning.\npassword = hidden-value",
+                "snippet": {"code": "hidden-configuration"},
+            },
+        },
+    ]
+    monkeypatch.setattr(FakeTerraform, "destroy_diagnostic", "\n".join(map(json.dumps, events)))
+    with cloud(project, monkeypatch):
+        result = invoke("destroy", "--env", "prod", "--confirm", "prod", "--json")
+    assert result.exit_code == 5
+    error = doc(result)["error"]
+    assert "Database deletion failed" in error and "Server is provisioning." in error
+    assert "-json" in FakeTerraform.call("destroy")
+    for value in ("plan-should-stay-hidden", "hidden-configuration", "hidden-value"):
+        assert value not in result.output
 
 
 def test_a_failed_destroy_keeps_the_facts(invoke, project, monkeypatch):
