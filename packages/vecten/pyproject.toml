@@ -31,7 +31,8 @@ dependencies = [
     "httpx>=0.28,<1",
     "psycopg[binary]>=3.3,<3.4",
     "snowflake-connector-python>=4.8,<4.9",
-    "filelock>=4.2.1,<5",
+    # filelock 4.2.x has the 30 advisories fixed in 4.3.0 (GHSA-j77v-qg7h-37qr and others).
+    "filelock>=4.3,<5",
 ]
 
 [project.urls]
