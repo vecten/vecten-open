@@ -229,18 +229,45 @@ def test_check_public_refuses_key_and_pem_file_names(tmp_path, name, run):
     assert (result.returncode, name in result.stdout) == (1, True)
 
 
-CERT = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUGtL7z\n-----END CERTIFICATE-----\n"
+def certificate(name: str) -> str:
+    """A real self-signed public certificate in PEM."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+CERT = certificate("ca one")
+CERT_TWO = certificate("ca two")
+TRUNCATED = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUGtL7z\n-----END CERTIFICATE-----\n"
 KEY = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----\n"
 
 
 def test_check_public_passes_a_warehouse_ca_of_certificates_only(tmp_path, run):
-    root = project(tmp_path, {"deploy/warehouse-ca.pem": CERT + CERT, "README.md": "x\n"})
+    root = project(tmp_path, {"deploy/warehouse-ca.pem": CERT + CERT_TWO, "README.md": "x\n"})
     git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "ca")
     result = run("check-public", root, home=credential_home(tmp_path))
     assert (result.returncode, result.stdout) == (0, "")
 
 
-@pytest.mark.parametrize("text", [CERT + KEY, "x\n", ""])
+@pytest.mark.parametrize("text", [CERT + KEY, CERT + TRUNCATED, TRUNCATED, "x\n", ""])
 def test_check_public_refuses_a_warehouse_ca_holding_anything_but_certificates(tmp_path, run, text):
     root = project(tmp_path, {"deploy/warehouse-ca.pem": text})
     result = run("check-public", root, home=credential_home(tmp_path))
@@ -254,6 +281,23 @@ def test_check_public_refuses_a_warehouse_ca_that_held_a_key_in_a_commit(tmp_pat
     git(root, "add", "deploy/warehouse-ca.pem")
     result = run("check-public", root, home=credential_home(tmp_path))
     assert result.returncode == 1 and "in a commit" in result.stdout
+
+
+def test_check_public_refuses_a_warehouse_ca_version_only_a_merged_branch_holds(tmp_path, run):
+    """A deleted branch committed a key in the file and its merge kept main's version, so the
+    merge matches its first parent and a path-limited log prunes the branch; a push still sends
+    the key's commit."""
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    root = project(tmp_path, {"deploy/warehouse-ca.pem": CERT})
+    git(root, *who, "commit", "-qm", "ca")
+    git(root, "switch", "-q", "-c", "side")
+    (root / "deploy/warehouse-ca.pem").write_text(CERT + KEY)
+    git(root, *who, "commit", "-qam", "side key")
+    git(root, "switch", "-q", "-")
+    git(root, *who, "merge", "-q", "-s", "ours", "side", "-m", "merge side")
+    git(root, "branch", "-q", "-D", "side")
+    result = run("check-public", root, home=credential_home(tmp_path))
+    assert result.returncode == 1 and "deploy/warehouse-ca.pem" in result.stdout
 
 
 def test_check_public_passes_certificates_only_at_the_warehouse_ca_path(tmp_path, run):

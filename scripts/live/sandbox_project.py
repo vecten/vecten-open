@@ -8,6 +8,7 @@ import fnmatch
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -20,7 +21,11 @@ SECRET_FILE_NAMES = (".env", ".env.*", "*.pem", "*.key")
 # A self-managed warehouse's private CA is committed here; vecten refuses the file unless it
 # holds only public certificates, so the name check passes it when every version does too.
 WAREHOUSE_CA = "deploy/warehouse-ca.pem"
-CERTIFICATE = re.compile(rb"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----")
+CERTIFICATE = re.compile(
+    rb"-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----"
+)
+# Modes a regular file has in a git tree; a link or a submodule there is never a certificate file.
+FILE_MODES = ("100644", "100755")
 REFUSED = 3
 VERSION_VARIABLES = ("$VECTEN_VERSION", "${VECTEN_VERSION}")
 # The wrapper's own secret check, which it runs before this script when it runs `check-public`.
@@ -198,7 +203,32 @@ def secret_names(
 
 
 def _certificates_only(data: bytes) -> bool:
-    return bool(CERTIFICATE.search(data)) and not CERTIFICATE.sub(b"", data).strip()
+    """Whether `data` is one or more PEM certificates and nothing else, each one parsed by
+    OpenSSL as an X.509 certificate, as vecten requires of the file."""
+    blocks = CERTIFICATE.findall(data)
+    if not blocks or CERTIFICATE.sub(b"", data).strip():
+        return False
+    for block in blocks:
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=block.decode())
+        except ssl.SSLError, ValueError:
+            return False
+    return True
+
+
+def _committed_ca(project: Path) -> list[bytes] | None:
+    """Every distinct version of `WAREHOUSE_CA` in any commit a ref or HEAD reaches, read from
+    each commit's tree, so a version only a merge holds is read too; None for a version that is
+    not a regular file."""
+    revisions = ["--all", *(["HEAD"] if _has_head(project) else [])]
+    blobs: set[str] = set()
+    for commit in _git(project, "rev-list", *revisions).decode().split():
+        for entry in _names(_git(project, "ls-tree", "-z", commit, "--", WAREHOUSE_CA)):
+            mode, kind, blob = entry.partition("\t")[0].split()
+            if kind != "blob" or mode not in FILE_MODES:
+                return None
+            blobs.add(blob)
+    return [_git(project, "cat-file", "blob", blob) for blob in sorted(blobs)]
 
 
 def public_ca(project: Path, published: dict[str, set[str]]) -> frozenset[str]:
@@ -213,20 +243,15 @@ def public_ca(project: Path, published: dict[str, set[str]]) -> frozenset[str]:
             return frozenset()
         versions.append(path.read_bytes())
     if "staged" in places:
+        staged = _names(_git(project, "ls-files", "-z", "--stage", "--", WAREHOUSE_CA))
+        if any(entry.split()[0] not in FILE_MODES for entry in staged):
+            return frozenset()
         versions.append(_git(project, "show", f":{WAREHOUSE_CA}"))
     if "commit" in places:
-        revisions = ["--all", *(["HEAD"] if _has_head(project) else [])]
-        commits = _git(
-            project,
-            "log",
-            *revisions,
-            "--format=%H",
-            "--no-renames",
-            "--diff-filter=AMT",
-            "--",
-            WAREHOUSE_CA,
-        ).split()
-        versions += [_git(project, "show", f"{c.decode()}:{WAREHOUSE_CA}") for c in commits]
+        committed = _committed_ca(project)
+        if committed is None:
+            return frozenset()
+        versions += committed
     return frozenset({WAREHOUSE_CA}) if all(map(_certificates_only, versions)) else frozenset()
 
 

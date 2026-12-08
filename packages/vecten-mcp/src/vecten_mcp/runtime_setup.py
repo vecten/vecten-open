@@ -31,13 +31,18 @@ logger = logging.getLogger(__name__)
 _NO_ROLE = re.compile(r'role ".*" does not exist')
 
 
-def login_failure_kind(message: str) -> Literal["password", "no_role", "certificate", "other"]:
+def login_failure_kind(
+    message: str,
+) -> Literal["password", "no_role", "hostname", "certificate", "other"]:
     # psycopg gives no sqlstate for a failed connection, so libpq's text is the only signal.
     if "password authentication failed" in message:
         return "password"
     if _NO_ROLE.search(message):
         return "no_role"
-    if "does not match host name" in message or "certificate verify failed" in message:
+    # Only verify-full checks the name; verify-ca, as on Scaleway, checks the chain alone.
+    if "does not match host name" in message:
+        return "hostname"
+    if "certificate verify failed" in message:
         return "certificate"
     return "other"
 
@@ -70,11 +75,17 @@ def connect_role[T](role: str, candidates: Iterable[str], attempt: Callable[[str
             f"the warehouse refused the login `{role}`: "
             "the role does not exist or its password does not match"
         )
+    elif "hostname" in kinds:
+        message = (
+            f"could not connect to the warehouse as `{role}`: its server certificate does not "
+            "name the host the MCP connects to (for a self-managed warehouse, set `host` under "
+            "[warehouse] to a name on the certificate)"
+        )
     elif "certificate" in kinds:
         message = (
-            f"could not connect to the warehouse as `{role}`: its server certificate was refused; "
-            "the certificate must name the host the MCP connects to and be signed by a trusted CA "
-            "(for a self-managed warehouse, `host` under [warehouse] and deploy/warehouse-ca.pem)"
+            f"could not connect to the warehouse as `{role}`: its server certificate is not signed "
+            "by a CA the MCP trusts (for a self-managed warehouse, check deploy/warehouse-ca.pem; "
+            "for a managed instance, ship again so the host has the instance's current CA)"
         )
     else:
         message = f"could not connect to the warehouse as `{role}`"

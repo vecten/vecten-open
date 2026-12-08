@@ -61,11 +61,14 @@ fails, naming the secret.
 ### Requirement: A refused warehouse certificate is named
 
 When the MCP cannot log in to a PostgreSQL warehouse because the server's certificate was refused,
-its startup error SHALL say so and name what to check, `host` under `[warehouse]` and
-`deploy/warehouse-ca.pem`, without naming the host.
+its startup error SHALL say why, without naming the host: a certificate that does not name the
+host points at `host` under `[warehouse]`; a certificate no trusted CA signed points at
+`deploy/warehouse-ca.pem`, or for a managed instance at shipping again for its current CA. Only
+`verify-full` checks the name, so a failure under `verify-ca`, as on Scaleway, is never reported
+as a name mismatch.
 
 #### Scenario: A host that is not on the certificate
 
 - **WHEN** `[warehouse] host` is an address the self-managed warehouse's certificate does not name
-- **THEN** the MCP stops with an error that says its server certificate was refused, and the ship
-  rolls back
+- **THEN** the MCP stops with an error that says its server certificate does not name the host
+  and points at `host` under `[warehouse]`, and the ship rolls back

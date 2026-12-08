@@ -19,8 +19,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   environment's empty state, or at `terraform apply` before it has written its lock ID.
 - The first ship of a new environment waits up to two minutes for the setup host's new grant on
   a database master secret, instead of failing while the cloud applies it.
-- When a PostgreSQL warehouse's certificate is refused, the MCP says so and names what to check,
-  `host` under `[warehouse]` and `deploy/warehouse-ca.pem`.
+- When a PostgreSQL warehouse's certificate is refused, the MCP says why: a certificate that
+  does not name the host points at `host` under `[warehouse]`, and one no trusted CA signed
+  points at `deploy/warehouse-ca.pem`.
 - On Scaleway, deploy, ship and destroy refuse with exit 4 when the project holds several
   database instances of one name, naming each one's ID and status, instead of acting on the
   first. `destroy` refuses before taking any final snapshot. The runbook says how to clear the
