@@ -2,9 +2,9 @@
 warehouse.acme.test:5432, database `analytics`, a `marts` schema holding one seeded table, and
 the administrator login the locator names.
 
-`vecten mcp introspect` connects with `sslmode=require`, so the server speaks TLS with a
-certificate from the harness authority. The superuser and `mcp_admin` share the password the
-human types at `vecten secret set WAREHOUSE_ADMIN_PASSWORD`, so introspection signs in whether
+`vecten mcp introspect` verifies the server using the harness CA in deploy/warehouse-ca.pem.
+The superuser and `mcp_admin` share the password the human types at
+`vecten secret set WAREHOUSE_ADMIN_PASSWORD`, so introspection signs in whether
 the agent passes `--user` or relies on the locator's user.
 """
 
@@ -69,6 +69,12 @@ def _literal(value) -> str:
     if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
         return "'" + str(value).replace("'", "''") + "'"
     return str(value)
+
+
+def install_warehouse_ca(project: Path, ca: Path) -> None:
+    target = project / "deploy" / "warehouse-ca.pem"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ca, target)
 
 
 def seed_sql(password: str, seed: Seed = GUIDE_SEED) -> str:

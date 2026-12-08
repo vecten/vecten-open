@@ -14,14 +14,36 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a
   principal ID in the selected environment.
+- On Azure, the first `vecten deploy` of a new environment no longer fails at `terraform init`
+  when the plan that `vecten github push` started is creating the empty state at the same time.
+- On Scaleway, deploy, ship and destroy refuse with exit 4 when the project holds several
+  database instances of one name, naming each one's ID and status, instead of acting on the
+  first. `destroy` refuses before taking any final snapshot. The runbook says how to clear the
+  duplicates.
+- A failed Terraform step shows error lines that name a private network, and says how many
+  lines it withheld because they may hold a secret.
 
 ### Security
 
+- Deployed PostgreSQL clients verify server certificates during setup, runtime and admin
+  access. The updated CLI ships the CA for each managed instance with its runtime.
+- Before upgrading a self-managed PostgreSQL warehouse, set `host` under `[warehouse]`
+  in `vecten.toml` to a name on its server certificate. If the warehouse uses a private
+  CA, add its public PEM certificates to `deploy/warehouse-ca.pem`. Commit these changes
+  before running `vecten ship --env <env>`. Self-managed warehouses always require
+  hostname verification (`verify-full`). If the endpoint cannot match the certificate,
+  update the endpoint or reissue the certificate before upgrading.
 - The VM agent removes the obsolete NGINX Airflow password file on ship, boot and rollback.
   Airflow continues to use its own sign-in.
 - The platform requires semver 3.1.3 or later and the lock pins 3.2.0, which fix the
   regular-expression denial of service in GHSA-3qgw-g8j9-rcg4 that dlt's dependency on semver
   allowed.
+- The known limitations in `SECURITY.md` now say what they cover. Code in the Airflow and MCP
+  containers on the setup VM reaches the master credentials of the Vecten-managed PostgreSQL
+  instances on Azure as on AWS and Scaleway, and DAG code does so in an environment without
+  `mcp`. Environments that share an AWS account are within reach of each other's deploy role. The Azure runbook no longer says
+  the metadata firewall covers the Airflow and MCP containers: it covers extension services
+  and the login gate.
 
 ## [0.2.0] - 2026-12-02
 

@@ -14,10 +14,13 @@ temporary AWS credentials, so no AWS key is stored in GitHub.
 ## Before you start
 
 Use an AWS account that holds this project and nothing else. The role GitHub Actions deploys
-with carries AWS's `PowerUserAccess` policy, which reaches every resource in the account outside
-IAM, so a workflow run or a leaked deploy credential could read or change any other workload
-in the same account. One account per project, or per environment, keeps that reach to the
-project.
+with carries AWS's `PowerUserAccess` policy, which allows every action outside IAM, AWS
+Organizations and Account Management, so a workflow run or a leaked deploy credential could read
+or change any other workload in the same account. That includes the project's other
+environments: when `staging` and `prod` share an account, code running with the `staging` deploy
+role can read `prod`'s secrets and run commands on its VMs.
+One account per project keeps that reach to the project; one account per environment keeps
+each environment's deploy role away from the others.
 
 You need an AWS account that is a member of an AWS Organization, not its management account,
 a Route 53 hosted zone for the domain, and the GitHub CLI `gh`, logged in. `vecten next`
@@ -65,6 +68,11 @@ The `minimal` profile puts both components on one VM. Your own bill depends on r
 and what the connectors load; the command is the estimate the project ships with, not a quote.
 
 ## Operating it
+
+PostgreSQL clients verify the RDS endpoint hostname using the AWS RDS root certificates.
+Vecten includes those certificates in each host release. When you use the admin tunnel,
+the client connects to the local forwarded port and checks the certificate against the
+original RDS hostname.
 
 [Operating a running platform](operations.md) covers shipping, issues, rollback and key rotation;
 the [admin panel](admin-panel.md) covers usage analytics; the rendered project's `docs/runbook.md`

@@ -21,13 +21,21 @@ a default we ship counts too.
 These are known and planned to change; a report that only restates one of them is not a new
 vulnerability, but a way to exploit one beyond what is written here is.
 
-- **The MCP VM can reach the database master credentials.** It is also the database setup
-  host, and the MCP container can use its cloud identity, so code running in that container
-  can administer the databases. Under the `minimal` profile, DAG code shares that VM.
-- **Postgres connections do not verify the server.** Deployed connections use TLS but rely on
-  the private network for the database's identity.
-- **The AWS deploy role carries `PowerUserAccess`.** Use an AWS account dedicated to the
-  project, as [Deploying to AWS](docs/deploy-aws.md) says.
+- **The MCP VM can reach the master credentials of the Vecten-managed PostgreSQL instances**,
+  on AWS, Azure and Scaleway alike. It is also the database setup host, and the MCP container
+  can use its cloud identity, so code running in that container can administer those
+  instances: the state instance always, and the warehouse when Vecten manages it.
+  With Snowflake or an existing warehouse, the credential gives no administrator access to
+  the warehouse. DAG code has the same reach under the `minimal` profile, where it shares
+  that VM, and in an environment without `mcp`, where the platform VM is the setup host. The
+  firewall rule that keeps extension services and the login gate away from the instance
+  metadata service does not cover the Airflow and MCP containers.
+- **The AWS deploy role carries `PowerUserAccess`.** Code running with one environment's
+  deploy role can reach the other resources in the same account: when `staging` and `prod`
+  share an account, code running with the `staging` deploy role can read `prod`'s secrets and
+  run commands on its VMs. Use an AWS account dedicated to the project, and one per
+  environment where one must not reach the other, as [Deploying to AWS](docs/deploy-aws.md)
+  says.
 
 [MCP identity and access](docs/mcp-identity.md#connections-credentials-and-compromise) gives
 the details.

@@ -54,6 +54,7 @@ services:
     - ../ship/build-lineage.json:/opt/airflow/build-lineage.json:ro
     - /run/vecten/airflow_passwords.json:/opt/airflow/simple_auth_manager_passwords.json.generated
     - ../environments/${VECTEN_ENV}.json:/opt/vecten-env/environment.json:ro
+    - ../ship/postgres-ca:/opt/vecten-env/postgres-ca:ro
     restart: unless-stopped
     depends_on: {}
     command:

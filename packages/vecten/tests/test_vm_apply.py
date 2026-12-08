@@ -526,6 +526,25 @@ def test_non_setup_platform_host_never_reads_a_master_secret(agent, tmp_path):
     assert run.created() == []
 
 
+def test_only_restarting_a_pre_tls_release_uses_its_old_airflow_url(agent, tmp_path):
+    out = outputs("standard")
+    release = stage(tmp_path / "releases", out, "platform")
+    metadata = release / agent.SHIP_DIR / "host.json"
+    old = json.loads(metadata.read_text())
+    old.pop("postgres_ca_mount", None)
+    metadata.write_text(json.dumps(old))
+    run = FakeRun(store=seeded(out))
+    host = agent.load_host(release)
+    assert agent.secret_env(host, out, run, restarting=True)["AIRFLOW_DATABASE_URL"].endswith(
+        "?sslmode=require"
+    )
+    host["postgres_ca_mount"] = True
+    assert (
+        "sslmode=verify-full"
+        in agent.secret_env(host, out, run, restarting=True)["AIRFLOW_DATABASE_URL"]
+    )
+
+
 def test_secret_env_for_the_platform_host(agent, tmp_path):
     out = outputs("standard")
     host = agent.load_host(
@@ -540,7 +559,8 @@ def test_secret_env_for_the_platform_host(agent, tmp_path):
     store[f"{PREFIX}platform/AIRFLOW_DB_PASSWORD"] = "p@ss/word"
     env = agent.secret_env(host, out, FakeRun(store=store))
     assert env["AIRFLOW_DATABASE_URL"] == (
-        "postgresql+psycopg2://airflow:p%40ss%2Fword@state.rds:5432/airflow?sslmode=require"
+        "postgresql+psycopg2://airflow:p%40ss%2Fword@state.rds:5432/airflow?sslmode=verify-full"
+        "&sslrootcert=/opt/vecten-env/postgres-ca/state.pem"
     )
     assert env["LOADER_PASSWORD"] == "value-of-LOADER_PASSWORD"
     assert env["HUBSPOT_API_KEY"] == "value-of-HUBSPOT_API_KEY"
@@ -607,7 +627,8 @@ def test_setup_runs_once_per_instance_with_standard_flags(agent, tmp_path):
     }
     wh = runs["wh.rds"]
     assert wh["env"]["PGPASSWORD"] == "master-warehouse-pw"
-    assert wh["env"]["PGSSLMODE"] == "require"
+    assert wh["env"]["PGSSLMODE"] == "verify-full"
+    assert wh["env"]["PGSSLROOTCERT"] == "/sql/postgres-ca/warehouse.pem"
     assert wh["env"]["MASTER_ROLE"] == "vecten_master"
     assert verifies(wh["env"]["LOADER_PASSWORD"], "value-of-LOADER_PASSWORD")
     assert "WAREHOUSE_DB_PASSWORD" not in wh["env"]

@@ -32,6 +32,7 @@ def build_destination(spec: ConnectionSpec, secret: str):
                 "username": spec.role,
                 "password": secret,
                 "database": spec.database,
+                **({"query": spec.tls.parameters()} if spec.tls else {}),
             }
         )
     if spec.kind == "snowflake":

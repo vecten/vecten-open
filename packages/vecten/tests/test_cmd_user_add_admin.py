@@ -201,11 +201,12 @@ def test_creates_admin_through_the_tunnel_and_stores_only_the_secret(
     assert opened["remote_port"] == 5432
     assert opened["region"] == REGION
     [kwargs] = fake_db.kwargs
-    assert kwargs["host"] == "127.0.0.1"
+    assert kwargs["host"] == WAREHOUSE_HOST
+    assert kwargs["hostaddr"] == "127.0.0.1"
     assert kwargs["port"] == opened["local_port"]
     assert kwargs["user"] == MASTER_USER and kwargs["password"] == MASTER_PASSWORD
     assert kwargs["dbname"] == "postgres"
-    assert kwargs["sslmode"] == "require"
+    assert kwargs["sslmode"] == "verify-full"
 
     [conn] = fake_db.connections
     sql = conn.statements
@@ -780,7 +781,7 @@ def test_aws_connections_require_scram_too(invoke, project, fake_db, monkeypatch
     [kwargs] = fake_db.kwargs
     assert kwargs["require_auth"] == "scram-sha-256"
     # The SSM tunnel ends at 127.0.0.1, which no RDS certificate names.
-    assert kwargs["sslmode"] == "require"
+    assert kwargs["sslmode"] == "verify-full"
 
 
 def test_a_libpq_that_cannot_require_scram_is_a_prerequisite(monkeypatch):

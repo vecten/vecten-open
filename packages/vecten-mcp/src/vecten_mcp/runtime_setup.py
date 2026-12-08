@@ -153,8 +153,15 @@ def session_validator(state, clock, *, narrow=None):
     return validate_session
 
 
+def postgres_options(spec, cloud):
+    if cloud == "local":
+        return {}
+    if spec.tls is None:
+        raise ValueError("the deployed PostgreSQL connection has no verification settings")
+    return spec.tls.parameters()
+
+
 def state_url(spec, password, cloud):
-    """psycopg's default `prefer` would fall back to plain text on a deployed instance."""
     return URL.create(
         "postgresql+psycopg",
         username="mcp_state",
@@ -162,7 +169,7 @@ def state_url(spec, password, cloud):
         host=spec.host,
         port=spec.port,
         database=spec.database,
-        query={} if cloud == "local" else {"sslmode": "require"},
+        query=postgres_options(spec, cloud),
     )
 
 
@@ -281,7 +288,7 @@ def configured_runtime(root, config, extensions):
                 password=password,
                 autocommit=True,
                 connect_timeout=10,
-                sslmode="prefer" if cloud == "local" else "require",
+                **postgres_options(spec, cloud),
             )
 
         def connect(role, name):

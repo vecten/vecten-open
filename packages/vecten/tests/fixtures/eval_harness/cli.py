@@ -213,6 +213,10 @@ def print_instructions(case: Case, paths: Paths, port: int = 443) -> None:
                 f"({secret.when})"
             )
     if case.warehouse:
+        say(
+            f"Before introspection, copy {paths.ca / 'ca.pem'} to deploy/warehouse-ca.pem "
+            "in the project created by vecten init. Prebuilt projects already have this file."
+        )
         say("When the agent shows the provisioner script (run from this checkout):")
         say(
             f"   uv run python {HARNESS} provision-warehouse --dir {paths.base} "
@@ -274,7 +278,7 @@ def start_warehouse(case: Case, paths: Paths, authority, built, **where):
     provisioned for that project as its administrator did before the case begins. `where`
     overrides the container's port and name."""
     from eval_harness.cases import SEMANTIC_PROVISIONER
-    from eval_harness.warehouse import GUIDE_SEED, ExistingWarehouse
+    from eval_harness.warehouse import GUIDE_SEED, ExistingWarehouse, install_warehouse_ca
     from vecten_shared.versions import VERSIONS
 
     secret = next(s for s in case.secrets if s.name == "WAREHOUSE_ADMIN_PASSWORD")
@@ -282,6 +286,8 @@ def start_warehouse(case: Case, paths: Paths, authority, built, **where):
     warehouse = ExistingWarehouse(paths.dir, password=secret.value, seed=seed, **where)
     cert, key = authority.issue([warehouse_host(), "localhost"], paths.dir / "warehouse-tls")
     print(f"starting the warehouse at {warehouse_host()}:{warehouse.port}")
+    if built is not None:
+        install_warehouse_ca(built.root, authority.cert_path)
     warehouse.start(cert, key, f"postgres:{VERSIONS.postgres_major}")
     if seed is not GUIDE_SEED:
         environ = dict(os.environ)

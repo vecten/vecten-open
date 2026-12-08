@@ -20,6 +20,7 @@
   ],
   "mcp_pool_cap": 3,
   "plugin_dir": "/usr/libexec/docker/cli-plugins",
+  "postgres_ca_mount": true,
   "postgres_image": "postgres:17",
   "private_package_index": false,
   "project": "acme",

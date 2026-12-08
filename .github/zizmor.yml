@@ -1,0 +1,12 @@
+# zizmor's configuration, read by `zizmor .github/workflows` from the repository root.
+rules:
+  cache-poisoning:
+    ignore:
+      # ci.yml builds and tests but publishes nothing and holds no secret, so a poisoned cache
+      # can fail a check and reach no user. The jobs that publish, in publish.yml, restore no
+      # cache, and test_publishing_jobs_restore_no_cache holds them to it. snowflake-live.yml
+      # does restore the uv cache while holding VECTEN_SF_CI_PRIVATE_KEY; only trusted refs
+      # write that cache, since a pull request's cache stays with its pull request. The waiver
+      # covers the whole file: a job added to ci.yml that publishes or holds a secret must not
+      # restore a cache.
+      - ci.yml
