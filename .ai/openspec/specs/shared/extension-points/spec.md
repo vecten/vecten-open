@@ -7,7 +7,7 @@ How private and Enterprise extensions install into the open product without fork
 
 ### Requirement: Extensions are Python packages with per-layer entry points
 
-An extension SHALL be a Python package that declares entry points in one or more of the groups `vecten.connectors`, `vecten.dbt_packages`, `vecten.dags`, `vecten.osi`, `vecten.mcp.tools`, `vecten.mcp.auth`, `vecten.mcp.sign_in`, `vecten.mcp.provisioning`, `vecten.mcp.audit_sinks`, `vecten.skills`, `vecten.services` and `vecten.apps`, and MAY declare one `vecten.manifest` entry point stating the secrets and settings it needs. HTTP routes are declared as part of a service. Hooks for CLI commands are not offered and SHALL be added with their first consumer.
+An extension SHALL be a Python package that declares entry points in one or more of the groups `vecten.connectors`, `vecten.dbt_packages`, `vecten.dags`, `vecten.osi`, `vecten.mcp.tools`, `vecten.mcp.auth`, `vecten.mcp.sign_in`, `vecten.mcp.provisioning`, `vecten.mcp.audit_sinks`, `vecten.skills` and `vecten.services`, and MAY declare one `vecten.manifest` entry point stating the secrets and settings it needs. HTTP routes are declared as part of a service. Hooks for CLI commands are not offered and SHALL be added with their first consumer.
 
 #### Scenario: Multi-layer extension
 
@@ -33,11 +33,6 @@ An extension SHALL be a Python package that declares entry points in one or more
 
 - **WHEN** an extension declares `vecten.services` and a manifest naming `ACME_BOT_TOKEN`
 - **THEN** its bound service runs and reads `ACME_BOT_TOKEN` through the shared read API
-
-#### Scenario: Dashboard beside models
-
-- **WHEN** an extension declares `vecten.dbt_packages` and `vecten.apps`
-- **THEN** its models are built and its bound app is published and listed
 
 #### Scenario: Verified sign-in hook
 

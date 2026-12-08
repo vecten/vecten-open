@@ -1112,7 +1112,7 @@ as a name mismatch.
 
 ### Requirement: Root volume size per environment
 
-Every VM's root volume SHALL be sized by `root_volume_size_gb` in the environment's tfvars: GiB on AWS, where the volume is an encrypted gp3 volume, and GB on Scaleway. The setting SHALL be optional, with a default of 30. Both cloud modules SHALL refuse a value below 30 or one that is not a whole number, because neither EBS nor SBS shrinks a volume. The AWS module SHALL also refuse a value above 16384, the gp3 maximum. The thin root SHALL pass the tfvars value to the module, and a missing value SHALL leave the module's default.
+Every VM's root volume SHALL be sized by `root_volume_size_gb` in the environment's tfvars: GiB on AWS, where the volume is an encrypted gp3 volume, GB on Azure, where it is the VM's Standard SSD OS disk, and GB on Scaleway. The setting SHALL be optional, with a default of 30. Every cloud module SHALL refuse a value below 30 or one that is not a whole number, because no EBS, Azure managed disk or SBS volume shrinks. The AWS module SHALL also refuse a value above 16384, the gp3 maximum. The thin root SHALL pass the tfvars value to the module, and a missing value SHALL leave the module's default.
 
 #### Scenario: Default
 
@@ -1182,6 +1182,27 @@ use the Python 3.9 standard library and its Terraform copy SHALL be byte-identic
 - **WHEN** a bundle specifies the service bridge prefix
 - **THEN** the guard installs a rule covering new service bridges and the previous shared bridge
 - **AND** the default stack bridge stays outside the rule
+
+#### Scenario: Ship with a bot on AWS
+
+- **WHEN** a bundle binding `acme-bot`'s service, whose manifest declares `ACME_BOT_TOKEN`, is shipped to an AWS platform VM
+- **THEN** the drop rule covering the service's bridge exists before the service starts, and the service's environment holds `ACME_BOT_TOKEN` read from the `platform` scope
+
+#### Scenario: Reboot
+
+- **WHEN** the VM reboots
+- **THEN** the rule is in place before Docker restarts any service, and the agent's boot step ensures it again before it starts the stack
+
+#### Scenario: Rule cannot be installed
+
+- **WHEN** the agent's iptables command fails on a host with a bound service
+- **THEN** a ship fails naming the isolation step before the swap, and the running release keeps serving
+- **AND** at boot the agent stops the service containers and leaves the rest of the stack running
+
+#### Scenario: Rollback to a bundle without services
+
+- **WHEN** the agent restores a release whose host record has no service network
+- **THEN** it starts that release without error and installs no rule
 
 ### Requirement: Ship reports services without rolling back for them
 

@@ -9,8 +9,11 @@ ARCHIVE = CHANGES / "archive"
 SPECS = OPENSPEC / "specs"
 OPEN_TASK = re.compile(r"^\s*- \[ \]", re.M)
 REQUIREMENT = re.compile(r"^### Requirement: (.+?)\s*$", re.M)
+SCENARIO = re.compile(r"^#### Scenario: (.+?)\s*$", re.M)
 SECTION = re.compile(r"^## (ADDED|MODIFIED|REMOVED|RENAMED) Requirements\s*$", re.M)
-RENAMED_FROM = re.compile(r"^- FROM: `?### Requirement: (.+?)`?\s*$", re.M)
+RENAME = re.compile(
+    r"^- FROM: `?### Requirement: (.+?)`?\s*\n- TO: `?### Requirement: (.+?)`?\s*$", re.M
+)
 
 ARCHIVING = (
     "merge its delta specs into .ai/openspec/specs/ and move the folder to "
@@ -19,34 +22,58 @@ ARCHIVING = (
 )
 
 
-def active_changes():
-    if not CHANGES.is_dir():
+def visible_dirs(parent, *skip):
+    if not parent.is_dir():
         return []
     return sorted(
-        p for p in CHANGES.iterdir() if p.is_dir() and p != ARCHIVE and not p.name.startswith(".")
+        p for p in parent.iterdir() if p.is_dir() and p not in skip and not p.name.startswith(".")
     )
 
 
-def archived_changes():
-    if not ARCHIVE.is_dir():
-        return []
-    return sorted(p for p in ARCHIVE.iterdir() if p.is_dir() and not p.name.startswith("."))
+def requirements(text):
+    """Map each requirement name in a spec or a delta section to its body."""
+    found = list(REQUIREMENT.finditer(text))
+    ends = [m.start() for m in found[1:]] + [len(text)]
+    return {m.group(1): text[m.end() : end] for m, end in zip(found, ends, strict=True)}
 
 
-def delta_sections(path):
-    """Yield (operation, requirement name) for each requirement of one delta spec."""
-    text = path.read_text()
-    bounds = [(m.start(), m.group(1)) for m in SECTION.finditer(text)] + [(len(text), None)]
-    for (start, operation), (end, _) in pairwise(bounds):
-        body = text[start:end]
-        names = RENAMED_FROM.findall(body) if operation == "RENAMED" else REQUIREMENT.findall(body)
-        for name in names:
-            yield operation, name
+def deltas(changes):
+    """Yield (change, capability, operation, name, body) for every requirement in the deltas;
+    a rename yields its old name with operation RENAMED and its new name with RENAMED_TO."""
+    for change in changes:
+        for delta in sorted(change.glob("specs/**/spec.md")):
+            capability = delta.parent.relative_to(change / "specs").as_posix()
+            text = delta.read_text()
+            bounds = [(m.start(), m.group(1)) for m in SECTION.finditer(text)]
+            for (start, operation), (end, _) in pairwise([*bounds, (len(text), None)]):
+                section = text[start:end]
+                if operation == "RENAMED":
+                    for old, new in RENAME.findall(section):
+                        yield change, capability, "RENAMED", old, ""
+                        yield change, capability, "RENAMED_TO", new, ""
+                else:
+                    for name, body in requirements(section).items():
+                        yield change, capability, operation, name, body
+
+
+def canonical():
+    return {
+        spec.parent.relative_to(SPECS).as_posix(): requirements(spec.read_text())
+        for spec in SPECS.glob("**/spec.md")
+    }
+
+
+def retired_requirements():
+    return {
+        (capability, name)
+        for _, capability, operation, name, _ in deltas(visible_dirs(ARCHIVE))
+        if operation in ("REMOVED", "RENAMED")
+    }
 
 
 def test_every_active_change_has_an_open_task():
     finished = []
-    for change in active_changes():
+    for change in visible_dirs(CHANGES, ARCHIVE):
         tasks = change / "tasks.md"
         if not tasks.exists():
             finished.append(f"{change.name} (no tasks.md, so nothing says it is unfinished)")
@@ -58,7 +85,7 @@ def test_every_active_change_has_an_open_task():
 def test_archived_task_lists_carry_open_checks_in_live_checks():
     open_tasks = [
         f"{change.name}/tasks.md"
-        for change in archived_changes()
+        for change in visible_dirs(ARCHIVE)
         if (change / "tasks.md").exists() and OPEN_TASK.search((change / "tasks.md").read_text())
     ]
     assert not open_tasks, (
@@ -68,25 +95,37 @@ def test_archived_task_lists_carry_open_checks_in_live_checks():
 
 
 def test_archived_requirements_are_in_the_specs():
-    retired = {
-        name
-        for change in archived_changes()
-        for delta in change.glob("specs/**/spec.md")
-        for operation, name in delta_sections(delta)
-        if operation in ("REMOVED", "RENAMED")
+    specs, retired = canonical(), retired_requirements()
+    missing = [
+        f"{change.name}: [{capability}] {name}"
+        for change, capability, operation, name, _ in deltas(visible_dirs(ARCHIVE))
+        if operation in ("ADDED", "MODIFIED", "RENAMED_TO")
+        and (capability, name) not in retired
+        and name not in specs.get(capability, {})
+    ]
+    assert not missing, "Archived without merging into .ai/openspec/specs/: " + "; ".join(missing)
+
+
+def test_archived_scenarios_are_in_the_specs():
+    """Two changes that rewrote one requirement each keep their scenarios in the merged text.
+    A scenario an active change also carries arrives when that change is archived."""
+    specs, retired = canonical(), retired_requirements()
+    pending = {
+        (capability, name, scenario)
+        for _, capability, _, name, body in deltas(visible_dirs(CHANGES, ARCHIVE))
+        for scenario in SCENARIO.findall(body)
     }
     missing = []
-    for change in archived_changes():
-        for delta in sorted(change.glob("specs/**/spec.md")):
-            capability = delta.parent.relative_to(change / "specs")
-            spec = SPECS / capability / "spec.md"
-            present = set(REQUIREMENT.findall(spec.read_text())) if spec.exists() else set()
-            missing += [
-                f"{change.name}: [{capability.as_posix()}] {name}"
-                for operation, name in delta_sections(delta)
-                if operation in ("ADDED", "MODIFIED") and name not in present | retired
-            ]
-    assert not missing, "Archived without merging into .ai/openspec/specs/: " + "; ".join(missing)
+    for change, capability, operation, name, body in deltas(visible_dirs(ARCHIVE)):
+        if operation not in ("ADDED", "MODIFIED") or (capability, name) in retired:
+            continue
+        present = set(SCENARIO.findall(specs.get(capability, {}).get(name, "")))
+        missing += [
+            f"{change.name}: [{capability}] {name}: {scenario}"
+            for scenario in SCENARIO.findall(body)
+            if scenario not in present and (capability, name, scenario) not in pending
+        ]
+    assert not missing, "Scenario lost from .ai/openspec/specs/: " + "; ".join(missing)
 
 
 def test_requirement_names_are_unique_within_a_spec():

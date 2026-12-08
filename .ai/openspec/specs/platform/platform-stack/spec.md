@@ -365,6 +365,21 @@ to the cloud metadata address.
 - **THEN** NGINX joins the default network and both service networks
 - **AND** each service joins only its own network
 
+#### Scenario: DAG calls a service directly
+
+- **WHEN** a task in Airflow requests `http://svc-acme-bot-bot:8000/` with a forged `X-Vecten-User`
+- **THEN** the name does not resolve on Airflow's network and nothing reaches the service
+
+#### Scenario: Service asks for the instance role
+
+- **WHEN** code in a service on an AWS VM requests `http://169.254.169.254/latest/api/token`
+- **THEN** the connection fails and no credential is returned
+
+#### Scenario: Undeclared secret
+
+- **WHEN** service code calls `extension("acme-bot").secret("LOADER_PASSWORD")`
+- **THEN** the call fails naming the extension and the secret, on the laptop and on a VM
+
 ### Requirement: Routes and their access modes
 
 For each bound route whose hostname the environment serves, NGINX SHALL serve the route's path prefix on that hostname and forward it to the service's port, passing `Upgrade: websocket` and `Connection: upgrade` only when the client's `Upgrade` is `websocket`, in any letter case; any other request, including one asking to upgrade to another protocol such as `h2c`, SHALL be forwarded with `Connection: close` and no `Upgrade`. The Airflow hostname SHALL forward upgrades on the same rule. A route with `websocket = true` SHALL use a one-day read timeout with proxy buffering off; any other route a 300-second read timeout. The request body limit SHALL be the route's `max_body_mb`, 1 MB by default. A `public` route SHALL be forwarded for any client. A `login` route SHALL be forwarded only after the gate admits the request, as the `mcp/mcp-auth` spec states, and SHALL redirect an unauthenticated browser to the gate's sign-in on the same hostname and answer 403 to a person outside the route's groups. A non-empty `allow` SHALL answer 403 to every other address before any gate check, on deployed hosts only. On every service hostname, a path no bound route covers SHALL answer 404 and reach no service, and so SHALL a path whose longest covering declared route is one `vecten.toml` does not bind, even when a bound route's shorter prefix covers it. Route prefixes SHALL be compared case-sensitively: a request whose longest declared prefix compared ignoring case (after NGINX decodes and normalises the path) is not spelled as declared SHALL answer 404 before any route is chosen; a route at `/` SHALL never cause this answer.

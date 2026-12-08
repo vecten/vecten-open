@@ -376,7 +376,7 @@ Inside GitHub Actions, `ship --env <env> [--commit <sha>]` SHALL build the conte
 
 ### Requirement: deploy from the laptop dispatches CI
 
-Outside GitHub Actions, `deploy --env <env>` SHALL dispatch the repository's apply workflow for the environment, follow the run, report its outcome only when GitHub supplies a completed conclusion, and on success record the deployed commit under `[environments.<env>]` in `vecten.toml`. It SHALL refuse, naming `bootstrap --env <env>`, when the environment has not been bootstrapped.
+Outside GitHub Actions, `deploy --env <env> [--commit <sha>]` SHALL dispatch the repository's apply workflow for the environment, follow the run, report its outcome only when GitHub supplies a completed conclusion, and on success record the deployed commit under `[environments.<env>]` in `vecten.toml`. For the first environment of the promotion order, or an environment outside it, the workflow SHALL apply and ship the default branch's head. For a later environment it SHALL apply and ship the commit `vecten promote` would choose, or the given `--commit`, and refuse, naming the environment before it, when that environment has shipped nothing. It SHALL refuse, naming `bootstrap --env <env>`, when the environment has not been bootstrapped.
 
 #### Scenario: Full deploy
 
@@ -400,6 +400,15 @@ Outside GitHub Actions, `deploy --env <env>` SHALL dispatch the repository's app
 - **WHEN** `deploy --env nosuch` is run and `deploy/envs/nosuch.tfvars` does not exist
 - **THEN** the command exits non-zero and names the missing environment file
 
+#### Scenario: Deploy a later environment
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, `dev` shipped `a3f9c2e` last, the default branch's head is `b71d004`, and `deploy --env prod` runs
+- **THEN** the apply workflow applies `prod`'s roots from `a3f9c2e` and ships `a3f9c2e`, and `vecten.toml` records `deployed_commit = "a3f9c2e"` for `prod`
+
+#### Scenario: Earlier environment never shipped
+
+- **WHEN** `deploy --env prod` runs with `[deploy] promotion = ["dev", "prod"]` and no commit carries a `success` status for `dev`
+- **THEN** the command exits non-zero naming `dev`, and dispatches nothing
 #### Scenario: An apply has no confirmed outcome
 
 - **WHEN** the watch ends and GitHub reports an unfinished run or cannot provide its result
