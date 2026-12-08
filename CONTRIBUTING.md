@@ -82,8 +82,10 @@ fixture that has to look like a secret carries a `gitleaks:allow` comment on its
 `.gitleaksignore` lists only findings in commits already on the release branches.
 
 The `audit` workflow checks `uv.lock` for known vulnerabilities with `uv audit` when a pull
-request changes the lock or a `pyproject.toml`, and daily. It is not part of the required check,
-so a new advisory does not block unrelated pull requests; fix a failure by upgrading the package
+request changes the lock or a `pyproject.toml`, and daily. GitHub runs the daily check on `main`
+only, so the open release branch's lock is checked only when it changes, and a failed daily run
+notifies whoever last changed its schedule. It is not part of the required check, so a new
+advisory does not block unrelated pull requests; fix a failure by upgrading the package
 (`uv lock --upgrade-package <name>`). An advisory that does not reach Vecten is waived in
 `.github/workflows/audit.yml` with a comment saying why: `--ignore <id>` when it has a fix,
 `--ignore-until-fixed <id>` when it has none.

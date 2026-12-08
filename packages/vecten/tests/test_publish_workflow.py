@@ -342,6 +342,13 @@ def test_images_are_pushed_to_the_published_registry_under_the_refs_version():
     assert mcp["with"]["file"] == "images/mcp/Dockerfile"
 
 
+# The SBOM generator runs beside the registry credential, and a tag can be moved, so the
+# generator is named by digest.
+SBOM_ATTEST = re.compile(
+    r"type=sbom,generator=docker/buildkit-syft-scanner:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"
+)
+
+
 def test_a_build_push_takes_no_input_beyond_the_image_it_builds():
     for step in build_pushes():
         assert set(step["with"]) == {
@@ -352,10 +359,11 @@ def test_a_build_push_takes_no_input_beyond_the_image_it_builds():
             "tags",
             "build-args",
             "provenance",
-            "sbom",
+            "attests",
         }
         assert step["with"]["provenance"] == "mode=max"
-        assert step["with"]["sbom"] is True
+        assert SBOM_ATTEST.fullmatch(step["with"]["attests"]), step["with"]["attests"]
+    assert len({step["with"]["attests"] for step in build_pushes()}) == 1
 
 
 def test_the_build_arguments_are_those_build_images_passes(invoke):
