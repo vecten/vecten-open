@@ -13,6 +13,7 @@ The following checks need deployed environments.
   - Live, 0.2.1rc1 on Azure: the generated runbook's restore path, followed line by line, restored the three database dumps and the roles dump. Owners and role memberships matched the pre-destroy listing exactly. The MCP was healthy and `dbt_build` succeeded on the restored data.
 - [ ] (live, azure-postgres) In the same rehearsal, after the restore, the same signed-in user asks the same question through the MCP and gets the same answer as before the destroy.
   - Not run for 0.2.1rc1: the maintainer skipped the sign-in, so the pre-destroy listing held no person's role and no question was asked.
+  - Not owed for 0.2.1: nothing since rc1 changes how the dumps are taken or restored, so the 0.2.1rc1 rehearsal stands. It runs at the next rehearsal a release owes.
 
 Record the candidate, cloud and observed result for each check. Update the ledger when the
 [release completion criteria](../../../../../docs/releasing.md#finish) are met.

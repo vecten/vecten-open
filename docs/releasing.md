@@ -1146,7 +1146,11 @@ command; type it again in that form.
    Keep each task marked `live`, `[deploy]` or `[private repo]`, and any other whose text
    names behaviour of AWS, Scaleway, Snowflake, GitHub or a deployed host. Leave out tasks
    that build or specify something (they are not checks) and those an earlier evidence line
-   says cannot run (a feature the test accounts lack).
+   says cannot run (a feature the test accounts lack). Decide first whether the
+   [Azure restore rehearsal](#azure-restore-rehearsal) is owed. When it is not, leave out
+   every task that runs inside it, as its text says, and write one row instead:
+   `azure-postgres: restore rehearsal`, not owed, naming the candidate whose rehearsal stands.
+   Leaving a task out does not tick it.
 2. List the fixes merged since the last tag. Pull requests are squash-merged into the release
    branch, so list its commits by first parent; each subject ends in its pull request number:
 
@@ -1603,9 +1607,9 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 17. **The shell overlay** on Scaleway stays until Destroy, which deletes its key; the rule
     goes with the security group.
 18. **Destroy**, as [Destroy](#destroy) says, once every check on this environment has its
-    result and no open decision needs the environment. On `azure-postgres`, run the
-    [Azure restore rehearsal](#azure-restore-rehearsal) first: Destroy's `--delete-data` takes
-    no final dump, and the rehearsal is the release's proof that one restores.
+    result and no open decision needs the environment. On `azure-postgres`, when the
+    [Azure restore rehearsal](#azure-restore-rehearsal) is owed, run it first: Destroy's
+    `--delete-data` takes no final dump.
 
 ### The sign-in sitting
 
@@ -1781,8 +1785,30 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 ### Azure restore rehearsal
 
 On Azure the final dumps `vecten destroy` takes are a deleted environment's only lasting copy
-of its data, so a release ships only once a run has restored them on `azure-postgres` and
-recorded what came back. It runs after every other check on that environment and before
+of its data. The rehearsal restores them on `azure-postgres` and records what came back. It is
+not owed on every release. A release owes it when a change since the last rehearsal can alter
+the dumps or their restore: which databases and roles are dumped, how they are taken, stored or
+checked, or how they are restored. Otherwise the last recorded rehearsal stands, and the results
+name the candidate that ran it. The maintainer can ask for one on any release.
+
+The paths below are where such changes usually land, not a complete list. Read each change
+they show, and judge any other change by the same rule:
+
+```sh
+~/vecten-live-tools/scripts/live/live run --github upstream -- \
+  git diff --stat v<last rehearsal candidate>^ origin/release/<version> -- \
+  packages/vecten/src/vecten/deploy/azure/ship.py \
+  packages/vecten/src/vecten/deploy/azure/control.py \
+  packages/vecten/src/vecten/deploy/control.py \
+  packages/vecten/src/vecten/deploy/vm/apply.py \
+  packages/vecten/src/vecten/scaffold/template/docs/runbook.md.jinja \
+  terraform/azure packages/vecten-shared/src/vecten_shared/versions.toml
+```
+
+These are the final dumps (`final_dumps` in `azure/ship.py`), the destroy that calls them, the
+VM agent that runs `pg_dump`, the runbook's Azure "Restore the databases", the servers, and the
+Postgres major version. The last rehearsal's candidate is in the evidence line under the
+rehearsal's task in the Azure live-checks list. It runs after every other check on that environment and before
 [Destroy](#destroy). `<project>` is that environment's project; `az` lines run through the
 wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's. Without a local Postgres 17,
 run them from the `postgres:17` image with Docker running, outside the command sandbox. That
