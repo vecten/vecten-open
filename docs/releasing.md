@@ -1603,9 +1603,9 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 17. **The shell overlay** on Scaleway stays until Destroy, which deletes its key; the rule
     goes with the security group.
 18. **Destroy**, as [Destroy](#destroy) says, once every check on this environment has its
-    result and no open decision needs the environment. On `azure-postgres`, run the
-    [Azure restore rehearsal](#azure-restore-rehearsal) first: Destroy's `--delete-data` takes
-    no final dump, and the rehearsal is the release's proof that one restores.
+    result and no open decision needs the environment. On `azure-postgres`, when the
+    [Azure restore rehearsal](#azure-restore-rehearsal) is owed, run it first: Destroy's
+    `--delete-data` takes no final dump.
 
 ### The sign-in sitting
 
@@ -1781,8 +1781,13 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 ### Azure restore rehearsal
 
 On Azure the final dumps `vecten destroy` takes are a deleted environment's only lasting copy
-of its data, so a release ships only once a run has restored them on `azure-postgres` and
-recorded what came back. It runs after every other check on that environment and before
+of its data. The rehearsal restores them on `azure-postgres` and records what came back. It is
+not owed on every release: a release owes it when a change since the last rehearsal touches how
+the dumps are taken or restored, that is `packages/vecten/src/vecten/deploy/azure/control.py`,
+`packages/vecten/src/vecten/deploy/vm/apply.py`, `terraform/azure/`, the Postgres major
+version, or the generated runbook's Azure "Restore the databases". Otherwise the last recorded
+rehearsal stands, and the results name the release that ran it. The maintainer can ask for one
+on any release. It runs after every other check on that environment and before
 [Destroy](#destroy). `<project>` is that environment's project; `az` lines run through the
 wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's. Without a local Postgres 17,
 run them from the `postgres:17` image with Docker running, outside the command sandbox. That
