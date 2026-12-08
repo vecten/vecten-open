@@ -1401,7 +1401,10 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
       ```
 
       `vecten secret set` reads the value from standard input when that is not a terminal and
-      drops one final newline. Each prints `stored <NAME> in the prod secrets store`.
+      drops one final newline. Each prints `stored <NAME> in the prod secrets store`. Claude
+      Code's permission check refuses the private-key line even with the command sandbox
+      off: send it to the maintainer as one `!` line for all the Snowflake projects, and
+      record the hand-off.
 
    On every cloud, `vecten next` names any other secret the project declares.
 9. **Push and deploy.** After the check of step 4, `vecten github push`, then
@@ -1503,8 +1506,27 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     ```
 
     then the same with `airflow dags list-runs dbt_build` in place of the trigger, until the
-    run is `success`. On Scaleway, which has no run command, the trigger goes into the sign-in
-    sitting and you read the run in the shell overlay. `vecten issues --env prod` needs
+    run is `success`. On Azure, run the same two commands, without `sudo`, through Run Command
+    ([A shell on a host](#a-shell-on-a-host)). On Scaleway, which has no run command, open
+    the shell overlay ([A shell on a host](#a-shell-on-a-host)) as soon as the first deploy
+    has finished, and keep it until Destroy. Send the maintainer one `!` line that
+    pipes this script into `bash -s` on the host; it triggers a run under its own ID and waits
+    up to 20 minutes for it to finish:
+
+    ```sh
+    S=$(docker ps --filter name=scheduler --format '{{.Names}}' | head -1)
+    R=live-$(date -u +%Y%m%dT%H%M%SZ)
+    docker exec $S airflow dags trigger dbt_build -r $R > /dev/null 2>&1 || { echo "$R trigger failed"; exit 1; }
+    for i in $(seq 60); do
+      L=$(docker exec $S airflow dags list-runs dbt_build -o plain 2>/dev/null | grep -F " $R ")
+      case "$L" in *" success "*|*" failed "*) break ;; esac
+      sleep 20
+    done
+    echo "$R ${L:-no such run}"
+    ```
+
+    It prints the run ID and the run's row. Record both: the check passes only when the row's
+    state is `success`. "Triggered" is not a result. `vecten issues --env prod` needs
     `vecten login`, so once the sitting's login has completed (step 13) it lists no failure of
     `dbt_build`.
 12. **Upgrade path only.** After step 11 passes on `<previous>`, switch the project to the
@@ -1560,6 +1582,11 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
     `vecten update`: update refuses workflows carrying the TestPyPI
     patch. The plan of the deploy and the result of every check that follows are the
     upgrade's evidence.
+
+    Then run step 11 again on the candidate, and record the new run ID and its state. On
+    Scaleway, this deploy removes the overlay's port-22 rule, because Terraform owns the
+    security group's rules: create the rule again first, as the overlay's step 3 does. The
+    key and the reboot are not needed again.
 13. **The sign-in sitting.** As the next section says. Once `vecten login --complete` reports
     `authenticated: true`, answer the `vecten next` items that follow it for `prod`, as in step
     10. "Who should have access first":
@@ -1571,9 +1598,10 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 15. **A push that ships.** Change one line of `README.md` in the project, run the check of
     step 4, then `vecten github push -m "live: ship check"`. It exits 0 once the ship it
     started succeeds.
-16. **The release's own checks** for this combination, each with its row. A check that needs
-    a shell on a Scaleway host waits for step 17.
-17. **The shell overlay** on Scaleway, last, as [A shell on a host](#a-shell-on-a-host) says.
+16. **The release's own checks** for this combination, each with its row. On Scaleway, a
+    check that needs a shell on the host uses the overlay opened at step 11.
+17. **The shell overlay** on Scaleway stays until Destroy, which deletes its key; the rule
+    goes with the security group.
 18. **Destroy**, as [Destroy](#destroy) says, once every check on this environment has its
     result and no open decision needs the environment. On `azure-postgres`, run the
     [Azure restore rehearsal](#azure-restore-rehearsal) first: Destroy's `--delete-data` takes
@@ -1582,7 +1610,7 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 ### The sign-in sitting
 
 1. Collect everything on one environment that needs a signed-in person: the `vecten login`
-   device code, the query through the MCP, on Scaleway the `dbt_build` trigger, and every check
+   device code, the query through the MCP, and every check
    of the release's own list that needs a browser (a gated app, a cookie read in the browser's
    developer tools).
 2. Just before sending, run `vecten login --env prod --json`: it prints `verification_uri` and
@@ -1627,11 +1655,23 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
      --query "[Status, StandardOutputContent, StandardErrorContent]" --output text
    ```
 
-   Repeat the last command while the status is `Pending` or `InProgress`
-   (not yet tried against a live account).
-2. **Scaleway, last.** A Scaleway host has no SSH access and no run-command service, so this
-   overlay comes only after every other check on that environment has its result, and the
-   destroy follows it:
+   Repeat the last command while the status is `Pending` or `InProgress`. The command text
+   is the whole launcher line, so it may hold no `$(…)`: put the commands in a JSON file,
+   `{"commands": [...]}`, and pass `--parameters file://<path>` instead.
+2. **Azure, through Run Command.** Find the VM and run a script file on it as root:
+
+   ```sh
+   ~/vecten-live-tools/scripts/live/live run -- az vm list \
+     --query "[?tags.\"vecten:project\"=='<name>'].[name,resourceGroup]" -o tsv
+   ~/vecten-live-tools/scripts/live/live run -- az vm run-command invoke -g <group> \
+     -n <vm> --command-id RunShellScript --scripts @<script file> \
+     --query "value[0].message" -o tsv
+   ```
+
+   It waits for the script and prints its standard output and error.
+3. **Scaleway, from the first deploy to Destroy.** A Scaleway host has no SSH access and no
+   run-command service, so this overlay adds SSH. Open it once the first deploy has finished,
+   because step 11's pipeline run needs it, before any upgrade, and keep it until Destroy:
    1. A key pair for this run:
       `mkdir -p <run>/ssh && ssh-keygen -t ed25519 -N "" -C <name> -f <run>/ssh/<combination>`.
    2. The resources project, its server, zone, public address and security group:
@@ -1669,11 +1709,11 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
         root@<public address> '<command>'
       ```
 
-      The first `ssh` to each host raises a permission prompt for the maintainer, once per
-      host; record it in Hand-offs.
-   5. Run the checks, record them, then go straight to [Destroy](#destroy).
-
-   (Not yet tried against a live account.)
+      Claude Code's permission check refuses this `ssh` without a prompt. Send the maintainer
+      one `!` line that pipes a check script into `bash -s` on each host, and record it in
+      Hand-offs.
+   5. Run the checks and record them. [Destroy](#destroy) deletes the key; the rule goes with
+      the security group.
 
 ### Findings
 
@@ -1744,7 +1784,10 @@ On Azure the final dumps `vecten destroy` takes are a deleted environment's only
 of its data, so a release ships only once a run has restored them on `azure-postgres` and
 recorded what came back. It runs after every other check on that environment and before
 [Destroy](#destroy). `<project>` is that environment's project; `az` lines run through the
-wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's.
+wrapper; `psql`, `pg_dump` and `pg_restore` are Postgres 17's. Without a local Postgres 17,
+run them from the `postgres:17` image with Docker running, outside the command sandbox. That
+image has no system CA store, so mount a CA bundle such as certifi's `cacert.pem` and use
+`sslrootcert=<mounted path>` in place of `sslrootcert=system`.
 
 1. Set `database_public_cidrs` in `deploy/envs/prod.tfvars` to your address, then push and
    deploy as One combination step 9 does: the check of its step 4, `vecten github push`,
