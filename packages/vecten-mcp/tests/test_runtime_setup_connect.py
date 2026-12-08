@@ -10,6 +10,12 @@ from vecten_shared.provider import ConnectionSpec, PostgresTLS
 HOST = 'connection failed: connection to server at "10.0.0.5", port 5432 failed: FATAL:  '
 WRONG_PASSWORD = HOST + 'password authentication failed for user "provisioner"'
 NO_ROLE = HOST + 'role "provisioner" does not exist'
+HOST_MISMATCH = (
+    'connection failed: connection to server at "63.188.249.247", port 5432 failed: server '
+    'certificate for "wh.example.com" (and 1 other name) does not match host name '
+    '"63.188.249.247"'
+)
+UNKNOWN_CA = HOST + "SSL error: certificate verify failed"
 NO_HOST = (
     'connection failed: could not translate host name "db.internal" to address: '
     "nodename nor servname provided, or not known"
@@ -45,6 +51,16 @@ def test_an_unreachable_warehouse_claims_no_authentication():
     with pytest.raises(ValueError) as caught:
         connect_role("provisioner", ["a"], failing(NO_HOST))
     assert str(caught.value) == "could not connect to the warehouse as `provisioner`"
+
+
+@pytest.mark.parametrize("failure", [HOST_MISMATCH, UNKNOWN_CA])
+def test_a_refused_certificate_says_what_to_check_and_names_no_host(failure):
+    with pytest.raises(ValueError) as caught:
+        connect_role("provisioner", ["a"], failing(failure))
+    message = str(caught.value)
+    assert message.startswith("could not connect to the warehouse as `provisioner`: its server")
+    assert "`host` under [warehouse]" in message and "deploy/warehouse-ca.pem" in message
+    assert "63.188.249.247" not in message and "10.0.0.5" not in message
 
 
 def test_a_missing_login_wins_over_a_wrong_password():

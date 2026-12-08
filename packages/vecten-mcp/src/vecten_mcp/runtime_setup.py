@@ -31,12 +31,14 @@ logger = logging.getLogger(__name__)
 _NO_ROLE = re.compile(r'role ".*" does not exist')
 
 
-def login_failure_kind(message: str) -> Literal["password", "no_role", "other"]:
+def login_failure_kind(message: str) -> Literal["password", "no_role", "certificate", "other"]:
     # psycopg gives no sqlstate for a failed connection, so libpq's text is the only signal.
     if "password authentication failed" in message:
         return "password"
     if _NO_ROLE.search(message):
         return "no_role"
+    if "does not match host name" in message or "certificate verify failed" in message:
+        return "certificate"
     return "other"
 
 
@@ -67,6 +69,12 @@ def connect_role[T](role: str, candidates: Iterable[str], attempt: Callable[[str
         message = (
             f"the warehouse refused the login `{role}`: "
             "the role does not exist or its password does not match"
+        )
+    elif "certificate" in kinds:
+        message = (
+            f"could not connect to the warehouse as `{role}`: its server certificate was refused; "
+            "the certificate must name the host the MCP connects to and be signed by a trusted CA "
+            "(for a self-managed warehouse, `host` under [warehouse] and deploy/warehouse-ca.pem)"
         )
     else:
         message = f"could not connect to the warehouse as `{role}`"

@@ -229,6 +229,40 @@ def test_check_public_refuses_key_and_pem_file_names(tmp_path, name, run):
     assert (result.returncode, name in result.stdout) == (1, True)
 
 
+CERT = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUGtL7z\n-----END CERTIFICATE-----\n"
+KEY = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n-----END PRIVATE KEY-----\n"
+
+
+def test_check_public_passes_a_warehouse_ca_of_certificates_only(tmp_path, run):
+    root = project(tmp_path, {"deploy/warehouse-ca.pem": CERT + CERT, "README.md": "x\n"})
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "ca")
+    result = run("check-public", root, home=credential_home(tmp_path))
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+@pytest.mark.parametrize("text", [CERT + KEY, "x\n", ""])
+def test_check_public_refuses_a_warehouse_ca_holding_anything_but_certificates(tmp_path, run, text):
+    root = project(tmp_path, {"deploy/warehouse-ca.pem": text})
+    result = run("check-public", root, home=credential_home(tmp_path))
+    assert (result.returncode, "deploy/warehouse-ca.pem" in result.stdout) == (1, True)
+
+
+def test_check_public_refuses_a_warehouse_ca_that_held_a_key_in_a_commit(tmp_path, run):
+    root = project(tmp_path, {"deploy/warehouse-ca.pem": CERT + KEY})
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "key")
+    (root / "deploy/warehouse-ca.pem").write_text(CERT)
+    git(root, "add", "deploy/warehouse-ca.pem")
+    result = run("check-public", root, home=credential_home(tmp_path))
+    assert result.returncode == 1 and "in a commit" in result.stdout
+
+
+def test_check_public_passes_certificates_only_at_the_warehouse_ca_path(tmp_path, run):
+    root = project(tmp_path, {"tls/ca.pem": CERT, "deploy/other-ca.pem": CERT})
+    result = run("check-public", root, home=credential_home(tmp_path))
+    assert result.returncode == 1
+    assert "tls/ca.pem" in result.stdout and "deploy/other-ca.pem" in result.stdout
+
+
 def test_check_public_refuses_a_credential_value_in_a_tracked_file(tmp_path, run):
     root = project(tmp_path, {"infra/main.tf": f'x = "{SECRET}"\n', "README.md": "x\n"})
     result = run("check-public", root, home=credential_home(tmp_path))

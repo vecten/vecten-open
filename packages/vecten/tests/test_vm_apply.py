@@ -679,6 +679,46 @@ def area_args(args):
     return [a for i, a in enumerate(args) if i and args[i - 1] == "-v" and a.startswith("areas")]
 
 
+class DeniedMasters(FakeRun):
+    """A FakeRun whose first `denials` reads of a master secret are refused, as when the host
+    role's new grant has not taken effect yet."""
+
+    def __init__(self, denials, **kwargs):
+        super().__init__(**kwargs)
+        self.denials = denials
+
+    def __call__(self, args, env=None, input=None):
+        if args[0] == "aws" and "get-secret-value" in args and "rds!" in " ".join(args):
+            if self.denials:
+                self.denials -= 1
+                self.calls.append({"args": list(args), "env": dict(env or {}), "input": input})
+                return subprocess.CompletedProcess(
+                    args, 254, "", "An error occurred (AccessDeniedException) when calling"
+                )
+        return super().__call__(args, env, input)
+
+
+def test_setup_waits_for_a_master_grant_that_has_not_taken_effect(agent, tmp_path):
+    out = outputs("mcp_only")
+    run = DeniedMasters(2, store=seeded(out))
+    host = agent.load_host(stage(tmp_path / "releases", out, "mcp"))
+    slept = []
+    agent.run_setup(host, out, run, sleep=slept.append)
+    assert slept == [agent.MASTER_GRANT_POLL_SECONDS] * 2
+    assert len(psql_runs(run)) == 1
+
+
+def test_setup_stops_waiting_for_a_master_grant_and_names_the_secret(agent, tmp_path):
+    out = outputs("mcp_only")
+    run = DeniedMasters(1000, store=seeded(out))
+    host = agent.load_host(stage(tmp_path / "releases", out, "mcp"))
+    slept = []
+    with pytest.raises(agent.UngrantedSecretError, match=r"rds!"):
+        agent.run_setup(host, out, run, sleep=slept.append)
+    assert sum(slept) == agent.MASTER_GRANT_WAIT_SECONDS
+    assert psql_runs(run) == []
+
+
 def test_setup_passes_the_declared_areas_and_nothing_without_them(agent, tmp_path):
     out = outputs("standard")
     with_areas = agent.load_host(stage(tmp_path / "a", out, "mcp", areas=["finance", "payroll"]))

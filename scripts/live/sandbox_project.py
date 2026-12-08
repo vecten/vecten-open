@@ -17,6 +17,10 @@ PACKAGES = ("vecten", "vecten-shared", "vecten-platform", "vecten-mcp")
 FIND_LINKS = " ".join(f"--find-links https://test.pypi.org/simple/{p}/" for p in PACKAGES)
 ACCESS = Path(__file__).resolve().with_name("access.py")
 SECRET_FILE_NAMES = (".env", ".env.*", "*.pem", "*.key")
+# A self-managed warehouse's private CA is committed here; vecten refuses the file unless it
+# holds only public certificates, so the name check passes it when every version does too.
+WAREHOUSE_CA = "deploy/warehouse-ca.pem"
+CERTIFICATE = re.compile(rb"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----")
 REFUSED = 3
 VERSION_VARIABLES = ("$VECTEN_VERSION", "${VECTEN_VERSION}")
 # The wrapper's own secret check, which it runs before this script when it runs `check-public`.
@@ -181,13 +185,49 @@ def history_paths(project: Path) -> set[str]:
     return set(_names(changed))
 
 
-def secret_names(published: dict[str, set[str]]) -> list[dict]:
+def secret_names(
+    published: dict[str, set[str]], allowed: frozenset[str] = frozenset()
+) -> list[dict]:
     # The patterns are lower case, and a secret file's name may be written in any case.
     return [
         {"path": name, "found": [place for place in PLACES if place in published[name]]}
         for name in sorted(published)
-        if any(fnmatch.fnmatchcase(PurePosixPath(name).name.lower(), p) for p in SECRET_FILE_NAMES)
+        if name not in allowed
+        and any(fnmatch.fnmatchcase(PurePosixPath(name).name.lower(), p) for p in SECRET_FILE_NAMES)
     ]
+
+
+def _certificates_only(data: bytes) -> bool:
+    return bool(CERTIFICATE.search(data)) and not CERTIFICATE.sub(b"", data).strip()
+
+
+def public_ca(project: Path, published: dict[str, set[str]]) -> frozenset[str]:
+    """`{WAREHOUSE_CA}` when every version a push could publish holds only certificates."""
+    places = published.get(WAREHOUSE_CA)
+    if not places:
+        return frozenset()
+    versions = []
+    if "working-tree" in places:
+        path = project / WAREHOUSE_CA
+        if path.is_symlink() or not path.is_file():
+            return frozenset()
+        versions.append(path.read_bytes())
+    if "staged" in places:
+        versions.append(_git(project, "show", f":{WAREHOUSE_CA}"))
+    if "commit" in places:
+        revisions = ["--all", *(["HEAD"] if _has_head(project) else [])]
+        commits = _git(
+            project,
+            "log",
+            *revisions,
+            "--format=%H",
+            "--no-renames",
+            "--diff-filter=AMT",
+            "--",
+            WAREHOUSE_CA,
+        ).split()
+        versions += [_git(project, "show", f"{c.decode()}:{WAREHOUSE_CA}") for c in commits]
+    return frozenset({WAREHOUSE_CA}) if all(map(_certificates_only, versions)) else frozenset()
 
 
 def _findings(text: str, published: dict[str, set[str]]) -> list[dict]:
@@ -247,7 +287,8 @@ def describe(finding: dict, kind: str) -> str:
 
 def check_public(project: Path) -> int:
     published = published_paths(project)
-    hits = [describe(finding, "file name") for finding in secret_names(published)]
+    allowed = public_ca(project, published)
+    hits = [describe(finding, "file name") for finding in secret_names(published, allowed)]
     try:
         values = secret_values(project, published)
         hits += [describe(finding, "credential value") for finding in values]
