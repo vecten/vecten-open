@@ -2082,7 +2082,23 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
 
 ### The release commit
 
-Only once no decision is open and the maintainer has merged the fixes and the ticks:
+Only once no decision is open, the maintainer has merged the fixes and the ticks, and
+`snowflake-live.yml` has passed on the release branch's head. That workflow runs the MCP's tests
+against the shared Snowflake account: provisioning, acting as the signed-in person, app SQL and
+cleanup. No other check covers them on a real account, and nothing starts it but this step:
+
+```sh
+~/vecten-live-tools/scripts/live/live run --github upstream -- \
+  gh workflow run snowflake-live.yml --repo vecten/vecten-open --ref release/<version>
+~/vecten-live-tools/scripts/live/live run --github upstream -- \
+  gh run list --repo vecten/vecten-open --workflow snowflake-live.yml --limit 1
+~/vecten-live-tools/scripts/live/live run --github upstream -- \
+  gh run watch <run id> --repo vecten/vecten-open --exit-status
+```
+
+Record one row, `snowflake-live: release head`, with the commit and the run's URL. A failure
+is a finding ([Findings](#findings)), and a fix merged for it means running the workflow again
+on the new head.
 
 1. Branch from the release branch:
 
