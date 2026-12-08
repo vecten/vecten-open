@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
 ### Added
 
 - Wheels and images carry signed build provenance, and images an SBOM;
@@ -591,7 +593,8 @@ The first public release.
 - Published as `vecten`, `vecten-platform`, `vecten-mcp` and `vecten-shared` on PyPI and as
   `ghcr.io/vecten/vecten-airflow` and `ghcr.io/vecten/vecten-mcp`.
 
-[Unreleased]: https://github.com/vecten/vecten-open/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/vecten/vecten-open/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/vecten/vecten-open/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vecten/vecten-open/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/vecten/vecten-open/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/vecten/vecten-open/compare/v0.1.0...v0.1.1
