@@ -1,0 +1,43 @@
+name: audit
+# Not part of ci's required check: a new advisory or an OSV outage would otherwise block every
+# pull request, docs and forks included, until someone bumps the lock. It runs where the lock can
+# change, and daily, so an advisory against an unchanged lock still turns up.
+on:
+  pull_request:
+    paths:
+      - uv.lock
+      - "**/pyproject.toml"
+      - .github/workflows/audit.yml
+  push:
+    branches: [main, "release/**"]
+    paths:
+      - uv.lock
+      - "**/pyproject.toml"
+      - .github/workflows/audit.yml
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+concurrency:
+  group: audit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+env:
+  UV_PYTHON: "3.14"
+jobs:
+  # uv audit is experimental, so this job pins the uv it runs. An advisory that does not reach
+  # Vecten is waived here with a comment saying why: --ignore <id> when it has a fix,
+  # --ignore-until-fixed <id> when it has none.
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.12.19"
+          enable-cache: false
+      - run: uv python install 3.14
+      - run: uv audit --locked --preview-features audit-command

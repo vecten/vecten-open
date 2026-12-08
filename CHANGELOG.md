@@ -5,6 +5,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Added
+
+- Wheels and images carry signed build provenance, and images an SBOM;
+  [SECURITY.md](SECURITY.md#verifying-a-release) shows how to verify them.
+
 ### Fixed
 
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a

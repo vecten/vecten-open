@@ -77,6 +77,19 @@ the windbag comment linter. Run `uv run windbag check --staged` before committin
 pull request; `make comments` runs that check locally on your committed branch. To audit existing comments too, run `uv run windbag check --all`. Both checks use
 windbag's default rules.
 
+CI also scans the commits a pull request adds for secrets with gitleaks and runs CodeQL. A test
+fixture that has to look like a secret carries a `gitleaks:allow` comment on its line;
+`.gitleaksignore` lists only findings in commits already on the release branches.
+
+The `audit` workflow checks `uv.lock` for known vulnerabilities with `uv audit` when a pull
+request changes the lock or a `pyproject.toml`, and daily. GitHub runs the daily check on `main`
+only, so the open release branch's lock is checked only when it changes, and a failed daily run
+notifies whoever last changed its schedule. It is not part of the required check, so a new
+advisory does not block unrelated pull requests; fix a failure by upgrading the package
+(`uv lock --upgrade-package <name>`). An advisory that does not reach Vecten is waived in
+`.github/workflows/audit.yml` with a comment saying why: `--ignore <id>` when it has a fix,
+`--ignore-until-fixed <id>` when it has none.
+
 To enable the supplied pre-commit hook in a fresh clone, run
 `git config --local core.hooksPath .githooks`. If you already use hooks, add
 `uv run --locked windbag check --staged` to your existing pre-commit hook.

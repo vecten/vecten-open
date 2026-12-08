@@ -28,6 +28,7 @@ ROOT_FILES = {
     ".python-version",
     ".gitignore",
     ".dockerignore",
+    ".gitleaksignore",
     "conftest.py",
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
