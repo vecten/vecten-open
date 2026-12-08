@@ -1,0 +1,16 @@
+# Every requirement and scenario an archived change specified must be in .ai/openspec/specs/,
+# unless an entry here says which archived change replaced it or which active change brings it.
+# packages/vecten/tests/test_openspec.py checks each entry against the deltas it names.
+#
+# [[superseded]]: an archived change (`by`) removed, renamed or rewrote what `change` specified.
+#   change, capability, requirement, by, reason; with `scenario` for one scenario only.
+# [[deferred]]: `change`'s delta carried text from an active change (`to`), which brings it
+#   when it is archived. change, capability, requirement, scenario, to, reason.
+
+[[deferred]]
+change = "2026-12-08-sign-in-membership-hook"
+capability = "shared/extension-points"
+requirement = "Extensions are Python packages with per-layer entry points"
+scenario = "Dashboard beside models"
+to = "extension-analytics-apps"
+reason = "The delta was written on extension-analytics-apps' text; the apps group is that change's to specify."
