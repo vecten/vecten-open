@@ -1,7 +1,7 @@
 # `combos.py record <combination> <tag>` writes this file: the tag each combination last ran at.
 aws-postgres = "v0.2.1rc1"
-aws-snowflake = "v0.2.1rc1"
-scaleway-postgres = "v0.2.1rc1"
-scaleway-snowflake = "v0.2.1rc1"
-azure-postgres = "v0.2.1rc1"
+aws-snowflake = "v0.2.1rc3"
+scaleway-postgres = "v0.2.1rc3"
+scaleway-snowflake = "v0.2.1rc3"
+azure-postgres = "v0.2.1rc3"
 azure-snowflake = "v0.2.1rc1"
