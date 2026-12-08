@@ -36,10 +36,11 @@ clock = time.monotonic
 
 
 def find_instance(rdb: Any, project_id: str, name: str) -> dict[str, Any] | None:
-    """The instance named exactly `name` in `project_id`; None when there is none.
+    """The unique instance named exactly `name` in `project_id`; refuse ambiguous names.
 
     The `name` filter is not documented as exact, so the match is made here.
     """
+    matches: dict[str, dict[str, Any]] = {}
     page = 1
     seen = 0
     while True:
@@ -51,12 +52,22 @@ def find_instance(rdb: Any, project_id: str, name: str) -> dict[str, Any] | None
         batch = [i for i in doc.get("instances") or [] if isinstance(i, dict)]
         for instance in batch:
             if instance.get("name") == name and instance.get("id"):
-                return instance
+                matches[instance["id"]] = instance
         seen += len(batch)
         total = doc.get("total_count")
         if not batch or not isinstance(total, int) or seen >= total:
-            return None
+            break
         page += 1
+    if len(matches) > 1:
+        ids = sorted(matches)
+        raise Failure(
+            ExitCode.REFUSED,
+            f"multiple database instances in project {project_id} are named {name}: "
+            f"{', '.join(ids)}. Check the environment's Terraform state to identify the "
+            "managed instance before clearing duplicates",
+            details={"instance": name, "instance_ids": ids},
+        )
+    return next(iter(matches.values()), None)
 
 
 def public_endpoints(instance: dict[str, Any]) -> list[dict[str, Any]]:

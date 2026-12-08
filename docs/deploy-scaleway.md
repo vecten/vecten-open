@@ -48,6 +48,35 @@ database first, the only guard against deletion Managed Databases offer. The ren
 `docs/runbook.md` covers what bootstrap creates, the VM's key and its rotation, shipping by
 pull, admin access, restore and destroy.
 
+## Recover from duplicate database instances
+
+A failed apply can leave several Managed Database instances with the same name. When Vecten
+reports their IDs, pause deploy and destroy runs for that environment until you know which ID
+Terraform manages.
+
+1. Open Managed Databases in the Scaleway console. Select the region from
+   `deploy/envs/<env>.tfvars` and the project identified by `cloud_ids["project"]` under
+   `[environments.<env>]` in `vecten.toml`. Find the instance IDs in the error.
+2. Read the environment's Terraform state to identify the instance to keep. From
+   `deploy/terraform/scaleway`, use your own Scaleway API key if the state bucket's policy grants your
+   identity read access. Otherwise ask the person who ran bootstrap to perform this lookup.
+   For the S3 backend, set `AWS_ACCESS_KEY_ID` to that operator's Scaleway access key followed by
+   `@` and `cloud_ids["state_project"]`, and `AWS_SECRET_ACCESS_KEY` to its secret key.
+   Substitute the environment name for `<env>` and its `state_bucket` value from
+   `vecten.toml` for `<bucket>`. This example checks the database named with the
+   `-state` suffix. For a name ending in `-warehouse`, use `"warehouse"` in the address.
+
+       terraform init -reconfigure -backend-config=bucket=<bucket> -backend-config=key=<env>/scaleway.tfstate
+       terraform state show 'module.environment.module.postgres["state"].scaleway_rdb_instance.this'
+
+3. Keep the instance whose console ID matches the UUID in the resource's `id`.
+   If the resource is missing or its ID matches none of the candidates, keep all candidates
+   and contact Scaleway support with their IDs. For each extra instance, ask the application owners to compare its endpoint
+   with their configured database hosts. Keep it if any owner or use is unknown. Once the
+   owners confirm it is unused, preserve any data you need and delete that ID in the console. If an extra is stuck in `provisioning` and refuses deletion,
+   give its ID to Scaleway support. Once only the tracked instance has that name, rerun
+   `vecten deploy --env <env>`.
+
 ## Cost
 
 `vecten estimate --cloud scaleway --json` prints the approximate monthly hosting cost for a

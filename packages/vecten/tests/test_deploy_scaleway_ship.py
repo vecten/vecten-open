@@ -523,6 +523,24 @@ def _instance_calls(env, instance_id: str) -> list[tuple[str, str]]:
     ]
 
 
+def test_deploy_refuses_duplicate_database_names_across_pages_before_polling(env, monkeypatch):
+    monkeypatch.setattr(rdb_mod, "PAGE_SIZE", 1)
+    name = rds_identifier("acme", "prod", "state")
+    first = env.org.rdb_named(name)
+    first["status"] = "provisioning"
+    project = first["project_id"]
+    other = env.org.add_rdb(name + "-old", project)
+    duplicate = env.org.add_rdb(name, project)
+    with pytest.raises(Failure) as caught:
+        env.plane.after_cloud_apply(EnvironmentOutputs.model_validate(env.outputs))
+    assert name in caught.value.message
+    for instance in (first, duplicate):
+        assert instance["id"] in caught.value.message
+        assert _instance_calls(env, instance["id"]) == []
+    assert other["id"] not in caught.value.message
+    assert env.org.rdb_time.sleeps == []
+
+
 def test_the_admin_password_waits_until_a_configuring_instance_is_ready(env):
     instance = env.org.rdb_named(rds_identifier("acme", "prod", "warehouse"))
     instance["status"], instance["pending_reads"] = "configuring", 1

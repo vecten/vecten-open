@@ -9,6 +9,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a
   principal ID in the selected environment.
+- Scaleway deploy and destroy report the IDs of same-named database instances before
+  selecting one for a database operation.
 
 ### Security
 
