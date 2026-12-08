@@ -26,6 +26,9 @@ dependencies = [
     "httpx>=0.28,<1",
     "text-unidecode>=1.3,<2",
     "snowflake-connector-python>=4.8,<4.9",
+    # The Snowflake connector accepts filelock versions with the advisories fixed in 4.3.0
+    # (GHSA-j77v-qg7h-37qr and others).
+    "filelock>=4.3,<5",
     "python-multipart>=0.0.20,<1",
 ]
 

@@ -3214,6 +3214,7 @@ version = "0.2.0"
 source = { editable = "packages/vecten-mcp" }
 dependencies = [
     { name = "argon2-cffi" },
+    { name = "filelock" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
@@ -3230,6 +3231,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "argon2-cffi", specifier = ">=25,<26" },
+    { name = "filelock", specifier = ">=4.3,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", specifier = ">=2.3,<2.4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<3.4" },
@@ -3295,6 +3297,7 @@ dependencies = [
     { name = "dbt-snowflake" },
     { name = "dlt", extra = ["duckdb", "filesystem", "postgres", "snowflake", "sql-database"] },
     { name = "fakesnow" },
+    { name = "filelock" },
     { name = "httpx" },
     { name = "httpx2" },
     { name = "itsdangerous" },
@@ -3313,6 +3316,7 @@ requires-dist = [
     { name = "dbt-snowflake", specifier = ">=1.12,<1.13" },
     { name = "dlt", extras = ["duckdb", "postgres", "snowflake", "sql-database", "filesystem"], specifier = ">=1.31,<1.32" },
     { name = "fakesnow", specifier = ">=0.11,<0.12" },
+    { name = "filelock", specifier = ">=4.3,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx2", specifier = ">=2.16,<3" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
