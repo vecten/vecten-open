@@ -40,6 +40,9 @@ _LOCK_RACES = (
     # Azure: `init` of a state blob that does not exist yet writes an empty one under a lease
     # it takes once, so a plan and a deploy initialising a new environment together collide.
     ("failed to lock azure state",),
+    # Azure: the blob is leased but its holder has not yet written the lock ID, so the lock wait
+    # cannot read who holds it and gives up at once, as in the S3 race.
+    ("state blob is already locked", 'blob metadata "terraformlockid" was empty'),
 )
 # A failing provider can print variable values, request parameters or a remote URL holding
 # credentials on stderr, so any line that looks like one never reaches a message. A bare

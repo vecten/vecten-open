@@ -175,6 +175,25 @@ Lock Info:
   Operation: OperationTypePlan
 """
 
+# What Terraform's azurerm backend prints when the blob is leased and its holder has not yet
+# written the lock ID, as a deploy straight after a push's plan run met it.
+AZURE_LOCK_ID_EMPTY = """
+Error: Error acquiring the state lock
+
+Error message: state blob is already locked
+blob metadata "terraformlockid" was empty
+
+Terraform acquires a state lock to protect the state from being written
+by multiple users at the same time.
+"""
+
+
+def test_an_azure_lock_whose_holder_is_not_written_yet_is_taken_again(tmp_path, slept):
+    runner = Sequenced({"apply": [(1, "", AZURE_LOCK_ID_EMPTY), (0, "applied", "")]})
+    terraform_apply(runner, tmp_path, tmp_path / "p")
+    assert [args[0] for args, _, _ in runner.calls] == ["apply", "apply"]
+    assert len(slept) == 1
+
 
 def test_an_azure_init_that_lost_the_empty_state_race_runs_again(tmp_path, slept):
     runner = Sequenced({"init": [(1, "", AZURE_INIT_LOCKED), (0, "", "")]})

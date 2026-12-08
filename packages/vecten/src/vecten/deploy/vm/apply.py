@@ -182,6 +182,10 @@ DUMP_BLOCK_BYTES = 8 * 1024 * 1024
 DUMP_PREFIX = "vecten agent dump: "
 STATUS_ATTEMPTS = 3
 STATUS_RETRY_SECONDS = 5
+# Terraform grants the host role a master secret once its instance exists, and IAM applies a
+# new grant within minutes, so a first ship can be refused a master it was just granted.
+MASTER_GRANT_WAIT_SECONDS = 120
+MASTER_GRANT_POLL_SECONDS = 10
 SHIP_LINE_MAX = 300
 LOG_PREFIX = "vecten agent log: "
 VOLUME_PREFIX = "vecten agent volume: "
@@ -1279,8 +1283,19 @@ def scram_verifier(password: str, salt: bytes | None = None) -> str:
     return f"SCRAM-SHA-256${SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
-def _master(backend: Backend, key: str, instance: dict) -> tuple[str, str]:
-    raw = backend.read_reference(instance["master_secret"])
+def _master(
+    backend: Backend, key: str, instance: dict, sleep: Callable[[float], None] = time.sleep
+) -> tuple[str, str]:
+    waited = 0
+    while True:
+        try:
+            raw = backend.read_reference(instance["master_secret"])
+            break
+        except UngrantedSecretError:
+            if waited >= MASTER_GRANT_WAIT_SECONDS:
+                raise
+            sleep(MASTER_GRANT_POLL_SECONDS)
+            waited += MASTER_GRANT_POLL_SECONDS
     if raw is None:
         raise AgentError(f"the {key} instance's master secret has no value")
     try:
@@ -1441,22 +1456,19 @@ def dump_current(releases: Path, run: Run) -> list[str]:
     return dump(outputs, urls, backend_for(host, run), host["postgres_image"], release / SHIP_DIR)
 
 
-def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = None) -> None:
+def run_setup(
+    host: dict,
+    outputs: dict,
+    run: Run,
+    backend: Backend | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
     backend = backend or backend_for(host, run)
     with_mcp = "mcp" in project_components(outputs)
     sql_dir = Path(host["release"]) / SHIP_DIR
     for key in sorted(outputs["postgres"]):
         instance = outputs["postgres"][key]
-        raw = backend.read_reference(instance["master_secret"])
-        if raw is None:
-            raise AgentError(f"the {key} instance's master secret has no value")
-        try:
-            credential = json.loads(raw)
-            user, password = credential["username"], credential["password"]
-        except (ValueError, KeyError, TypeError):
-            raise AgentError(
-                f"the {key} instance's master secret is not username/password JSON"
-            ) from None
+        user, password = _master(backend, key, instance, sleep)
         flags = setup_flags(instance["databases"], with_mcp, _needs_gate_password(host))
         env = {
             "PGPASSWORD": password,

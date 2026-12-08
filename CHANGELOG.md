@@ -14,8 +14,14 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - `vecten group add-member` and `remove-member` accept a person's email address as well as a
   principal ID in the selected environment.
-- On Azure, the first `vecten deploy` of a new environment no longer fails at `terraform init`
-  when the plan that `vecten github push` started is creating the empty state at the same time.
+- On Azure, `vecten deploy` straight after `vecten github push` no longer fails when the plan
+  the push started holds the state lock: at `terraform init` while it creates a new
+  environment's empty state, or at `terraform apply` before it has written its lock ID.
+- The first ship of a new environment waits up to two minutes for the setup host's new grant on
+  a database master secret, instead of failing while the cloud applies it.
+- When a PostgreSQL warehouse's certificate is refused, the MCP says why: a certificate that
+  does not name the host points at `host` under `[warehouse]`, and one no trusted CA signed
+  points at `deploy/warehouse-ca.pem`.
 - On Scaleway, deploy, ship and destroy refuse with exit 4 when the project holds several
   database instances of one name, naming each one's ID and status, instead of acting on the
   first. `destroy` refuses before taking any final snapshot. The runbook says how to clear the
