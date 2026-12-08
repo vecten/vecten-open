@@ -33,6 +33,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The platform requires semver 3.1.3 or later and the lock pins 3.2.0, which fix the
   regular-expression denial of service in GHSA-3qgw-g8j9-rcg4 that dlt's dependency on semver
   allowed.
+- The CLI, the platform and the MCP require filelock 4.3 or later, and the lock and both images
+  carry 4.3.3, which fixes the advisories published against every earlier filelock, among them
+  GHSA-j77v-qg7h-37qr and GHSA-hjx8-83j4-9x3q. The Airflow image had 3.32.6 from its upstream
+  image; it now also installs virtualenv 21.16, the first that accepts filelock 4.
 - The known limitations in `SECURITY.md` now say what they cover. Code in the Airflow and MCP
   containers on the setup VM reaches the master credentials of the Vecten-managed PostgreSQL
   instances on Azure as on AWS and Scaleway, and DAG code does so in an environment without

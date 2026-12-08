@@ -44,7 +44,10 @@ with open("/mnt/uv.lock", "rb") as lock:
 [pin] = {p["version"] for p in packages if p["name"] == "snowflake-connector-python"}
 print(f"snowflake-connector-python=={pin}")
 PYTHON
+# The platform requires filelock 4.3 or later; the upstream image's virtualenv caps filelock
+# below 4, and uv does not upgrade an installed package nothing requested.
 /bin/uv pip install --cache-dir /mnt/uv-cache --constraint /tmp/snowflake-constraint.txt \
-    "apache-airflow==${AIRFLOW_VERSION}" /mnt/wheels/vecten_shared-*.whl /mnt/wheels/vecten_platform-*.whl
+    "apache-airflow==${AIRFLOW_VERSION}" "virtualenv>=21.16,<22" \
+    /mnt/wheels/vecten_shared-*.whl /mnt/wheels/vecten_platform-*.whl
 rm -f "${VIRTUAL_ENV}/.lock"
 SH
