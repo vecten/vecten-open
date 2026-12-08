@@ -466,8 +466,9 @@ reads the database instances' master credentials to run the setup SQL. The MCP c
 use that identity, through the instance metadata service on AWS and Azure and through the VM's
 API key in its environment on Scaleway. Code that runs inside the MCP container can therefore act as the
 database administrator, which includes changing or deleting audit records. Under the `minimal`
-profile, DAG code runs on the same VM and has the same reach. Treat a compromise of the MCP
-process, or of DAG code under `minimal`, as a compromise of the databases.
+profile, DAG code runs on the same VM and has the same reach. In an environment without `mcp`
+the platform VM is the setup host, so DAG code has that reach there too. Treat a compromise of
+the MCP process, or of DAG code on the setup host, as a compromise of the databases.
 
 On deployed PostgreSQL connections, MCP, Airflow, dlt and dbt verify the server
 certificate. AWS uses the RDS roots and Azure uses public roots. Both check the endpoint

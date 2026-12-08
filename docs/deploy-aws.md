@@ -16,8 +16,10 @@ temporary AWS credentials, so no AWS key is stored in GitHub.
 Use an AWS account that holds this project and nothing else. The role GitHub Actions deploys
 with carries AWS's `PowerUserAccess` policy, which reaches every resource in the account outside
 IAM, so a workflow run or a leaked deploy credential could read or change any other workload
-in the same account. One account per project, or per environment, keeps that reach to the
-project.
+in the same account. That includes the project's other environments: when `staging` and `prod`
+share an account, a `staging` deploy job can read `prod`'s secrets and run commands on its VMs.
+One account per project keeps that reach to the project; one account per environment keeps
+each environment's deploy role away from the others.
 
 You need an AWS account that is a member of an AWS Organization, not its management account,
 a Route 53 hosted zone for the domain, and the GitHub CLI `gh`, logged in. `vecten next`

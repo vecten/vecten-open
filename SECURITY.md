@@ -21,11 +21,18 @@ a default we ship counts too.
 These are known and planned to change; a report that only restates one of them is not a new
 vulnerability, but a way to exploit one beyond what is written here is.
 
-- **The MCP VM can reach the database master credentials.** It is also the database setup
-  host, and the MCP container can use its cloud identity, so code running in that container
-  can administer the databases. Under the `minimal` profile, DAG code shares that VM.
-- **The AWS deploy role carries `PowerUserAccess`.** Use an AWS account dedicated to the
-  project, as [Deploying to AWS](docs/deploy-aws.md) says.
+- **The MCP VM can reach the database master credentials**, on AWS, Azure and Scaleway alike.
+  It is also the database setup host, and the MCP container can use its cloud identity, so code
+  running in that container can administer the databases. DAG code has the same reach under
+  the `minimal` profile, where it shares that VM, and in an environment without `mcp`, where
+  the platform VM is the setup host. The firewall rule that keeps extension services and the
+  login gate away from the instance metadata service does not cover the Airflow and MCP
+  containers.
+- **The AWS deploy role carries `PowerUserAccess`.** It reaches every resource in its account
+  outside IAM, another environment's included: when `staging` and `prod` share an account,
+  whoever can run a deploy job for `staging` can read `prod`'s secrets and run commands on its
+  VMs. Use an AWS account dedicated to the project, and one per environment where one must
+  not reach the other, as [Deploying to AWS](docs/deploy-aws.md) says.
 
 [MCP identity and access](docs/mcp-identity.md#connections-credentials-and-compromise) gives
 the details.

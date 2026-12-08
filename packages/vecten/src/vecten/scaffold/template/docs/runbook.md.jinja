@@ -1278,10 +1278,12 @@ credentials are the gate. Each VM resolves a server's name to its private endpoi
 through the private DNS zone `privatelink.postgres.database.azure.com`. The servers admit no
 connection from the internet unless `database_public_cidrs` lists address ranges.
 
-A firewall rule on each VM keeps the stack's containers away from the instance metadata service
-(169.254.169.254), where a container could obtain a token for the VM's identity, and from the
-agent ports of Azure's host endpoint (168.63.129.16, TCP 80 and 32526). Port 53 on that address
-stays open, because it is also the DNS resolver every container uses.
+Airflow and the MCP sign in as the VM's identity, so their containers reach the instance
+metadata service (169.254.169.254), where any code running in them can obtain a token for that
+identity. On a VM that runs an extension service or the login gate, a firewall rule keeps those
+containers, and only those, away from the metadata service and from the agent ports of Azure's
+host endpoint (168.63.129.16, TCP 80 and 32526). Port 53 on that address stays open, because it
+is also the DNS resolver every container uses.
 
 ### Admin access
 
