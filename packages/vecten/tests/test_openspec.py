@@ -16,6 +16,7 @@ RENAME = re.compile(
     r"^- FROM: `?### Requirement: (.+?)`?\s*\n- TO: `?### Requirement: (.+?)`?\s*$", re.M
 )
 LEDGER = "superseded.toml"
+DATED = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 PRESENT = {"ADDED", "MODIFIED", "RENAMED_TO"}
 GONE = {"REMOVED", "RENAMED"}
 
@@ -147,7 +148,7 @@ def destination(demand, superseded, deferred, renamed):
     """The requirement a demand must be met under, or None when the ledger excuses it.
     A scenario follows its requirement through a recorded rename."""
     change, capability, name, scenario = demand
-    if {demand, (change, capability, name, None)} & deferred or demand in superseded:
+    if demand in deferred or demand in superseded:
         return None
     hops = successors(change, capability, name, superseded, renamed)
     return hops[-1][1] if hops else name
@@ -196,8 +197,9 @@ def loops_back(change, capability, requirement, superseded):
 
 
 def ledger_errors(root):
-    """Entries naming what no delta specified, a replacement that does not replace it, a loop
-    of replacements, or a deferral the active change does not carry."""
+    """Entries naming what no delta specified, a replacement that does not replace it or was
+    archived before it, a loop of replacements, or a deferral the active change does not carry.
+    Changes archived on the same day cannot be ordered, so either may replace the other."""
     changes = archived(root)
     present, gone = set(demands(changes)), set(removals(changes))
     operations = {}
@@ -220,7 +222,9 @@ def ledger_errors(root):
             if key not in present | gone:
                 errors.append(f"{label}: {change} does not specify it")
             if kind == "deferred":
-                if e["to"] not in active_names or (e["to"], *key[1:]) not in carried:
+                if not scenario:
+                    errors.append(f"{label}: a deferral names one scenario")
+                elif e["to"] not in active_names or (e["to"], *key[1:]) not in carried:
                     errors.append(f"{label}: active change {e['to']} does not carry it")
                 continue
             by = e["by"]
@@ -230,6 +234,8 @@ def ledger_errors(root):
             }
             if by == change or by not in names:
                 errors.append(f"{label}: {by} is not another archived change")
+            elif by[:10] < change[:10]:
+                errors.append(f"{label}: {by} was archived before {change}")
             elif key in gone:
                 if not done & PRESENT:
                     errors.append(f"{label}: {by} does not bring it back")
@@ -284,6 +290,11 @@ def test_removed_requirements_are_gone_from_the_specs():
 def test_every_superseded_entry_holds():
     errors = ledger_errors(OPENSPEC)
     assert not errors, f"changes/archive/{LEDGER}: " + "; ".join(errors)
+
+
+def test_archived_folders_start_with_their_archive_date():
+    undated = [change.name for change in archived(OPENSPEC) if not DATED.match(change.name)]
+    assert not undated, "Name each archived change <YYYY-MM-DD>-<name>: " + ", ".join(undated)
 
 
 def test_requirement_names_are_unique_within_a_spec():
@@ -381,19 +392,35 @@ def test_a_requirement_added_again_after_its_removal_needs_the_reintroduction_re
     assert ledger_errors(tree.root) == []
 
 
-def test_replacements_that_lead_back_to_their_start_are_refused(tree):
+def test_a_replacement_archived_before_what_it_replaces_is_refused(tree):
     archive(tree, "2026-01-01-w", delta("ADDED", requirement("R")))
     archive(tree, "2026-01-02-x", delta("REMOVED", requirement("R")))
+    spec(tree, requirement("R"))
     record(
         tree,
         superseded("2026-01-01-w", "R", by="2026-01-02-x"),
         superseded("2026-01-02-x", "R", by="2026-01-01-w"),
     )
+    assert stale_removals(tree.root) == []
+    assert (
+        "superseded ('2026-01-02-x', 'cli/x', 'R', None): 2026-01-01-w was archived before "
+        "2026-01-02-x" in ledger_errors(tree.root)
+    )
+
+
+def test_replacements_that_lead_back_to_their_start_are_refused(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R")))
+    archive(tree, "2026-01-01-x", delta("REMOVED", requirement("R")))
+    record(
+        tree,
+        superseded("2026-01-01-w", "R", by="2026-01-01-x"),
+        superseded("2026-01-01-x", "R", by="2026-01-01-w"),
+    )
     assert ledger_errors(tree.root) == [
         "superseded ('2026-01-01-w', 'cli/x', 'R', None): its replacements lead back to "
         "2026-01-01-w",
-        "superseded ('2026-01-02-x', 'cli/x', 'R', None): its replacements lead back to "
-        "2026-01-02-x",
+        "superseded ('2026-01-01-x', 'cli/x', 'R', None): its replacements lead back to "
+        "2026-01-01-x",
     ]
 
 
@@ -471,6 +498,29 @@ def test_a_deferral_holds_only_while_the_active_change_carries_it(tree):
     assert unmet(tree.root) == []
     assert ledger_errors(tree.root) == []
     tree.write("changes/active/specs/cli/x/spec.md", delta("MODIFIED", requirement("R")))
+    assert ledger_errors(tree.root) == [
+        "deferred ('2026-01-01-w', 'cli/x', 'R', 'S'): active change active does not carry it"
+    ]
+
+
+def test_a_deferral_names_the_scenario_the_active_change_carries(tree):
+    archive(tree, "2026-01-01-w", delta("MODIFIED", requirement("R", "S", "T")))
+    tree.write("changes/active/specs/cli/x/spec.md", delta("MODIFIED", requirement("R", "T")))
+    tree.write(
+        f"changes/archive/{LEDGER}",
+        '[[deferred]]\nchange = "2026-01-01-w"\ncapability = "cli/x"\nrequirement = "R"\n'
+        'to = "active"\nreason = "Belongs to active."\n',
+    )
+    spec(tree, requirement("R", "T"))
+    assert unmet(tree.root) == ["2026-01-01-w: [cli/x] R: S"]
+    assert ledger_errors(tree.root) == [
+        "deferred ('2026-01-01-w', 'cli/x', 'R', None): a deferral names one scenario"
+    ]
+    tree.write(
+        f"changes/archive/{LEDGER}",
+        '[[deferred]]\nchange = "2026-01-01-w"\ncapability = "cli/x"\nrequirement = "R"\n'
+        'scenario = "S"\nto = "active"\nreason = "Belongs to active."\n',
+    )
     assert ledger_errors(tree.root) == [
         "deferred ('2026-01-01-w', 'cli/x', 'R', 'S'): active change active does not carry it"
     ]
