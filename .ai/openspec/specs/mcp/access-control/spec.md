@@ -281,3 +281,61 @@ dbt does not drop a relation it stops building, so a model moved into an area or
 #### Scenario: Older access procedures on Snowflake
 - **WHEN** the installed access procedures report version 5
 - **THEN** area grants and drift revocation work, no relation is listed, and access health names `vecten mcp provisioner-script`
+
+### Requirement: Verify a shared-account binding's role hierarchy
+
+In a shared Snowflake account the server SHALL verify a candidate's current and future grants
+through its role hierarchy before binding or confirming it. It SHALL refuse a binding that reaches
+a project environment role or a sibling environment's database, or whose grants it cannot verify.
+
+Shared accounts require procedure version 8 to verify bindings.
+
+#### Scenario: A role inherits the account-wide PUBLIC baseline
+
+- **WHEN** every protected grant in the listing comes exclusively through the PUBLIC role
+- **THEN** the binding check accepts the role
+- **AND** the same grant reached through an explicit candidate membership is checked
+
+#### Scenario: An inherited role can read another environment
+
+- **WHEN** a candidate role for a dev group inherits a grant on the project's production database
+- **THEN** binding is refused and the candidate is not recorded
+
+#### Scenario: Grants change after confirmation
+
+- **WHEN** a recorded binding acquires access to another environment
+- **THEN** reconciliation identifies the group, bound role and reason in access health
+- **AND** a successful check after the administrator corrects the grant clears the finding
+
+#### Scenario: Visibility is incomplete
+
+- **WHEN** the procedure owner lacks the account privilege to inspect all grants
+- **THEN** binding and confirmation are refused and reconciliation reports affected bindings
+
+### Requirement: Confirm the role named by the operator
+
+When the CLI confirms a pending group binding, the server SHALL check the requested role matches the recorded role and verify its current warehouse grants before recording confirmation.
+
+#### Scenario: The pending role has changed
+
+- **WHEN** an administrator confirms a group binding and supplies a different role from the one currently recorded
+- **THEN** the server refuses the request and leaves the binding unchanged.
+
+#### Scenario: Confirm before binding
+
+- **WHEN** an administrator confirms a named role before creating its binding
+- **THEN** the server refuses and names the bind command to run first.
+
+#### Scenario: The warehouse takes time to check the binding
+
+- **WHEN** the CLI waits for a bind or confirmation response
+- **THEN** it allows five minutes for the read while the API continues serving other requests
+- **AND** if the read times out, it directs the operator to list groups in that environment
+  to check whether the server completed the request.
+
+#### Scenario: Other administration during a binding check
+
+- **WHEN** an administrator grants, revokes or changes a group while a binding check is waiting
+  on the warehouse
+- **THEN** that request waits for the check to finish, and the server keeps answering every
+  other request meanwhile.

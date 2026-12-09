@@ -182,12 +182,17 @@ On success `init` SHALL write `.copier-answers.yml` holding the given answers, `
 
 `github init` SHALL create the repository named at intake under the human's GitHub login through the `gh` CLI, and push the project to it. `github push` SHALL commit the project's changes and push them. Both SHALL exit non-zero naming `gh auth login` when `gh` is missing or logged out.
 
-When an environment has been deployed and the push moves `main`, `github push` SHALL wait for the `ship.yml` run that push starts and SHALL exit non-zero naming the run's URL when it does not succeed, or naming the workflow when no run appears within two minutes; the push itself stands either way. `--no-wait`, a branch other than `main`, or a push that moves nothing SHALL return once pushed.
+When the first environment of the promotion order has been deployed and the push moves `main`, `github push` SHALL wait for the `ship.yml` run that push starts and SHALL exit non-zero naming the run's URL when it does not succeed, or naming the workflow when no run appears within two minutes; the push itself stands either way. `--no-wait`, a branch other than `main`, or a push that moves nothing SHALL return once pushed.
 
 #### Scenario: Push after the deploy
 
 - **WHEN** `github push` runs on a deployed project with a changed `vecten.toml`
 - **THEN** it returns after the ship run for the pushed commit succeeds, reporting the run's URL
+
+#### Scenario: Push with a promotion order
+
+- **WHEN** `github push` runs with `[deploy] promotion = ["dev", "prod"]` and `dev` deployed
+- **THEN** it returns after the ship run ships the pushed commit to `dev`, and names `vecten promote --env prod` as the way on to `prod`
 
 #### Scenario: The ship fails
 
@@ -229,7 +234,7 @@ When an environment has been deployed and the push moves `main`, `github push` S
 
 ### Requirement: up starts the local stack
 
-`up` SHALL start the project's Docker Compose stack on the local machine with the profiles that `components` names plus the `local` profile, SHALL wait until every started front door answers behind NGINX, SHALL print the Airflow URL when `platform` is present and the MCP URL when `mcp` is present, and SHALL leave a record under `.vecten/` for `next`. With `platform` it SHALL also print the loopback Airflow API. `up` requires no cloud account or cloud credentials.
+`up` SHALL start the project's Docker Compose stack on the local machine with the profiles that `components` names plus the `local` profile, and every bound service whose binding does not set `local = false`. It SHALL wait until every started front door answers behind NGINX, SHALL print the Airflow URL when `platform` is present, the MCP URL when `mcp` is present and the URL of each bound route of a started service, at `https://<label>.localhost:8443`, and SHALL leave a record under `.vecten/` for `next`. With `platform` it SHALL also print the loopback Airflow API. It SHALL NOT wait for services to become healthy, and SHALL report each started service's health. `up` requires no cloud account or cloud credentials.
 
 #### Scenario: Local stack on a laptop
 
@@ -248,6 +253,16 @@ When an environment has been deployed and the push moves `main`, `github push` S
 - **WHEN** `up --json` has started a project with the `platform` component
 - **THEN** it prints `airflow_api` as `http://127.0.0.1:8482`, served without NGINX, and `airflow_user` as `admin`
 - **AND** it names `AIRFLOW_ADMIN_PASSWORD` in `.env` as the password and never prints its value
+
+#### Scenario: Portal on the laptop
+
+- **WHEN** `up` runs in a project binding a portal service with `hostname = "portal"` and a `login` route at `/`
+- **THEN** it prints `https://portal.localhost:8443/`, which redirects to the local MCP's login and, after sign-in, serves the portal
+
+#### Scenario: Service skipped on the laptop
+
+- **WHEN** a bot's binding sets `local = false`
+- **THEN** `up` starts no container for it and prints no URL for its routes
 
 #### Scenario: Docker not available
 
@@ -337,11 +352,11 @@ Inside GitHub Actions, `deploy --env <env>` SHALL run Terraform plan and apply f
 
 ### Requirement: ship sends content without Terraform
 
-Inside GitHub Actions, `ship --env <env>` SHALL build the content bundle at the checked-out commit and ship it to every component host, running no Terraform. Outside GitHub Actions it SHALL dispatch the ship workflow and follow it. It SHALL refuse, naming `deploy --env <env>`, when the environment has never been deployed.
+Inside GitHub Actions, `ship --env <env> [--commit <sha>]` SHALL build the content bundle at the given commit, the checked-out commit by default, ship it to every component host, running no Terraform, and refuse a commit as the `shared/deploy` spec's "A later environment ships only a commit the environment before it shipped" states. Outside GitHub Actions it SHALL dispatch the ship workflow for the default branch's head and follow it, and it SHALL refuse an environment after the first in the promotion order, naming `vecten promote --env <env>`. It SHALL refuse, naming `deploy --env <env>`, when the environment has never been deployed. Without `--env`, `ship --check` SHALL report the first environment of the order with its facts.
 
 #### Scenario: Ship on merge
 
-- **WHEN** the ship workflow runs `ship --env prod` after a merge to main
+- **WHEN** the ship workflow runs `ship --env prod` after a merge to main in a project with no promotion order
 - **THEN** the bundle at that commit is on every host, each component's URL answers, and no cloud resource changed
 
 #### Scenario: Never deployed
@@ -349,9 +364,19 @@ Inside GitHub Actions, `ship --env <env>` SHALL build the content bundle at the 
 - **WHEN** `ship --env prod` runs before any `deploy --env prod`
 - **THEN** it exits non-zero naming `deploy --env prod`
 
+#### Scenario: Later environment from the laptop
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]` and `ship --env prod` runs outside GitHub Actions
+- **THEN** it exits non-zero naming `vecten promote --env prod`, and dispatches nothing
+
+#### Scenario: Gate of the ship workflow
+
+- **WHEN** `ship --check` runs without `--env` in a project with `[deploy] promotion = ["dev", "prod"]`
+- **THEN** it reports `dev` with whether `dev` is bootstrapped and deployed
+
 ### Requirement: deploy from the laptop dispatches CI
 
-Outside GitHub Actions, `deploy --env <env>` SHALL dispatch the repository's apply workflow for the environment, follow it to completion, exit with its outcome, and on success record the deployed commit under `[environments.<env>]` in `vecten.toml`. It SHALL refuse, naming `bootstrap --env <env>`, when the environment has not been bootstrapped.
+Outside GitHub Actions, `deploy --env <env> [--commit <sha>]` SHALL dispatch the repository's apply workflow for the environment, follow the run, report its outcome only when GitHub supplies a completed conclusion, and on success record the deployed commit under `[environments.<env>]` in `vecten.toml`. For the first environment of the promotion order, or an environment outside it, the workflow SHALL apply and ship the default branch's head. For a later environment it SHALL apply and ship the commit `vecten promote` would choose, or the given `--commit`, and refuse, naming the environment before it, when that environment has shipped nothing. It SHALL refuse, naming `bootstrap --env <env>`, when the environment has not been bootstrapped.
 
 #### Scenario: Full deploy
 
@@ -374,6 +399,21 @@ Outside GitHub Actions, `deploy --env <env>` SHALL dispatch the repository's app
 
 - **WHEN** `deploy --env nosuch` is run and `deploy/envs/nosuch.tfvars` does not exist
 - **THEN** the command exits non-zero and names the missing environment file
+
+#### Scenario: Deploy a later environment
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, `dev` shipped `a3f9c2e` last, the default branch's head is `b71d004`, and `deploy --env prod` runs
+- **THEN** the apply workflow applies `prod`'s roots from `a3f9c2e` and ships `a3f9c2e`, and `vecten.toml` records `deployed_commit = "a3f9c2e"` for `prod`
+
+#### Scenario: Earlier environment never shipped
+
+- **WHEN** `deploy --env prod` runs with `[deploy] promotion = ["dev", "prod"]` and no commit carries a `success` status for `dev`
+- **THEN** the command exits non-zero naming `dev`, and dispatches nothing
+#### Scenario: An apply has no confirmed outcome
+
+- **WHEN** the watch ends and GitHub reports an unfinished run or cannot provide its result
+- **THEN** the CLI exits 3 with the run URL and a command to resume watching that run
+- **AND** it preserves the local deploy facts and explains how to record them after success.
 
 ### Requirement: destroy requires the environment name as confirmation
 
@@ -675,7 +715,7 @@ On Snowflake, over an existing warehouse or one the platform builds, with fixed 
 
 ### Requirement: extension add
 
-`vecten extension add <package>` SHALL record the package under `extensions` in `vecten.toml`, add it to the project's requirements, and wire every entry point group it declares among `vecten.connectors`, `vecten.dbt_packages`, `vecten.dags`, `vecten.osi`, `vecten.mcp.tools`, `vecten.mcp.auth`, `vecten.mcp.provisioning`, `vecten.mcp.audit_sinks` and `vecten.skills`. A package declaring none of these groups SHALL be refused; an unknown group is reported, not refused.
+`vecten extension add <package>` SHALL record the package under `extensions` in `vecten.toml`, pin it in `requirements.txt`, write the locks and `extensions.lock.json` as `vecten lock` does, and wire every entry point group it declares among `vecten.connectors`, `vecten.dbt_packages`, `vecten.dags`, `vecten.osi`, `vecten.mcp.tools`, `vecten.mcp.auth`, `vecten.mcp.provisioning`, `vecten.mcp.audit_sinks`, `vecten.skills`, `vecten.services` and `vecten.manifest`. A package declaring none of these groups, or `vecten.manifest` alone, SHALL be refused; an unknown group is reported, not refused. The command's output SHALL name each secret the extension declares that is not yet set locally, with its `vecten secret set` command. For `vecten.services` it SHALL write a binding for each service not yet bound, as the `shared/extension-points` spec states, leave existing bindings unchanged, and name each `public` route and each hostname that needs `vecten deploy`.
 
 #### Scenario: Extension with several parts
 
@@ -685,7 +725,17 @@ On Snowflake, over an existing warehouse or one the platform builds, with fixed 
 #### Scenario: Package without entry points
 
 - **WHEN** `vecten extension add requests` runs
-- **THEN** the command exits non-zero and lists the nine groups an extension may declare
+- **THEN** the command exits non-zero and lists the eleven groups an extension may declare
+
+#### Scenario: Secrets to set
+
+- **WHEN** `vecten extension add acme-resolution` adds an extension whose manifest declares `ACME_API_KEY`, and `.env` lacks it
+- **THEN** the output names `vecten secret set ACME_API_KEY`, and `next` reports it for every environment until it is set there
+
+#### Scenario: Upgrade keeps the project's binding
+
+- **WHEN** `vecten extension add 'acme-bot==1.3.0'` upgrades an extension whose binding sets `access = "login"` on a route the new version suggests as `public`
+- **THEN** the binding still says `login`, and the output names the difference
 
 ### Requirement: user add-admin
 
@@ -711,3 +761,216 @@ On Snowflake, over an existing warehouse or one the platform builds, with fixed 
 
 - **WHEN** `vecten user add-admin jane` runs on a project rendered with `--has-warehouse yes`
 - **THEN** the command exits non-zero and says the admin already has an account on the existing warehouse
+
+### Requirement: lock
+
+`vecten lock` SHALL resolve the project's dependency records from `vecten.toml` and the installed extensions' metadata, and write them together or not at all. It SHALL run from the project with Docker and the release's base images available locally, as `extension add` does. The records are:
+
+- `requirements.txt`, one exact pin per extension;
+- `requirements.lock`, for the CLI's environment on any operating system, from each extension with its `cli` extra, the connectors' dependencies, `[dependencies.cli] python` and the release's `vecten`;
+- `requirements-airflow.lock`, when `platform` is a component, for Linux against the Airflow base image's installed distributions, from each extension with its `platform` extra, the connectors' dependencies and `[dependencies.platform] python`;
+- `requirements-mcp.lock`, when `mcp` is a component, for Linux against the MCP base image's installed distributions, from each extension with its `mcp` extra, the connectors' dependencies and `[dependencies.mcp] python`;
+- `extensions.lock.json`, recording for each extension its version, the extras it provides, and its manifest's secrets and settings schema.
+
+An extra SHALL be requested only when the extension's wheel provides it. Each lock SHALL start with a line recording a hash of its inputs: its roots, its base image, the release and the Python version. Each resolution SHALL keep the pins of the committed lock where they still satisfy the inputs. `--upgrade <package>`, which may be repeated, SHALL let that package move. The command SHALL then check settings and declared secrets as the `shared/extension-points` spec states. It SHALL print the secrets declared but not yet set locally, the secrets declared for a component the project lacks, and, with `--json`, the packages pinned at different versions in different locks.
+
+#### Scenario: Project requirement added
+
+- **WHEN** a person adds `polars>=1,<2` to `[dependencies.platform] python` and runs `vecten lock`
+- **THEN** `requirements-airflow.lock` pins `polars`, `requirements-mcp.lock` and `requirements.lock` do not, and every pin already in the locks that still satisfies its inputs is unchanged
+
+#### Scenario: Upgrade one package
+
+- **WHEN** `vecten lock --upgrade httpx` runs
+- **THEN** `httpx` may move in every lock and no other pin changes unless the move requires it
+
+#### Scenario: Resolution fails
+
+- **WHEN** a `[dependencies.mcp] python` entry conflicts with a package the MCP base image installs
+- **THEN** the command exits non-zero naming the MCP lock, and no record changes
+
+#### Scenario: Existing project's first lock
+
+- **WHEN** `vecten lock` runs in a project whose locks were written by an earlier release
+- **THEN** `requirements.txt` holds only the extension pins, every lock starts with its inputs line, and `extensions.lock.json` exists
+
+### Requirement: Dependency sections of vecten.toml
+
+`[dependencies.platform]` and `[dependencies.mcp]` SHALL each accept `python`, a list of requirements, and `system`, a list of operating-system package names. `[dependencies.cli]` SHALL accept `python` only. A Python requirement SHALL be a name with optional extras and version constraint, refusing URLs, paths, options and markers. A system package SHALL be a Debian package name, optionally followed by `=` and a version, and nothing else. A section for a component the project does not enable SHALL be refused.
+
+#### Scenario: System package for the CLI
+
+- **WHEN** `vecten.toml` sets `[dependencies.cli] system = ["libgomp1"]`
+- **THEN** every command except `init` exits with the configuration error code, saying Vecten does not install operating-system packages on the laptop
+
+#### Scenario: MCP section without the component
+
+- **WHEN** a platform-only project sets `[dependencies.mcp] python = ["rapidfuzz"]`
+- **THEN** every command except `init` exits with the configuration error code naming `dependencies.mcp`
+
+### Requirement: Recorded facts keep vecten.toml's comments
+
+A command that records a fact in `vecten.toml`, such as `bootstrap` or `user add`, SHALL change only the values it records, keeping every comment, blank line and the order of tables and keys elsewhere in the file.
+
+#### Scenario: A comment on a setting survives a user add
+
+- **WHEN** `vecten.toml` has a comment above `[settings.acme-resolution]` and `vecten user add` records a new user
+- **THEN** the file still holds that comment and the settings table unchanged, and holds the new user
+
+### Requirement: promote
+
+`vecten promote --env <env> [--commit <sha>]` SHALL ship to `<env>` a commit that the environment before it in the promotion order shipped: by default the one it shipped last, as the `shared/deploy` spec's "Every ship records its outcome on the commit" defines it, or the given `--commit` when that environment shipped it. It SHALL refuse an environment outside the order or first in it, and SHALL refuse, before dispatching, a commit the environment before it did not ship, naming both. It SHALL dispatch the ship workflow on the default branch with the environment and the commit, follow the run, and exit with its outcome, reporting the commit and the run's URL. `vecten promote --status` SHALL list each environment of the order with the commit it shipped last, and whether the environment before it shipped last a different commit, which a promotion would bring.
+
+#### Scenario: Promote what dev runs
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]` and `vecten promote --env prod` runs after `dev` shipped `a3f9c2e`
+- **THEN** the ship workflow runs for `prod` with `commit: a3f9c2e`, and the command reports `a3f9c2e` and the run's URL once it succeeds
+
+#### Scenario: Roll production back
+
+- **WHEN** `vecten promote --env prod --commit 5c20e81` runs and `dev` shipped `5c20e81` earlier
+- **THEN** `prod` ships `5c20e81`
+
+#### Scenario: First environment
+
+- **WHEN** `vecten promote --env dev` runs and `dev` is first in the order
+- **THEN** the command exits non-zero, saying that a push to the default branch ships `dev`
+
+#### Scenario: Identity confirmed on this machine alone
+
+- **WHEN** on a platform and MCP project over Snowflake, `vecten mcp provisioner-script --env prod --confirm-run` ran but the fetched default branch still records `prod`'s identity as pending, and `vecten promote --env prod` runs
+- **THEN** the command exits non-zero naming `vecten github push`, and dispatches nothing, because the promoted run reads the environment facts from the default branch
+
+#### Scenario: Status
+
+- **WHEN** `vecten promote --status --json` runs after `dev` shipped `b71d004` and `prod` last shipped `a3f9c2e`
+- **THEN** the output lists `dev` with `b71d004` and `prod` with `a3f9c2e`, marked as behind `dev`
+
+### Requirement: answer records the promotion order
+
+Inside a project with a deploy layer, `answer deploy.promotion <env>,<env>[,<env>...]` SHALL record the list, in the order given, as `[deploy] promotion` in `vecten.toml`, and `answer deploy.promotion none` SHALL remove the key, so that a push ships `prod` again. It SHALL refuse, with `vecten.toml` unchanged, an order the `shared/deploy` spec's "Promotion order" rejects, naming `deploy.promotion` and the problem, and any order while the project's workflows were rendered by an earlier release, naming `vecten update`. In a project without a deploy layer it SHALL refuse, naming `vecten init --deploy`.
+
+#### Scenario: Record an order
+
+- **WHEN** `answer deploy.promotion dev,prod` runs in a project with `deploy/envs/dev.tfvars` and workflows rendered by this release
+- **THEN** `vecten.toml` holds `promotion = ["dev", "prod"]` under `[deploy]`, and `next` walks `dev` first
+
+#### Scenario: Environment without a tfvars file
+
+- **WHEN** `answer deploy.promotion dev,prod` runs and `deploy/envs/dev.tfvars` does not exist
+- **THEN** the command exits non-zero naming `deploy.promotion` and `deploy/envs/dev.tfvars`, and `vecten.toml` is unchanged
+
+#### Scenario: Workflows older than the order
+
+- **WHEN** `answer deploy.promotion dev,prod` runs in a project whose `[project] scaffold_version` predates promotion
+- **THEN** the command exits non-zero naming `vecten update`, and `vecten.toml` is unchanged
+
+#### Scenario: Remove the order
+
+- **WHEN** `answer deploy.promotion none` runs in a project with `[deploy] promotion = ["dev", "prod"]`
+- **THEN** `vecten.toml` holds no `promotion` key, and the next push ships `prod`
+
+### Requirement: Confirm shipment before MCP onboarding
+
+For a deployed later environment, a new identity confirmation or changed MCP onboarding answer SHALL survive a checkout change as a pending promotion. Before offering commands that need the running MCP, next SHALL require a successful ship to that environment with the desired settings. A failed or skipped ship SHALL leave the promotion pending.
+
+#### Scenario: Resume after pushing from another checkout
+
+- **WHEN** a fresh checkout contains the MCP settings and prod identity confirmation pushed by an operator
+- **THEN** next offers `vecten promote --status` to check the receipt, then offers promotion if the settings are pending
+
+#### Scenario: Previously verified shipment offline
+
+- **WHEN** the operator has verified a matching ship and GitHub becomes unavailable or the ship ages out of the recent history
+- **THEN** next uses the verified settings in the checkout and continues normal onboarding without contacting GitHub
+- **AND** a changed answer or verified rollback gates commands that require the running MCP again
+
+#### Scenario: Established environment from an earlier release
+
+- **WHEN** an environment already has its first MCP user and has no pending settings or identity change
+- **THEN** next continues ordinary post-deploy guidance even without a ship in recent history
+
+### Requirement: Initialize in the guide's working directory
+
+Before the first render, `vecten init` SHALL permit a `.claude/` directory, a `.DS_Store`
+file and the recorded `vecten-answers.yml` file in the target. It SHALL leave all three intact
+and count only files it renders. Other top-level entries SHALL cause a refusal that names each one.
+
+#### Scenario: Claude Code has started in the target
+
+- **GIVEN** the target contains `.claude/.cc-writes/`, `.claude/settings.local.json`, `.DS_Store`
+  and the completed local intake
+- **WHEN** the guide runs `vecten init` there
+- **THEN** the project is rendered directly in that directory and its existing entries are preserved
+- **AND** the generated Git ignore rules exclude local Claude settings, write logs and Finder metadata while allowing shared Claude configuration
+
+#### Scenario: The target contains unrelated work
+
+- **GIVEN** the target also contains `.git/` and `notes.txt`
+- **WHEN** the guide runs `vecten init`
+- **THEN** it exits 4 before rendering and identifies both blocking entries
+
+### Requirement: Check the project name during intake
+
+The name question SHALL state the format accepted by `init`. The name SHALL start with a lowercase
+ASCII letter and contain at most 63 lowercase ASCII letters, digits, hyphens or underscores.
+
+#### Scenario: Correct a project name during intake
+
+- **WHEN** the human answers `Acme Data Warehouse`
+- **THEN** `vecten answer name` exits 2, explains the format and preserves the recorded answers
+- **AND** the human can answer `acme-data-warehouse` and continue the intake
+
+### Requirement: Read-only in-repo declaration check
+
+`vecten lock --check` SHALL compare each registered in-repo extension's manifest, services and apps against `extensions.lock.json` without updating project records or resolving packages. Generated project CI SHALL run this check without private Git credentials.
+
+#### Scenario: An extension changes its port
+
+- **WHEN** CI checks an editable extension whose declared port differs from its record
+- **THEN** the check fails and names the extension and the command to refresh the lock
+- **AND** checking succeeds after the new declaration is locked
+
+The check SHALL verify the freshness of each component lock even when there are zero local
+extensions, naming missing or stale records. Project CI SHALL check projects with committed
+lock records. CI declaration preparation SHALL use the CLI's lock installer and SHALL
+leave a missing lock to the check's normal diagnostic.
+
+### Requirement: Local stack reports its base images
+
+A successful `vecten up` SHALL report the base image reference and source (local build or registry) for each component it started in both human and JSON output. When local build tags are selected it SHALL name the registry override for the published images.
+
+#### Scenario: A contributor has local builds
+
+- **WHEN** the stack selects its unprefixed local images
+- **THEN** the output names each active component’s tag and explains how to select the published images
+
+#### Scenario: Registry or omitted component
+
+- **WHEN** the stack uses the published or an explicitly configured registry
+- **THEN** the output contains the exact registry references and lists only locally active components
+
+#### Scenario: Compose fails to start the stack
+
+- **WHEN** Docker Compose reports a startup failure
+- **THEN** the error includes its diagnostic and the selected base references, with the published registry override if local builds were selected
+
+### Requirement: Settings during extension registration
+
+Extension registration SHALL accept repeatable `--set key=value` arguments for base settings and validate the resulting configuration before committing project records. For a declared string, unquoted text SHALL retain its spelling after trimming assignment whitespace. A quoted TOML string SHALL preserve spaces inside the quotes.
+
+#### Scenario: A required setting at install time
+
+- **WHEN** a project adds an extension with all required settings
+- **THEN** one command writes the registration, validated settings and locks
+- **AND** a rejected or missing required setting leaves all previous project records intact
+
+#### Scenario: Spaces around the assignment
+
+- **WHEN** a user passes `--set 'cap = 12'` and `--set 'version="1.0"'`
+- **THEN** the base settings hold the integer 12 and the string 1.0
+
+#### Scenario: An identifier looks like a number
+
+- **WHEN** an extension declares `account_id` as a string and the user passes `--set account_id=12345`
+- **THEN** the installed extension's settings hold the string `12345`

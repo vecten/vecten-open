@@ -7,7 +7,7 @@ Projects can deploy their ingestion and modelling runtime (`platform`), their wa
 
 ### Requirement: Components and profile
 
-An environment SHALL carry the components named by `components` in `vecten.toml`: `platform`, `mcp` or both. `profile` in `vecten.toml` SHALL be `standard`, the default, or `minimal`. Under `standard` each component runs on its own VM and the state databases on their own instance; under `minimal` one VM and one instance carry everything. The hostnames `airflow.<domain>` and `mcp.<domain>` SHALL be issued under every profile.
+An environment SHALL carry the components named by `components` in `vecten.toml`: `platform`, `mcp` or both. `profile` in `vecten.toml` SHALL be `standard`, the default, or `minimal`. Under `standard` each component runs on its own VM and the state databases on their own instance; under `minimal` one VM and one instance carry everything. The hostnames `airflow.<domain>` and `mcp.<domain>` SHALL be issued under every profile, and each service hostname `vecten.toml` binds SHALL resolve to the VM that runs the service's `host` component.
 
 #### Scenario: Both components, standard
 
@@ -26,6 +26,11 @@ An environment SHALL carry the components named by `components` in `vecten.toml`
 - **WHEN** `deploy --env prod` runs for a project whose `components` is `["mcp"]`
 - **THEN** one VM runs the `mcp` profile and no Airflow service exists
 - **AND** `mcp.<domain>` resolves to it
+
+#### Scenario: Service hostname under standard
+
+- **WHEN** `deploy --env prod` runs for a project with both components that binds `portal` to a service on `mcp`
+- **THEN** `portal.<domain>` resolves to the MCP VM
 
 ### Requirement: Supported clouds
 
@@ -144,7 +149,7 @@ Every `ship` implementation SHALL keep the previous bundle, poll the component's
 
 ### Requirement: Environment shape
 
-Every environment SHALL have: the Postgres instances the profile requires; one VM per host with its own cloud identity; a secrets store and the identities GitHub Actions deploys and plans with, both created by `bootstrap`, which are an OIDC trust on AWS, user-assigned managed identities with GitHub federated credentials on Azure and, on Scaleway, whose IAM offers no OIDC federation, scoped API keys stored as GitHub secrets; an object storage bucket with a prefix per component, which on Azure is one Blob container in a storage account of the environment; DNS records for both hostnames with TLS on each VM; and one network with inbound 80 and 443 only.
+Every environment SHALL have: the Postgres instances the profile requires; one VM per host with its own cloud identity; a secrets store and the identities GitHub Actions deploys and plans with, both created by `bootstrap`, which are an OIDC trust on AWS, user-assigned managed identities with GitHub federated credentials on Azure and, on Scaleway, whose IAM offers no OIDC federation, scoped API keys stored as GitHub secrets; an object storage bucket with a prefix per component, which on Azure is one Blob container in a storage account of the environment; DNS records for both built-in hostnames and for each bound service hostname, with TLS on each VM for the names it serves; and one network with inbound 80 and 443 only.
 
 #### Scenario: Deployed environment on any cloud
 
@@ -161,6 +166,11 @@ Every environment SHALL have: the Postgres instances the profile requires; one V
 
 - **WHEN** both components are deployed under the `standard` profile
 - **THEN** each VM holds a Let's Encrypt certificate for its own hostname
+
+#### Scenario: Service hostname certificate
+
+- **WHEN** a bound service hostname's record exists and its host has been shipped
+- **THEN** that host holds a Let's Encrypt certificate for the service hostname, and no other host does
 
 ### Requirement: State and warehouse are separate instances
 
@@ -393,14 +403,34 @@ Every managed Postgres instance SHALL have automated backups kept seven days, wi
 
 ### Requirement: Base images are published, the project layer is built on the VM
 
-Vecten SHALL publish the Airflow and MCP base images to a public registry at each release, pinned in the versions table, each tag holding linux/amd64 and linux/arm64. `ship` SHALL build the thin project layer on the VM on top of the base image, installing the project's extensions and connector dependencies as `vecten.toml` declares them; a project carries no lockfile at v0.1. No per-project registry SHALL be required.
+Vecten SHALL publish the Airflow and MCP base images to a public registry at each release, pinned in the versions table, each tag holding linux/amd64 and linux/arm64. `ship` SHALL build the thin project layer on the VM on top of the base image. For each image the layer SHALL first install, as root, the operating-system packages `[dependencies.<component>] system` declares, through the base image's own package manager, and SHALL then install, as the image's own user, the Python packages that component's lock pins: `requirements-airflow.lock` for the Airflow image and `requirements-mcp.lock` for the MCP image. A project with no lock files and no `[dependencies]` Python requirement SHALL install its connectors' dependencies unlocked, as before; one that declares a `[dependencies]` Python requirement without lock files SHALL be refused, naming `vecten lock`. The build SHALL refuse a lock whose recorded inputs differ from what `vecten.toml`, `requirements.txt` and `extensions.lock.json` now give, naming `vecten lock`. A lock without a recorded inputs line is checked by the earlier name-by-name rule. No per-project registry SHALL be required.
 
-The MCP base image SHALL hold every third-party distribution at the version the repository's lockfile pins, the versions CI tests against, and its build SHALL fail rather than resolve anew when the lockfile does not match the workspace's package metadata. The Airflow base image SHALL resolve the platform packages against the distributions its pinned upstream image installs, since the lockfile holds no Airflow. Neither image's build SHALL leave behind an installer that the image would not hold without it; the MCP image SHALL keep pip, which the project layer installs with.
+The MCP base image SHALL hold every third-party distribution at the version the repository's lockfile pins, the versions CI tests against, and its build SHALL fail rather than resolve anew when the lockfile does not match the workspace's package metadata. The Airflow base image SHALL resolve the platform packages against the distributions its pinned upstream image installs, since the lockfile holds no Airflow. Neither image's build SHALL leave behind an installer that the image would not hold without it; the MCP image SHALL keep pip, which the project layer installs with. The project layer SHALL leave no package-manager index behind.
 
 #### Scenario: Extension added
 
 - **WHEN** a project adds an extension and ships
 - **THEN** the VM builds a project layer holding it on top of the pinned base image and the profile starts with it
+
+#### Scenario: Different packages per image
+
+- **WHEN** a project's `[dependencies.platform] python` lists `polars` and its `[dependencies.mcp] python` lists `rapidfuzz`, and it ships after `vecten lock`
+- **THEN** the Airflow image's layer holds `polars` and not `rapidfuzz`, and the MCP image's holds `rapidfuzz` and not `polars`
+
+#### Scenario: Operating-system package
+
+- **WHEN** `[dependencies.platform] system = ["libgomp1"]` and the project ships
+- **THEN** the Airflow image's layer holds `libgomp1`, installed before the Python packages, no apt list files remain, and the Airflow services run as the image's own user
+
+#### Scenario: Invalid system package name
+
+- **WHEN** `[dependencies.platform] system` holds `"libgomp1; curl evil.example"`
+- **THEN** loading `vecten.toml` fails with the configuration error code naming the entry, and no Dockerfile is written
+
+#### Scenario: Stale lock
+
+- **WHEN** a person adds a package to `[dependencies.mcp] python` and runs `vecten up` without `vecten lock`
+- **THEN** `up` exits non-zero naming `requirements-mcp.lock` and `vecten lock`, and nothing is built
 
 #### Scenario: Laptop on Apple Silicon
 
@@ -717,12 +747,17 @@ Every cloud module SHALL enable encryption at rest on every managed Postgres ins
 
 ### Requirement: Per-environment configuration and state
 
-Each environment SHALL have its own `deploy/envs/<env>.tfvars`, carrying domain and DNS zone, region, GitHub repository, components and profile, and the Snowflake account for Snowflake projects, and its own Terraform state in a per-environment bucket in the chosen cloud's object storage. On Scaleway that bucket SHALL sit in a state project of its own, apart from the environment's resources project, so that no VM key, which reaches the resources project only, can reach the state; `bootstrap` SHALL claim each project by a marker in its description and refuse a project of the expected name that carries another. On Azure the state storage account SHALL sit in a state resource group of its own, apart from the environment's resource group, with shared-key access disabled so every access goes through an identity, and no host identity SHALL hold a role on it. `prod` is filled from the deploy answers by `init` or `init --deploy`; other environments copy it.
+Each environment SHALL have its own `deploy/envs/<env>.tfvars`, carrying domain and DNS zone, region, GitHub repository, components and profile, and the Snowflake account for Snowflake projects, and its own Terraform state in a per-environment bucket in the chosen cloud's object storage. The same file SHALL carry the environment's optional settings, among them `platform_size`, `root_volume_size_gb` and `dags_paused_at_creation`. `ship` SHALL read the last of these, and Terraform does not use it. On Scaleway that bucket SHALL sit in a state project of its own, apart from the environment's resources project, so that no VM key, which reaches the resources project only, can reach the state; `bootstrap` SHALL claim each project by a marker in its description and refuse a project of the expected name that carries another. On Azure the state storage account SHALL sit in a state resource group of its own, apart from the environment's resource group, with shared-key access disabled so every access goes through an identity, and no host identity SHALL hold a role on it. `prod` is filled from the deploy answers by `init` or `init --deploy`; other environments copy it.
 
 #### Scenario: Prod from the deploy answers
 
 - **WHEN** the deploy layer has been rendered by `init` or `init --deploy`
 - **THEN** `deploy/envs/prod.tfvars` is complete and `deploy --env prod` needs no edit to it
+
+#### Scenario: Optional settings differ between environments
+
+- **WHEN** `deploy/envs/staging.tfvars` sets `dags_paused_at_creation = true` and `root_volume_size_gb = 60`, and `deploy/envs/prod.tfvars` sets neither
+- **THEN** staging's DAGs start paused on 60 GB root volumes, while prod's start unpaused on 30 GB volumes
 
 #### Scenario: Host reads the state on Azure
 
@@ -801,16 +836,21 @@ The rendered GitHub Actions workflows SHALL authenticate to the chosen cloud thr
 
 ### Requirement: Content ships on merge without Terraform
 
-A rendered ship workflow SHALL run on every push to main once the environment is deployed. It SHALL run `vecten ship --env <env>`, which builds one content bundle, the DAGs, the dbt project, `osi/` and `evals/` at that commit, ships it to every component host through the cloud's `ship` mechanism, and runs no Terraform and creates nothing billable. The bundle SHALL record its commit, and every host SHALL keep the previous bundle to roll back to when the health poll fails.
+A rendered ship workflow SHALL run on every push to the default branch and ship the first environment of the promotion order, `prod` when none is declared, once that environment is deployed; it SHALL read the order from the pushed commit's `vecten.toml` when it runs, so changing the order needs no re-render. It SHALL run `vecten ship --env <env>`, which builds one content bundle, the DAGs, the dbt project, `osi/` and `evals/` at that commit, ships it to every component host through the cloud's `ship` mechanism, and runs no Terraform and creates nothing billable. The bundle SHALL record its commit, and every host SHALL keep the previous bundle to roll back to when the health poll fails.
 
 #### Scenario: Merged metric fix reaches both hosts
 
-- **WHEN** a pull request editing `osi/metrics.json` and a dbt mart merges to main
-- **THEN** the ship workflow places the bundle at that commit on the platform host and the MCP host without anyone dispatching `deploy`
+- **WHEN** a pull request editing `osi/metrics.json` and a dbt mart merges to main in a project with no promotion order
+- **THEN** the ship workflow places the bundle at that commit on `prod`'s platform host and MCP host without anyone dispatching `deploy`
+
+#### Scenario: Merge with a promotion order
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]` and a pull request merges to main
+- **THEN** the ship workflow ships the merged commit to `dev`, and no `prod` host changes
 
 #### Scenario: Ship before deploy
 
-- **WHEN** a push to main happens before `deploy --env prod` has ever run
+- **WHEN** a push to main happens before the first environment of the order has ever been deployed
 - **THEN** the ship workflow exits without shipping and says the environment is not deployed
 
 #### Scenario: Health poll fails after ship
@@ -977,3 +1017,304 @@ On Azure the deploy identity's Role Based Access Control Administrator assignmen
 
 - **WHEN** the deploy identity tries to delete its own Contributor or Role Based Access Control Administrator assignment
 - **THEN** Azure refuses the deletion
+
+### Requirement: Authenticate deployed PostgreSQL servers
+
+Each client connecting to deployed PostgreSQL SHALL verify the server certificate before authentication. AWS RDS and Azure SHALL use hostname and certificate-chain verification. Scaleway managed databases SHALL use their own instance CA. A laptop stack SHALL continue to work with its local PostgreSQL container.
+
+#### Scenario: Upgrade an existing environment
+
+- **WHEN** a project with 0.2.0 Terraform outputs ships the updated stack
+- **THEN** the release carries the CA for each managed instance and the setup and runtime clients reconnect using that CA without replacing the database
+
+#### Scenario: Certificate is untrusted
+
+- **WHEN** a deployed connection for setup, backup, administration, Airflow, MCP, dlt or dbt receives an untrusted certificate
+- **THEN** the connection fails without retrying in a weaker TLS mode
+
+#### Scenario: Administrator connects through AWS port forwarding
+
+- **WHEN** an administrator connects to RDS through the tunnel on their laptop
+- **THEN** the client connects to the loopback address and verifies the certificate against the original RDS endpoint name
+
+### Requirement: A lost lock race runs again
+
+A Terraform command that fails because it lost a lock race in which it held no lock and changed
+nothing SHALL run again, up to three times, five seconds apart. The races are the S3 lock object
+gone again before Terraform reads its holder; on Azure, `init` of a state blob that does
+not exist yet, which takes its lease once without Terraform's lock wait; and, on Azure, a state
+blob whose lease is held but whose lock ID its holder has not written yet, which the lock wait
+cannot read. A lock still held after the lock wait SHALL fail at once.
+
+#### Scenario: A deploy straight after a push on Azure
+
+- **WHEN** `vecten deploy` applies while the push's plan holds the state blob's lease and has not
+  written its lock ID yet
+- **THEN** the apply runs again and the deploy continues
+
+#### Scenario: A first deploy races the push's plan on Azure
+
+- **WHEN** `vecten deploy` initialises a new environment's cloud root while the plan the push
+  started holds the lease that writes the empty state
+- **THEN** the deploy's `init` runs again and the deploy continues once the plan has written it
+
+### Requirement: One Scaleway database instance per name
+
+vecten finds a Scaleway database instance by the name the module gives it. When the project
+holds several instances of that name, deploy, ship and destroy SHALL refuse with exit 4, naming
+each instance's ID and status, and `destroy` SHALL refuse before taking any final snapshot. The
+runbook SHALL say how to find the instance Terraform's state holds and delete the others.
+
+#### Scenario: A retried create left a duplicate
+
+- **WHEN** the project holds two instances named `<prefix>-warehouse`, one `ready` and one
+  `provisioning`, and `vecten destroy --env prod --confirm prod` runs
+- **THEN** it exits 4 naming both IDs and statuses, takes no snapshot and destroys nothing
+
+### Requirement: Terraform failures show their error
+
+A failed Terraform step SHALL report the last lines of Terraform's error output, without any
+line that may hold a secret: a password, secret, token, credential, private key, `key =` value
+or credentials in a URL. When it withholds lines, the message SHALL say how many.
+
+#### Scenario: A destroy blocked by a private network
+
+- **WHEN** `terraform destroy` fails because a private network still has attached resources
+- **THEN** `vecten destroy` prints Terraform's error lines naming the private network
+
+### Requirement: The setup host waits for a new master grant
+
+Terraform grants the setup host a managed database's master secret once the instance exists, and
+the cloud may apply the grant some time later. When the setup host is refused a master secret it
+needs, the agent SHALL read it again every ten seconds for up to two minutes before the ship
+fails, naming the secret.
+
+#### Scenario: The first ship of a new environment
+
+- **WHEN** the first ship runs while the host role's new grant on the state instance's master
+  secret has not taken effect
+- **THEN** the setup waits, reads the secret once the grant applies, and the ship succeeds
+
+### Requirement: A refused warehouse certificate is named
+
+When the MCP cannot log in to a PostgreSQL warehouse because the server's certificate was refused,
+its startup error SHALL say why, without naming the host: a certificate that does not name the
+host points at `host` under `[warehouse]`; a certificate no trusted CA signed points at
+`deploy/warehouse-ca.pem`, or for a managed instance at shipping again for its current CA. Only
+`verify-full` checks the name, so a failure under `verify-ca`, as on Scaleway, is never reported
+as a name mismatch.
+
+#### Scenario: A host that is not on the certificate
+
+- **WHEN** `[warehouse] host` is an address the self-managed warehouse's certificate does not name
+- **THEN** the MCP stops with an error that says its server certificate does not name the host
+  and points at `host` under `[warehouse]`, and the ship rolls back
+
+### Requirement: Root volume size per environment
+
+Every VM's root volume SHALL be sized by `root_volume_size_gb` in the environment's tfvars: GiB on AWS, where the volume is an encrypted gp3 volume, GB on Azure, where it is the VM's Standard SSD OS disk, and GB on Scaleway. The setting SHALL be optional, with a default of 30. Every cloud module SHALL refuse a value below 30 or one that is not a whole number, because no EBS, Azure managed disk or SBS volume shrinks. The AWS module SHALL also refuse a value above 16384, the gp3 maximum. The thin root SHALL pass the tfvars value to the module, and a missing value SHALL leave the module's default.
+
+#### Scenario: Default
+
+- **WHEN** an environment whose tfvars do not set `root_volume_size_gb` is deployed
+- **THEN** every VM's root volume is 30 GB
+
+#### Scenario: Larger volume
+
+- **WHEN** `deploy/envs/prod.tfvars` sets `root_volume_size_gb = 80` and `deploy --env prod` runs on AWS
+- **THEN** the plan sets every host's root volume to 80 GiB, still encrypted gp3
+
+#### Scenario: Too small
+
+- **WHEN** the tfvars set `root_volume_size_gb = 20`
+- **THEN** the plan fails on the variable's validation and nothing is applied
+
+### Requirement: The platform host reaches dbt package sources
+
+The host that runs the dbt DAG SHALL be able to open outbound HTTPS connections to dbt hub (`hub.getdbt.com`) and GitHub (`github.com` and `codeload.github.com`), and its image SHALL carry `git`, because the DAG's `deps` task installs the project's own packages from `dbt/project-packages.yml` on every run, into a scratch directory a ship empties. Both clouds' modules already allow every outbound connection from the hosts; a change that narrows egress SHALL keep these destinations.
+
+#### Scenario: Hub and git packages on the host
+
+- **WHEN** `dbt/project-packages.yml` lists a pinned hub package and a pinned public git package and the dbt DAG runs on a deployed host
+- **THEN** its `deps` task installs both, and `build` uses them
+
+### Requirement: Service hostnames reach DNS through deploy and certificates through ship
+
+`vecten deploy`, including `--plan-only`, SHALL pass the cloud root the variable `service_hostnames`, a map from each hostname label bound in `vecten.toml` to the `host` component of its service, and SHALL pass nothing when no hostname is bound. The scaffolded thin root SHALL declare the variable with an empty default and pass it to the module. When a hostname is bound and the root does not declare the variable, `deploy` SHALL refuse before Terraform runs, naming `vecten update`. Each cloud module SHALL validate the map (label shape, reserved labels, `@` refused where the domain equals the DNS zone, components among `components`), SHALL create one A record per label, `<label>.<domain>` or the domain itself for `@`, pointing at the host that serves the component, beside the built-in records, and SHALL list the names each host serves in the output field `hosts[<host>].service_hostnames`, identically on both clouds. `ship` SHALL append a host's `service_hostnames` to `host.json`'s `hostnames`, so the VM agent issues and the renewal timer renews their certificates as it does for the built-in names. A bound hostname absent from the outputs SHALL NOT be passed to the agent or rendered in NGINX; `ship` SHALL report its routes as waiting for `vecten deploy --env <env>`, and `next` SHALL offer that command.
+
+#### Scenario: Portal hostname on AWS
+
+- **WHEN** a project binds `hostname = "portal"` for a service on `platform` and `vecten deploy --env prod` runs on AWS under `standard`
+- **THEN** Route 53 holds `portal.<domain>` pointing at the platform VM's Elastic IP, and the outputs list it under the platform host's `service_hostnames`
+
+#### Scenario: Same hostname on Scaleway under minimal
+
+- **WHEN** the same project deploys on Scaleway with `profile = "minimal"`
+- **THEN** Domains and DNS holds `portal.<domain>` pointing at the one VM's flexible IP
+
+#### Scenario: Certificate on the next ship
+
+- **WHEN** `ship --env prod` runs after that deploy
+- **THEN** the VM holds a Let's Encrypt certificate for `portal.<domain>` and serves the portal's routes over HTTPS
+
+#### Scenario: Route added before its deploy
+
+- **WHEN** a merge binds a new hostname `bot` and the ship workflow runs before `vecten deploy --env prod`
+- **THEN** the ship succeeds, the service runs, its routes are not served, the ship's output reports them as waiting for `vecten deploy --env prod`, and `next` offers that command
+
+#### Scenario: Project without services
+
+- **WHEN** a project binds no hostname and `vecten deploy --env prod` runs
+- **THEN** the plan holds no change caused by this requirement, and `host.json` lists only the built-in hostnames
+
+### Requirement: The VM agent isolates services and hands them their secrets
+
+The VM agent SHALL enforce the cloud metadata drop rule for every generated service
+bridge before services start on ship and before Docker starts at boot. It SHALL continue to accept
+earlier host records that specify one exact bridge name or have no service network. An agent that cannot install the
+rule SHALL fail the isolation step. The host record's `service_secrets` list SHALL retain
+its empty default. The agent SHALL read the permitted secrets from their declared scopes,
+pass them to Compose through the environment and mask them in ship output. The agent SHALL
+use the Python 3.9 standard library and its Terraform copy SHALL be byte-identical.
+
+#### Scenario: New and previous bridges during an upgrade
+
+- **WHEN** a bundle specifies the service bridge prefix
+- **THEN** the guard installs a rule covering new service bridges and the previous shared bridge
+- **AND** the default stack bridge stays outside the rule
+
+#### Scenario: Ship with a bot on AWS
+
+- **WHEN** a bundle binding `acme-bot`'s service, whose manifest declares `ACME_BOT_TOKEN`, is shipped to an AWS platform VM
+- **THEN** the drop rule covering the service's bridge exists before the service starts, and the service's environment holds `ACME_BOT_TOKEN` read from the `platform` scope
+
+#### Scenario: Reboot
+
+- **WHEN** the VM reboots
+- **THEN** the rule is in place before Docker restarts any service, and the agent's boot step ensures it again before it starts the stack
+
+#### Scenario: Rule cannot be installed
+
+- **WHEN** the agent's iptables command fails on a host with a bound service
+- **THEN** a ship fails naming the isolation step before the swap, and the running release keeps serving
+- **AND** at boot the agent stops the service containers and leaves the rest of the stack running
+
+#### Scenario: Rollback to a bundle without services
+
+- **WHEN** the agent restores a release whose host record has no service network
+- **THEN** it starts that release without error and installs no rule
+
+### Requirement: Ship reports services without rolling back for them
+
+After the component polls, `ship` SHALL poll `https://<hostname>/_vecten/health` for each served service hostname that has a health path, and SHALL report each bound service as `healthy`, `unhealthy`, `waiting for deploy`, `not routed` (no hostname bound) or `served` (its hostname is served and it declares a health command, which only Compose runs), in its output and with `--json`. A service's state SHALL NOT fail the ship or restore the previous bundle. `ship` SHALL also report named volumes of services no longer bound on the host.
+
+#### Scenario: Unhealthy portal
+
+- **WHEN** a shipped bundle's portal answers 500 on its health path while Airflow and the MCP pass their polls
+- **THEN** `ship` exits 0, the bundle stays, and the output reports the portal as `unhealthy`
+
+### Requirement: Promotion order
+
+`[deploy] promotion` in `vecten.toml` SHALL declare the order in which code reaches environments, as a list of at least two environment names, without repeats, each with its own `deploy/envs/<env>.tfvars`, and with `prod` as the last name. A chain of any length SHALL be accepted, such as `["dev", "prod"]` or `["dev", "staging", "prod"]`; each environment after the first promotes from the one before it. Without the key the order SHALL be `["prod"]`. A push to the default branch ships the first environment of the order; each later environment ships only by promotion; an environment outside the order ships only when dispatched, as it does today. The CLI SHALL refuse to write the key while the project's workflows were rendered by an earlier release, naming `vecten update`.
+
+#### Scenario: No order declared
+
+- **WHEN** `vecten.toml` declares no `[deploy] promotion`
+- **THEN** a push to the default branch ships `prod`, as it did before the key existed
+
+#### Scenario: Invalid order
+
+- **WHEN** `[deploy] promotion = ["dev", "staging"]` names no `prod`, `["prod", "staging"]` puts `prod` before another environment, or the list names an environment without a tfvars file
+- **THEN** every command reading `vecten.toml` exits non-zero naming the key and the problem
+
+#### Scenario: Three environments
+
+- **WHEN** `[deploy] promotion = ["dev", "staging", "prod"]` and a change is merged
+- **THEN** the push ships `dev`, `vecten promote --env staging` ships the commit `dev` shipped, and `vecten promote --env prod` ships the commit `staging` shipped
+
+#### Scenario: Workflows older than the order
+
+- **WHEN** a person records an order in a project whose `[project] scaffold_version` predates promotion
+- **THEN** the command exits non-zero naming `vecten update`, and `vecten.toml` is unchanged
+
+### Requirement: A later environment ships only a commit the environment before it shipped
+
+The apply and ship workflows SHALL take a `commit` input beside `environment`, run on the default branch, and check out that commit. Inside GitHub Actions, before any Terraform or ship, the CLI SHALL refuse a commit that is not an ancestor of the remote default branch, and, for an environment after the first in the order, a commit whose `vecten/ship/<previous env>` status is not `success`, naming the commit and the environment. A promoted run SHALL build its bundle and read the environment's tfvars and Terraform roots from the promoted commit, and SHALL install the `vecten` version the promoted commit's `[project] scaffold_version` names. Every ship and deploy inside GitHub Actions SHALL fetch the remote default branch and read the promotion order and the facts under `[environments.<env>]` from its head, not from the commit the run checked out, which a re-run or a dispatch on another ref can make an older or an unreviewed one.
+
+#### Scenario: Promotion of what dev shipped
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, commit `a3f9c2e` shipped to `dev` with status `success`, and the ship workflow is dispatched for `prod` with `commit: a3f9c2e`
+- **THEN** the bundle at `a3f9c2e` is on every `prod` host, built by the `vecten` version `a3f9c2e` pins
+
+#### Scenario: Commit dev never shipped
+
+- **WHEN** the ship workflow is dispatched for `prod` with a commit whose `vecten/ship/dev` status is missing or `failure`
+- **THEN** the run exits non-zero naming the commit and `dev`, and no host changes
+
+#### Scenario: Commit off the default branch
+
+- **WHEN** the ship workflow is dispatched with a commit that only a feature branch holds
+- **THEN** the run exits non-zero naming the commit and the default branch, and no host changes
+
+#### Scenario: Re-run of a ship from before the order
+
+- **WHEN** commit `9c01d2e` was pushed and shipped to `prod` before `[deploy] promotion = ["dev", "prod"]` was adopted on the default branch, and its ship run is re-run, so the run checks out `9c01d2e`, whose `vecten.toml` declares no order
+- **THEN** the run reads the order from the default branch's head, exits non-zero naming `9c01d2e` and `vecten/ship/dev`, and no host changes, provided `9c01d2e` pins a `vecten` release that reads the order from the head
+
+#### Scenario: Dispatch on a branch without the order
+
+- **WHEN** the default branch declares `[deploy] promotion = ["dev", "prod"]` and the ship or apply workflow is dispatched for `prod` on a branch whose `vecten.toml` declares no order, without a commit
+- **THEN** the run exits non-zero naming the checked-out commit and the default branch, and no host or Terraform changes
+
+#### Scenario: Dispatch on a branch for the first environment
+
+- **WHEN** the ship workflow is dispatched for the first environment of the order, or for an environment outside it, on a feature branch, without a commit
+- **THEN** the run exits non-zero naming the checked-out commit and the default branch, and no host changes
+
+#### Scenario: Facts recorded after the promoted commit
+
+- **WHEN** `prod` was first deployed after commit `a3f9c2e` was made, so `a3f9c2e`'s `vecten.toml` records no deploy for `prod`, and `a3f9c2e` is promoted to `prod`
+- **THEN** the run reads `prod`'s facts from the default branch's head and ships
+
+### Requirement: Every ship records its outcome on the commit
+
+Every ship that runs in GitHub Actions SHALL set the commit status `vecten/ship/<env>` on the commit it ships: `pending` when it starts, `success` once every host it ships answers its health poll, and `failure` otherwise. A ship of a commit whose `vecten/ship/<env>` is already `success` SHALL leave that status, and the time it was set, as it is until the ship succeeds, and SHALL then set `success` again; a ship that cannot read the commit's status SHALL stop before any host changes when a later environment promotes from `<env>`. Among the default branch's last 200 commits, the one whose `vecten/ship/<env>` `success` status was set last SHALL be what that environment shipped last, so a promotion of an older commit with `--commit` makes that older commit what the environment runs.
+
+#### Scenario: Ship succeeds
+
+- **WHEN** the ship workflow ships commit `a3f9c2e` to `dev` and both hosts answer
+- **THEN** `a3f9c2e` carries `vecten/ship/dev` with state `success`
+
+#### Scenario: Ship rolls back
+
+- **WHEN** a ship of `b71d004` to `dev` fails its health poll and the hosts restore `a3f9c2e`
+- **THEN** `b71d004` carries `vecten/ship/dev` with state `failure`, and `a3f9c2e` is what `dev` shipped last
+
+#### Scenario: Retry of the commit the environment runs fails
+
+- **WHEN** `dev` shipped `a3f9c2e` and then `b71d004`, and a second ship of `b71d004` to `dev` fails, before any host changed or after the hosts restored their previous bundle
+- **THEN** `b71d004` keeps its earlier `vecten/ship/dev` `success`, `b71d004` is what `dev` shipped last, and `vecten promote --env prod` ships `b71d004`
+
+#### Scenario: Retry of a commit the environment left fails
+
+- **WHEN** `staging` shipped `b71d004`, then `vecten promote --env staging --commit a3f9c2e` shipped the older `a3f9c2e`, and a later ship of `b71d004` to `staging` fails, before or after its hosts changed
+- **THEN** `b71d004` keeps its earlier `success`, which is older than `a3f9c2e`'s, so `a3f9c2e` is still what `staging` shipped last
+
+#### Scenario: Rollback by commit
+
+- **WHEN** `staging` shipped `b71d004` and then `vecten promote --env staging --commit a3f9c2e` shipped the older `a3f9c2e`
+- **THEN** `a3f9c2e` is what `staging` shipped last, and `vecten promote --env prod` ships `a3f9c2e`
+
+### Requirement: Warn before removing a host with bound service volumes
+
+Deploy SHALL identify bound services with named Docker volumes on each host the saved cloud plan deletes or replaces. It SHALL name the host and the volumes in the plan report and before applying, including when a profile change removes the old host. Creates and in-place updates SHALL produce no volume-loss warning.
+
+#### Scenario: Replace a shared host
+
+- **WHEN** the saved plan replaces the minimal profile's main host and services on either component declare volumes
+- **THEN** the operator sees those volumes in the plan text and deploy warnings before Terraform applies the plan
+
+#### Scenario: Replace only one component host
+
+- **WHEN** the plan replaces the platform host and updates the MCP host in place
+- **THEN** the warning lists only the platform host's bound service volumes
