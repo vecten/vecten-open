@@ -7,17 +7,22 @@ The scaffold that `init` renders: its parameters, all from the intake, the layou
 
 ### Requirement: Scaffold parameters are the intake answers
 
-The scaffold SHALL take these parameters and no others: `cloud` (`aws` or `scaleway`), `region` (defaulting per cloud), `warehouse` (`postgres` by default or `snowflake`), `project_name`, `domain`, `dns_zone`, `github_repository`, `users`, `sources` (a list of names, possibly empty), `size` (`small`, `medium` or `large`, derived from `users` unless given), `components`, `profile`, `has_warehouse` and `warehouse_url`. Any other setting SHALL take a default at render time.
+The scaffold SHALL take these parameters and no others: `cloud` (`aws`, `scaleway` or `azure`), `region` (defaulting per cloud), `warehouse` (`postgres` by default or `snowflake`), `project_name`, `domain`, `dns_zone`, `github_repository`, `users`, `sources` (a list of names, possibly empty), `size` (`small`, `medium` or `large`, derived from `users` unless given), `components`, `profile`, `has_warehouse` and `warehouse_url`. Any other setting SHALL take a default at render time.
 
 #### Scenario: Defaults
 
 - **WHEN** `init` is given no warehouse, no region, no size, no components and no profile, with a small number of users
 - **THEN** the project renders for Postgres in the chosen cloud's default region at the `small` tier with both components under the `standard` profile
 
+#### Scenario: Azure default region
+
+- **WHEN** `init` is given `cloud=azure` and no region
+- **THEN** the project's `deploy/envs/prod.tfvars` names `germanywestcentral`
+
 #### Scenario: Unsupported cloud
 
 - **WHEN** `cloud` is given as `digitalocean`
-- **THEN** the render is refused with a message listing the two supported clouds
+- **THEN** the render is refused with a message listing the three supported clouds
 
 #### Scenario: Unsupported warehouse
 
@@ -70,12 +75,18 @@ The rendered project SHALL contain `deploy/terraform/<cloud>/` for the chosen cl
 
 - **WHEN** `init` is run with `cloud=aws` and `warehouse=postgres`
 - **THEN** `deploy/terraform/aws/` exists
-- **AND** no `deploy/terraform/scaleway/` or `snowflake/` exists
+- **AND** no `deploy/terraform/scaleway/`, `azure/` or `snowflake/` exists
 
 #### Scenario: Scaleway with Snowflake
 
 - **WHEN** `init` is run with `cloud=scaleway` and `warehouse=snowflake` and both components
 - **THEN** `deploy/terraform/scaleway/` and `deploy/terraform/snowflake/` both exist
+
+#### Scenario: Azure with Postgres
+
+- **WHEN** `init` is run with `cloud=azure` and `warehouse=postgres` and both components
+- **THEN** `deploy/terraform/azure/` exists and the workflows sign in to Azure with the job's OIDC token, holding no Azure secret
+- **AND** no `deploy/terraform/aws/`, `scaleway/` or `snowflake/` exists, and no workflow names AWS or Scaleway credentials
 
 #### Scenario: MCP-only over an existing Snowflake
 
@@ -159,7 +170,7 @@ The rendered `CLAUDE.md` SHALL describe the schema convention and the five skill
 
 ### Requirement: vecten.toml holds editable project configuration
 
-`vecten.toml` SHALL hold the warehouse, users and size, `components`, `profile` defaulting to `standard`, the chosen cloud once the deploy answers are given, `extensions`, the `wanted` source names from the intake that have not yet been added, the declared connectors (each with its name, `source` and `access.groups` as the connectors spec defines), and every defaulted setting, and the CLI SHALL read changes to it on the next invocation without re-rendering.
+`vecten.toml` SHALL hold the warehouse, users and size, `components`, `profile` defaulting to `standard`, the chosen cloud once the deploy answers are given, `extensions`, the `wanted` source names from the intake that have not yet been added, the declared connectors (each with its name, `source` and `access.groups` as the connectors spec defines), the project's own declared `secrets`, the `settings` of each extension and of the project with their per-environment overrides, the `dependencies` each component adds, and every defaulted setting, and the CLI SHALL read changes to it on the next invocation without re-rendering. A section or key the release does not know SHALL be refused.
 
 #### Scenario: Edit after init
 
@@ -176,6 +187,11 @@ The rendered `CLAUDE.md` SHALL describe the schema convention and the five skill
 
 - **WHEN** `vecten.toml` fails to parse
 - **THEN** every command except `init` exits non-zero and names the file and the parse error
+
+#### Scenario: Settings and dependencies by hand
+
+- **WHEN** a user adds `[settings.project]`, `[dependencies.platform]` and a top-level `secrets` list to a freshly initialised project
+- **THEN** the next CLI command accepts them, and `vecten lock` is the only step before `up` uses them
 
 ### Requirement: Pristine upgrade metadata
 
@@ -197,3 +213,22 @@ and unsafe metadata paths SHALL be refused before writes.
 - **WHEN** upgrade metadata is absent and the installed CLI matches the saved scaffold release
 - **THEN** `update` reconstructs a pristine baseline from the saved answers and reports adoption
 - **AND** a newer CLI refuses to guess the missing older baseline
+
+### Requirement: Validate project Terraform roots in CI
+
+The generated CI workflow SHALL check formatting, initialize without a backend and validate each project Terraform root before bootstrap, using the Terraform version selected for deployment.
+
+#### Scenario: Project adds a Snowflake grant with a bad reference
+
+- **WHEN** a pull request adds a reference to an undeclared resource in a Snowflake root
+- **THEN** CI fails Terraform validation without cloud credentials
+
+#### Scenario: Multiple roots need repairs
+
+- **WHEN** one root has formatting changes and another has a validation error
+- **THEN** one CI run names both roots, shows the formatting diff, and fails after checking all roots
+
+#### Scenario: Laptop-only project
+
+- **WHEN** the checkout contains no project Terraform roots
+- **THEN** CI skips Terraform setup and validation

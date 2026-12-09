@@ -38,10 +38,14 @@ clock = time.monotonic
 def find_instance(rdb: Any, project_id: str, name: str) -> dict[str, Any] | None:
     """The instance named exactly `name` in `project_id`; None when there is none.
 
-    The `name` filter is not documented as exact, so the match is made here.
+    The `name` filter is not documented as exact, so the match is made here. A create the
+    provider retried can leave several instances of one name, and acting on the wrong one
+    would snapshot an empty duplicate before the real one is destroyed, so two or more
+    refuse with exit 4, naming their IDs.
     """
     page = 1
     seen = 0
+    found: list[dict[str, Any]] = []
     while True:
         doc = rdb.request(
             "GET",
@@ -49,14 +53,21 @@ def find_instance(rdb: Any, project_id: str, name: str) -> dict[str, Any] | None
             params={"project_id": project_id, "name": name, "page": page, "page_size": PAGE_SIZE},
         )
         batch = [i for i in doc.get("instances") or [] if isinstance(i, dict)]
-        for instance in batch:
-            if instance.get("name") == name and instance.get("id"):
-                return instance
+        found += [i for i in batch if i.get("name") == name and i.get("id")]
         seen += len(batch)
         total = doc.get("total_count")
         if not batch or not isinstance(total, int) or seen >= total:
-            return None
+            break
         page += 1
+    if len(found) > 1:
+        ids = ", ".join(f"{i['id']} ({i.get('status') or 'unknown'})" for i in found)
+        raise Failure(
+            ExitCode.REFUSED,
+            f"project {project_id} holds {len(found)} database instances named {name}: {ids}; "
+            "delete every one Terraform's state does not hold, then run the command again",
+            details={"instance": name, "ids": [str(i["id"]) for i in found]},
+        )
+    return found[0] if found else None
 
 
 def public_endpoints(instance: dict[str, Any]) -> list[dict[str, Any]]:

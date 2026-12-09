@@ -620,6 +620,22 @@ def test_an_instance_the_api_does_not_list_refuses_naming_it(env):
     assert MASTER_PASSWORD not in caught.value.message
 
 
+def test_two_instances_of_one_name_refuse_naming_both_with_their_status(env):
+    name = rds_identifier("acme", "prod", "warehouse")
+    first = env.org.rdb_named(name)
+    duplicate = env.org.add_rdb(name, first["project_id"])
+    duplicate["status"] = "provisioning"
+    with pytest.raises(Failure) as caught:
+        env.plane.after_cloud_apply(EnvironmentOutputs.model_validate(env.outputs))
+    failure = caught.value
+    assert failure.code == ExitCode.REFUSED
+    assert name in failure.message
+    assert f"{first['id']} (ready)" in failure.message
+    assert f"{duplicate['id']} (provisioning)" in failure.message
+    assert failure.details["ids"] == [first["id"], duplicate["id"]]
+    assert MASTER_PASSWORD not in failure.message
+
+
 # --- the pull-model ship ----------------------------------------------------------------------
 
 
@@ -1027,6 +1043,21 @@ def test_an_instance_already_gone_is_reported_absent(env):
     )
     assert taken == [snapshot_name("acme", "prod", "state", NOW)]
     assert absent == [rds_identifier("acme", "prod", "warehouse")]
+
+
+def test_a_duplicate_instance_refuses_the_final_snapshots_before_any_is_taken(env):
+    name = rds_identifier("acme", "prod", "warehouse")
+    env.org.add_rdb(name, env.org.rdb_named(name)["project_id"])
+    with pytest.raises(Failure) as caught:
+        env.plane.final_snapshots(
+            EnvironmentOutputs.model_validate(env.outputs),
+            NOW,
+            on_created=lambda s: None,
+            absent=[],
+            expires={},
+        )
+    assert caught.value.code == ExitCode.REFUSED and name in caught.value.message
+    assert env.org.snapshots == {}
 
 
 def test_a_snapshot_in_error_stops_before_anything_is_destroyed(env):

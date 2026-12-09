@@ -77,6 +77,19 @@ the windbag comment linter. Run `uv run windbag check --staged` before committin
 pull request; `make comments` runs that check locally on your committed branch. To audit existing comments too, run `uv run windbag check --all`. Both checks use
 windbag's default rules.
 
+CI also scans the commits a pull request adds for secrets with gitleaks and runs CodeQL. A test
+fixture that has to look like a secret carries a `gitleaks:allow` comment on its line;
+`.gitleaksignore` lists only findings in commits already on the release branches.
+
+The `audit` workflow checks `uv.lock` for known vulnerabilities with `uv audit` when a pull
+request changes the lock or a `pyproject.toml`, and daily. GitHub runs the daily check on `main`
+only, so the open release branch's lock is checked only when it changes, and a failed daily run
+notifies whoever last changed its schedule. It is not part of the required check, so a new
+advisory does not block unrelated pull requests; fix a failure by upgrading the package
+(`uv lock --upgrade-package <name>`). An advisory that does not reach Vecten is waived in
+`.github/workflows/audit.yml` with a comment saying why: `--ignore <id>` when it has a fix,
+`--ignore-until-fixed <id>` when it has none.
+
 To enable the supplied pre-commit hook in a fresh clone, run
 `git config --local core.hooksPath .githooks`. If you already use hooks, add
 `uv run --locked windbag check --staged` to your existing pre-commit hook.
@@ -92,9 +105,17 @@ tests follow them.
 - A fix, a doc change or a test needs no spec change.
 - A change in behaviour starts as an issue. Once agreed, it becomes an OpenSpec change under
   `.ai/openspec/changes/<name>/` with a delta spec, a design and a task list, in the same pull
-  request as the code; the maintainer archives it into `.ai/openspec/specs/` on merge. The
-  [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI generates the scaffolding, but a
-  hand-written delta in the same shape is fine.
+  request as the code. The [OpenSpec](https://github.com/Fission-AI/OpenSpec) CLI generates
+  the scaffolding, but a hand-written delta in the same shape is fine.
+- The pull request that ticks a change's last task also archives it: it merges the delta into
+  `.ai/openspec/specs/` and moves the folder to
+  `.ai/openspec/changes/archive/<YYYY-MM-DD>-<name>/`. A live check the test accounts cannot
+  run moves to a `live-checks.md` beside the archived tasks, linked from the task it came from.
+  `packages/vecten/tests/test_openspec.py` fails while a finished change is outside the archive
+  or a requirement or scenario an archived change specified is missing from the specs. It
+  also fails while a requirement an archived change removed is still there. When a later
+  change deliberately removes, renames or rewrites one, or adds a removed one again, record
+  which change replaced it in `.ai/openspec/changes/archive/superseded.toml`.
 
 ## Agents
 
@@ -123,7 +144,8 @@ release branch is open at a time. It opens as the next
 patch version; when a breaking change is accepted, a maintainer renames it to the next minor
 (`release/0.2.0`), which GitHub carries over to the open pull requests.
 GitHub deletes a pull request's branch when it merges, a release branch included once it
-reaches `main`; restore it from the pull request page if work continues on it.
+reaches `main`, so the next release branch is made before that (Releasing, step 3). Restore
+any other branch from its pull request page if work continues on it.
 
 A hotfix is for a vulnerability handled under [SECURITY.md](SECURITY.md) and nothing else: an
 urgent bug that is not a vulnerability goes to the release branch. A maintainer opens the
@@ -149,13 +171,25 @@ distributions share one, and the tag is `v<version>`.
    `uv run vecten dev bump-version <version>` and confirm the lock with
    `uv sync --locked --all-packages`. Until this commit the branch reports the released
    version.
-2. Open the pull request from the release branch to `main`; the other maintainer approves and
-   merges it with a merge commit.
-3. Tag the merge commit `v<version>` with an annotated tag and push the tag. The Terraform
+2. Open the pull request from the release branch to `main`; the other maintainer approves it.
+3. Before it merges, create `release/<next patch>` at the release branch's head and move every
+   open pull request onto it:
+
+   ```sh
+   gh api -X POST repos/vecten/vecten-open/git/refs \
+     -f ref=refs/heads/release/<next patch> -f sha=<the release branch's head>
+   gh pr edit <number> --repo vecten/vecten-open --base release/<next patch>
+   ```
+
+   Merging deletes the release branch. A pull request still based on it moves onto `main`,
+   or is closed when the fork it came from no longer exists, and then only its author can
+   open it again.
+4. Merge the pull request to `main` with a merge commit.
+5. Tag the merge commit `v<version>` with an annotated tag and push the tag. The Terraform
    modules are fetched by this tag, so nothing deploys from the version before it exists.
    Pushing the tag starts the `publish` workflow, which refuses a tag that does not name the
    version in the tree, does not sit on `main` or has no section of its own in the changelog.
-4. Approve the `publish` run in the `release` environment. A release takes one approval, for
+6. Approve the `publish` run in the `release` environment. A release takes one approval, for
    the packages: the run waits for it before anything is published, then publishes the
    packages to PyPI. The images build after that with no approval of their own and can take
    long (up to three hours: the arm64 builds run under emulation); they are pushed to
@@ -163,11 +197,9 @@ distributions share one, and the tag is `v<version>`.
    published version. Once `verify` is green, the `release-page` job creates the version's
    GitHub Release from its changelog section, and the release is done when that job is green.
    A candidate gets no Release. Nothing is published by hand. The one-time setup the workflow relies on is in `docs/releasing.md`.
-5. Rename the merged branch to `release/<next patch>`. Its open pull requests follow the
-   rename; deleting the branch would move them onto `main`.
 
 A hotfix carries its own version: the `hotfix/<name>` branch takes the next patch version, with
-the same bump and changelog entry as step 1, and is tagged and published as steps 3 and 4.
+the same bump and changelog entry as step 1, and is tagged and published as steps 5 and 6.
 The open release branch is then renamed to the patch version after it, and a pull request
 brings `main` into it as a merge commit. A squash would leave the hotfix out of the branch's
 history, and the next release would conflict in every file the bump edits.

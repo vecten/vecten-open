@@ -4,7 +4,7 @@ services:
     build:
       context: ./build
       dockerfile: mcp.Dockerfile
-    image: vecten-acme-prod-mcp:0.2.0
+    image: vecten-acme-prod-mcp:0.2.1
     profiles:
     - mcp
     environment:
@@ -25,6 +25,7 @@ services:
     - ../../osi:/app/osi:ro
     - ../../vecten.toml:/app/vecten.toml:ro
     - ../environments/${VECTEN_ENV}.json:/opt/vecten-env/environment.json:ro
+    - ../ship/postgres-ca:/opt/vecten-env/postgres-ca:ro
     - ../ship/feedback.json:/app/feedback.json:ro
     depends_on: {}
     healthcheck:

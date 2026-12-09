@@ -953,11 +953,11 @@ wheels = [
 
 [[package]]
 name = "filelock"
-version = "4.2.12"
+version = "4.3.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/52/aa/8ccff8da9a27e089727fcffd3c5b61708383217e47eb1e1b8af37b1dd166/filelock-4.2.12.tar.gz", hash = "sha256:7e7da24d3ac39268b0f156e56870001de44886318f092f9d851e692f7114d6dd", size = 680837, upload-time = "2026-11-18T01:20:03.951Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/40/b8/a74f3f881abc18a1c5a79db682eeaef2913703dc9c1b7abb39b880285f5b/filelock-4.3.3.tar.gz", hash = "sha256:91d2427a74e2a5e78a1c94fc348dc8803b5f3f64dc5d6e6bab10bad29278650f", size = 746439, upload-time = "2026-12-04T18:20:48.789Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/c9/eb6b6528c7edb958d4c24ac47a8b94113d9de36e4cfc6eecd599b1a4f349/filelock-4.2.12-py3-none-any.whl", hash = "sha256:21decfec02f116ed4c954433cdb31f28c3b346b784543177b6d7059da2702ee9", size = 222442, upload-time = "2026-11-18T01:20:02.439Z" },
+    { url = "https://files.pythonhosted.org/packages/89/27/26e0ff3ad56081f0b33527ca308ff7ca75bbb6783013f63ba4f1f6cfa894/filelock-4.3.3-py3-none-any.whl", hash = "sha256:a03c1dac54ffe24bd0e8478b37aa19d8f89186a9ccc90e2acac88ad809deb3b3", size = 245561, upload-time = "2026-12-04T18:20:47.249Z" },
 ]
 
 [[package]]
@@ -2758,11 +2758,11 @@ wheels = [
 
 [[package]]
 name = "semver"
-version = "3.1.0"
+version = "3.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/92/f5/e1dfe8e1d91c54ce212fd93916eb01fd1c590f413be0a0978c39a97aa1bb/semver-3.1.0.tar.gz", hash = "sha256:14bc073439513d7773662a338f4db9829cf16c12b74b9568e2d2689975fbd7fc", size = 304162, upload-time = "2026-09-12T18:38:14.045Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/72/8b815ec1af19017aa9eacebb242715017d9950490a43319087af7758b19d/semver-3.2.0.tar.gz", hash = "sha256:adf2c822d2d8908a1dce0121da7da6511851fbd33080e61da8d2ba1e0677e8f3", size = 294641, upload-time = "2026-11-26T14:57:42.028Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/02/bce7a1d70e9d0f6ea8623c16386138c251b5855af6cd3a11433d3fba4e66/semver-3.1.0-py3-none-any.whl", hash = "sha256:6e4998f8b4762acdfea85f9bfd5b4032e0bb50038dc04bf82011b42d5d1145c5", size = 18783, upload-time = "2026-09-12T18:38:12.457Z" },
+    { url = "https://files.pythonhosted.org/packages/04/6b/3d136df12e661b573a66aa322b85361c13ddd6e37351dea4676612bb2a4e/semver-3.2.0-py3-none-any.whl", hash = "sha256:7a90434311f2d9914b1902490439d2c37b9477cd27958ff5f67021afa3e5db0b", size = 19834, upload-time = "2026-11-26T14:57:40.743Z" },
 ]
 
 [[package]]
@@ -3171,7 +3171,7 @@ wheels = [
 
 [[package]]
 name = "vecten"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/vecten" }
 dependencies = [
     { name = "copier" },
@@ -3194,7 +3194,7 @@ dependencies = [
 requires-dist = [
     { name = "copier", specifier = ">=9.4,<10" },
     { name = "cryptography", specifier = ">=50,<51" },
-    { name = "filelock", specifier = ">=4.2.1,<5" },
+    { name = "filelock", specifier = ">=4.3,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "packaging", specifier = ">=24,<27" },
@@ -3210,10 +3210,11 @@ requires-dist = [
 
 [[package]]
 name = "vecten-mcp"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/vecten-mcp" }
 dependencies = [
     { name = "argon2-cffi" },
+    { name = "filelock" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
@@ -3230,6 +3231,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "argon2-cffi", specifier = ">=25,<26" },
+    { name = "filelock", specifier = ">=4.3,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", specifier = ">=2.3,<2.4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<3.4" },
@@ -3286,7 +3288,7 @@ dev = [
 
 [[package]]
 name = "vecten-platform"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/vecten-platform" }
 dependencies = [
     { name = "authlib" },
@@ -3295,11 +3297,13 @@ dependencies = [
     { name = "dbt-snowflake" },
     { name = "dlt", extra = ["duckdb", "filesystem", "postgres", "snowflake", "sql-database"] },
     { name = "fakesnow" },
+    { name = "filelock" },
     { name = "httpx" },
     { name = "httpx2" },
     { name = "itsdangerous" },
     { name = "metricflow" },
     { name = "pyyaml" },
+    { name = "semver" },
     { name = "snowflake-connector-python" },
     { name = "vecten-shared" },
 ]
@@ -3312,18 +3316,20 @@ requires-dist = [
     { name = "dbt-snowflake", specifier = ">=1.12,<1.13" },
     { name = "dlt", extras = ["duckdb", "postgres", "snowflake", "sql-database", "filesystem"], specifier = ">=1.31,<1.32" },
     { name = "fakesnow", specifier = ">=0.11,<0.12" },
+    { name = "filelock", specifier = ">=4.3,<5" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "httpx2", specifier = ">=2.16,<3" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "metricflow", specifier = ">=0.213,<0.214" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "semver", specifier = ">=3.1.3,<4" },
     { name = "snowflake-connector-python", specifier = ">=4.8,<4.9" },
     { name = "vecten-shared", editable = "packages/vecten-shared" },
 ]
 
 [[package]]
 name = "vecten-shared"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "packages/vecten-shared" }
 dependencies = [
     { name = "azure-core" },

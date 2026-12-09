@@ -28,6 +28,8 @@ def profile_env(
             "WAREHOUSE_PASSWORD": secret,
             "WAREHOUSE_DATABASE": spec.database,
         }
+        if spec.tls:
+            env.update(PGSSLMODE=spec.tls.sslmode, PGSSLROOTCERT=spec.tls.sslrootcert)
     else:
         # dbt-snowflake signs in with a non-empty private key over any password, so each spec
         # sets exactly the one credential its auth names.

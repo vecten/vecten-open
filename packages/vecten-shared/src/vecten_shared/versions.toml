@@ -2,7 +2,7 @@
 # is the only path that changes a value here. CI checks the pyproject dependency pins,
 # the images in the generated Compose file, and the Terraform constraint and engine in
 # rendered templates against this table.
-vecten = "0.2.0"
+vecten = "0.2.1"
 python = "3.14"
 
 [images]
@@ -31,7 +31,7 @@ psycopg = "3.3"
 
 [terraform]
 engine = "1.16"
-module_ref = "v0.2.0"
+module_ref = "v0.2.1"
 aws_provider = "6.69"
 snowflake_provider = "2.22"
 scaleway_provider = "2.87"
@@ -63,6 +63,8 @@ create_github_app_token = "actions/create-github-app-token@64ab729a6294000f5aa4a
 [ci]
 # The browser tests run in it. Its browsers are the builds one Playwright release drives, so
 # its tag names the playwright version uv.lock resolves for the `browser` group.
+# Keeps images that CI tests would otherwise build from package archives between runs.
+cache_action = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
 playwright_image = "mcr.microsoft.com/playwright/python:v1.64.1-noble@sha256:330d401ae23c905896a0c26c66c36fc971b621519e7b11b435a8328d7bf6e031"
 
 [dbt_packages]

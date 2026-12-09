@@ -7,6 +7,7 @@ from vecten.deploy.terraform import (
     LOCK_RETRIES,
     SubprocessTerraform,
     get_terraform,
+    init_backend,
     redacted_tail,
     require_terraform,
     state_key,
@@ -155,6 +156,59 @@ def test_lock_retries_stop_and_report_the_last_error(tmp_path, slept):
     assert "Error acquiring the state lock" in caught.value.message
 
 
+# What Terraform's azurerm backend prints when `init` finds no state blob and another run holds
+# the lease it takes, once, to write an empty one.
+AZURE_INIT_LOCKED = """
+Error: Error loading state: failed to lock azure state: state blob is already locked
+Lock Info:
+  ID:        0a1b2c3d
+  Path:      tfstate/prod/azure.tfstate
+  Operation: init
+  Who:       runner@fv-az123
+"""
+AZURE_LOCK_HELD = """
+Error: Error acquiring the state lock
+
+Error message: state blob is already locked
+Lock Info:
+  Path:      tfstate/prod/azure.tfstate
+  Operation: OperationTypePlan
+"""
+
+# What Terraform's azurerm backend prints when the blob is leased and its holder has not yet
+# written the lock ID, as a deploy straight after a push's plan run met it.
+AZURE_LOCK_ID_EMPTY = """
+Error: Error acquiring the state lock
+
+Error message: state blob is already locked
+blob metadata "terraformlockid" was empty
+
+Terraform acquires a state lock to protect the state from being written
+by multiple users at the same time.
+"""
+
+
+def test_an_azure_lock_whose_holder_is_not_written_yet_is_taken_again(tmp_path, slept):
+    runner = Sequenced({"apply": [(1, "", AZURE_LOCK_ID_EMPTY), (0, "applied", "")]})
+    terraform_apply(runner, tmp_path, tmp_path / "p")
+    assert [args[0] for args, _, _ in runner.calls] == ["apply", "apply"]
+    assert len(slept) == 1
+
+
+def test_an_azure_init_that_lost_the_empty_state_race_runs_again(tmp_path, slept):
+    runner = Sequenced({"init": [(1, "", AZURE_INIT_LOCKED), (0, "", "")]})
+    init_backend(runner, tmp_path, {"key": "prod/azure.tfstate"})
+    assert [args[0] for args, _, _ in runner.calls] == ["init", "init"]
+    assert len(slept) == 1
+
+
+def test_an_azure_lock_still_held_after_the_timeout_is_not_retried(tmp_path, slept):
+    runner = Sequenced({"plan": [(1, "", AZURE_LOCK_HELD)]})
+    with pytest.raises(Failure):
+        terraform_plan(runner, tmp_path, "v.tfvars", tmp_path / "p")
+    assert len(runner.calls) == 1 and slept == []
+
+
 def test_state_keys_sit_under_the_environment():
     # The plan role may write lock objects only under `<env>/`, and the lock is `<key>.tflock`.
     assert state_key("prod", "aws") == "prod/aws.tfstate"
@@ -277,6 +331,31 @@ def test_a_failed_step_names_the_step_and_exit_code_and_drops_secret_lines(tmp_p
 def test_redacted_tail_drops_url_credentials():
     text = "fatal: unable to access 'https://x-access:abc123@github.com/acme/data/'\nok line"
     assert redacted_tail(text) == ["ok line"]
+
+
+def test_lines_naming_a_private_network_are_kept_and_a_private_key_is_not():
+    text = "\n".join(
+        [
+            "Error: private network has attached resources",
+            "  with module.environment.scaleway_vpc_private_network.main,",
+            "-----BEGIN PRIVATE KEY-----",
+            "private_key = abc",
+        ]
+    )
+    assert redacted_tail(text) == [
+        "Error: private network has attached resources",
+        "  with module.environment.scaleway_vpc_private_network.main,",
+    ]
+
+
+def test_a_failure_says_how_many_lines_were_withheld(tmp_path):
+    runner = Scripted({"destroy": (1, "", "Error: the token expired\n\n  token = abc\n")})
+    with pytest.raises(Failure) as caught:
+        terraform_destroy(runner, tmp_path, "v.tfvars")
+    assert caught.value.message == (
+        f"terraform destroy in {tmp_path.name} failed (exit 1); "
+        "2 lines of its error output withheld as possibly secret"
+    )
 
 
 PEM_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDdlatRjRjogo3W"

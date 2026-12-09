@@ -137,6 +137,8 @@ def _store_failure(operation: str, error: SecretManagerError) -> Failure:
 
 
 class ScalewayRuntimeProvider(OutputsRuntimeProvider):
+    postgres_verify_ca_only = True
+
     def _project(self) -> str:
         return self.config().project.name
 

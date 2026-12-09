@@ -48,6 +48,11 @@ database first, the only guard against deletion Managed Databases offer. The ren
 `docs/runbook.md` covers what bootstrap creates, the VM's key and its rotation, shipping by
 pull, admin access, restore and destroy.
 
+An apply that the Scaleway API answered with errors can leave several database instances of
+one name. Deploy, ship and destroy then refuse with exit 4, naming each instance's ID; the
+runbook's "Several database instances of one name" says how to find the one Terraform holds and
+delete the others.
+
 ## Cost
 
 `vecten estimate --cloud scaleway --json` prints the approximate monthly hosting cost for a
@@ -63,6 +68,12 @@ The `minimal` profile puts both components on one VM. Your own bill depends on r
 and what the connectors load; the command is the estimate the project ships with, not a quote.
 
 ## Operating it
+
+When you run `vecten ship --env <env>`, the CLI retrieves each managed PostgreSQL
+instance’s certificate authority (CA) from the Scaleway API. The server certificate names the
+instance’s private address. Endpoints such as the public admin endpoint use a different
+address, so clients check the certificate chain against the instance’s CA and skip the
+hostname check. After renewing an instance CA, ship the environment again to distribute it.
 
 [Operating a running platform](operations.md) covers shipping, issues, rollback and key rotation;
 the [admin panel](admin-panel.md) covers usage analytics; the rendered project's `docs/runbook.md`

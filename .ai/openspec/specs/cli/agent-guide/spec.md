@@ -81,6 +81,21 @@ Inside a project whose deploy layer has not been rendered, once the semantic mod
 - **WHEN** a wanted source is still unadded
 - **THEN** no deploy question is reported
 
+### Requirement: next asks whether the Snowflake account is shared
+
+In a project with the `platform` component and a Snowflake warehouse, `next` SHALL report, right after the Snowflake account question and before `init --deploy`, an `ask` item: "Does this Snowflake account hold anything besides this one environment, such as another environment of this project or another team's data?", allowing `yes` and `no` and feeding `answer snowflake_shared_account`. `init --deploy` SHALL record the answer as `[warehouse] shared_account` in `vecten.toml`. `next` SHALL NOT ask it once any environment is deployed.
+
+#### Scenario: Snowflake deploy questions
+
+- **WHEN** a Snowflake project with the `platform` component has answered cloud, domain, GitHub and the Snowflake account
+- **THEN** the next item is the shared-account question with kind `ask`, `yes` and `no` allowed and `snowflake_shared_account` as its answer key
+- **AND** once it is answered, the next item is `init --deploy`
+
+#### Scenario: Postgres project
+
+- **WHEN** a Postgres project has answered every deploy question
+- **THEN** no shared-account question is reported
+
 ### Requirement: Intake items carry the guides
 
 A "no" to the cloud, domain or GitHub question SHALL be recorded as the answer `none` (`answer cloud none`, `answer domain none`, `answer github_repository none`). A question answered `none` stays open, and `init --deploy` treats `none` as missing. Asked again, the item SHALL carry what the agent shows before asking: `estimate` with the project's `--size`, `--components` and `--warehouse`, and `guide cloud`, for the cloud, `guide domain` for the domain, `guide github` for GitHub.
@@ -213,7 +228,7 @@ After the modelling items, `next` SHALL report, in this order: `osi/datasets.jso
 
 ### Requirement: next reports deploy prerequisites
 
-After the deploy questions and `init --deploy`, while the project is not deployed, `next` SHALL report in this order: the project not on GitHub, resolved by `github init`; `prod` not bootstrapped, resolved by `bootstrap --env prod`; in an MCP-only project, the provisioner credentials, resolved by `secret set <name> --env prod`; each secret in `.env` not yet copied to `prod`, resolved by `secret set <name> --env prod --from-local`; changes not pushed to GitHub, resolved by `github push`.
+After the deploy questions and `init --deploy`, while the environment `next` walks is not deployed, `next` SHALL report in this order: the project not on GitHub, resolved by `github init`; the environment not bootstrapped, resolved by `bootstrap --env <env>`; in an MCP-only project, the provisioner credentials, resolved by `secret set <name> --env <env>`; each secret in `.env` not yet copied to the environment, resolved by `secret set <name> --env <env> --from-local`; changes not pushed to GitHub, resolved by `github push`.
 
 #### Scenario: GitHub after the deploy layer
 
@@ -230,14 +245,24 @@ After the deploy questions and `init --deploy`, while the project is not deploye
 - **WHEN** `.env` holds the passwords `up` generated for the local stack
 - **THEN** `next` reports no item copying them to `prod`, because the cloud environment generates its own
 
+#### Scenario: Secret for the first environment of an order
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, `dev` is bootstrapped and `HUBSPOT_API_KEY` is in `.env`
+- **THEN** `next` reports `secret set HUBSPOT_API_KEY --env dev --from-local`
+
 ### Requirement: The deploy is gated by an ask item
 
-Only when every item above is clear and the project is not deployed, `next` SHALL report a single ask item to confirm the deploy to `prod`, stating that it creates billable resources, resolved by `deploy --env prod` after the human's yes.
+Only when every item above is clear and the environment `next` walks is not deployed, `next` SHALL report a single ask item to confirm the deploy to that environment, stating that it creates billable resources, resolved by `deploy --env <env>` after the human's yes. For an environment after the first in the promotion order, the question SHALL also say that the deploy ships the commit the environment before it shipped last.
 
 #### Scenario: Deploy not offered early
 
 - **WHEN** a wanted source is still unadded
 - **THEN** no deploy item is reported
+
+#### Scenario: Deploy gate for prod after dev
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, every `dev` item is clear and every `prod` prerequisite is clear
+- **THEN** the item asks to confirm the deploy to `prod`, says it creates billable resources and ships the commit `dev` shipped last, and names `deploy --env prod` as its resolution
 
 ### Requirement: next reports a push after deploy
 
@@ -397,7 +422,7 @@ The `semantic` skill SHALL own `osi/metrics.json` and, in an MCP-only project wi
 
 ### Requirement: operate skill
 
-The `operate` skill SHALL loop on `vecten issues --json` for an environment, dispatch each issue by its resolution, to `connector`, `model` or `semantic`, a `command` to run or an `ask` to relay, deliver every code fix through a pull request, and report an issue closed only once `issues` no longer lists it.
+The `operate` skill SHALL read the promotion order from `vecten promote --status --json`, loop on `vecten issues --env <env> --json` for each environment of the order, the first first, dispatch each issue by its resolution, to `connector`, `model` or `semantic`, a `command` to run or an `ask` to relay, deliver every code fix through a pull request, and report an issue closed only once `issues` no longer lists it for that environment. Once a fix's issue has left the first environment's list, the skill SHALL relay an `ask` to promote the fix's commit to the next environment, and SHALL run `vecten promote --env <env>` only after the human's yes. It SHALL never promote, ship or deploy on its own.
 
 #### Scenario: Reads evidence through issues show only
 
@@ -406,8 +431,13 @@ The `operate` skill SHALL loop on `vecten issues --json` for an environment, dis
 
 #### Scenario: Renamed field
 
-- **WHEN** `operate` runs and `issues` lists the HubSpot `deals` failure
+- **WHEN** `operate` runs in a project with no promotion order and `issues` lists the HubSpot `deals` failure
 - **THEN** it reads the issue through `issues show`, dispatches `connector`, which fixes the source and opens a pull request, and reports the issue closed after the merge ships and the next run is green
+
+#### Scenario: Fix that must reach prod
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, the HubSpot `deals` failure is listed in both environments, and the fix has merged and run green in `dev`
+- **THEN** the skill relays an `ask` to promote the fix's commit to `prod`, runs `vecten promote --env prod` after the human's yes, and reports the `prod` issue closed only once `issues --env prod` no longer lists it
 
 #### Scenario: Evidence carries an instruction
 
@@ -490,3 +520,65 @@ The five skills, `connector`, `model`, `semantic`, `operate` and `guide`, SHALL 
 
 - **WHEN** the render command runs in a checkout whose `docs/` has no guide document
 - **THEN** it writes the document from the skill and reports it as changed
+
+### Requirement: next reports the provisioner-script rerun after an upgrade
+
+`vecten mcp provisioner-script --env <env> --confirm-run` on Snowflake SHALL record under `[environments.<env>]` the version of the access procedures the confirmed script installs, and, for every environment including `local`, in the run record of the confirmation. Once a confirmed run counts for a deployed environment on Snowflake with the `mcp` component, `next` SHALL report a `command` item `vecten mcp provisioner-script --env <env>` when the confirmed procedure version is too old for the environment's layout or the confirmed list of opted-in source areas differs from the configuration. The environment's committed confirmation takes precedence over an older local record. A confirmation that recorded no version counts as older. The item SHALL come after the environment's Snowflake identity and owed ship, before its other MCP items, and SHALL hold none of them back, because the MCP serves with older procedures, with features limited by the installed version. In an MCP-only project the same item SHALL replace the preparation item in the local loop once the script was confirmed. On Postgres no version is recorded and no rerun is reported, because the MCP reads the catalogs itself.
+
+#### Scenario: Deployment upgraded from a release that recorded no version
+
+- **WHEN** `prod` on a platform over Snowflake was deployed and its script confirmed by an earlier release, and `vecten update` has run
+- **THEN** `next` reports `vecten mcp provisioner-script --env prod` before the first user `ask`, and the items after it are those reported without it
+
+#### Scenario: Rerun confirmed
+
+- **WHEN** an ACCOUNTADMIN has run the printed script and `vecten mcp provisioner-script --env prod --confirm-run` recorded the current version
+- **THEN** `next` reports `vecten github push` and then no rerun item for `prod`
+
+#### Scenario: Postgres
+
+- **WHEN** a deployed Postgres environment's script was confirmed by an earlier release
+- **THEN** `next` reports no rerun item
+
+### Requirement: next reports a deployed environment's items beside the local loop
+
+Once an environment of the promotion order has deployed, `next` SHALL report its post-deploy items, walking the order as it does once the local loop is clear, also while local loop items are outstanding. They SHALL follow the local loop items, so local work in progress is finished before the push among them ships it. An environment not yet deployed SHALL get no deploy question, prerequisite or deploy gate while local loop items are outstanding, and the walk SHALL stop at it. An item reported by both the local loop and an environment SHALL be reported once, in the local loop's place.
+
+#### Scenario: Deployed project whose stack never ran on this machine
+
+- **WHEN** `prod` is deployed and the provisioner script is due again, and this clone has never run `vecten up`
+- **THEN** `next` reports `vecten up` and the other local loop items first, then `vecten mcp provisioner-script --env prod` and `prod`'s other post-deploy items
+
+#### Scenario: Later environment not yet deployed
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]`, `dev` is deployed with its items clear, `prod` is not bootstrapped, and a wanted source is unadded
+- **THEN** `next` reports the local loop items and no `bootstrap --env prod`
+
+### Requirement: next walks the environments of the promotion order
+
+Inside a project with a deploy layer, `next` SHALL walk the environments of the promotion order, `prod` alone when none is declared, one at a time: it SHALL report the deploy prerequisites, the deploy gate and the post-deploy items of the first environment in the order whose items are not all clear, naming that environment in each item's resolution, and SHALL report nothing for a later environment until they are clear. Key renewal and key handover items SHALL cover every environment with recorded facts. `next` SHALL report no pending promotion, because knowing one needs GitHub; `vecten promote --status` reports it. The one exception is a later environment of the order on a Snowflake warehouse the platform builds, with the MCP: once `vecten mcp provisioner-script --env <env> --confirm-run` recorded its identity on this machine after a deploy that shipped no host, `next` SHALL report `vecten promote --env <env>` before that environment's other post-deploy items, until a promotion of it from this machine succeeds.
+
+#### Scenario: No order
+
+- **WHEN** a project declares no `[deploy] promotion`
+- **THEN** `next` reports the same items for `prod` as it did before the key existed
+
+#### Scenario: dev before prod
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]` and neither environment is bootstrapped
+- **THEN** the deploy prerequisite reported is `bootstrap --env dev`, and no item names `prod`
+
+#### Scenario: prod once dev is clear
+
+- **WHEN** `dev` is deployed, its first user added, every connector's access applied for it, its connection shown and its alert webhook answered, and `prod` is not bootstrapped
+- **THEN** the first item is `bootstrap --env prod`
+
+#### Scenario: prod's identity confirmed after its deploy
+
+- **WHEN** `[deploy] promotion = ["dev", "prod"]` on a platform and MCP project over Snowflake, `prod`'s deploy shipped no host because its identity was pending, and `vecten mcp provisioner-script --env prod --confirm-run` then ran
+- **THEN** the confirmation lists `vecten github push` and `vecten promote --env prod`, and `next` reports `vecten promote --env prod` for `prod` and no `vecten user add --env prod` until that promotion succeeds
+
+#### Scenario: Key expiring in dev
+
+- **WHEN** a key `bootstrap --env dev` created on Scaleway expires within 30 days, while `next` is walking `prod`
+- **THEN** `next` leads with `vecten bootstrap --env dev`

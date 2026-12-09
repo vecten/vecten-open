@@ -94,6 +94,7 @@ HOST_KEYS = (
     "buildx_plugin_version",
     "certbot_image",
     "postgres_image",
+    "postgres_ca_mount",
     "airflow_parallelism",
     "mcp_pool_cap",
     "plugin_dir",
@@ -101,6 +102,7 @@ HOST_KEYS = (
     "service_network",
 )
 LEGACY_HOST_DEFAULTS = {
+    "postgres_ca_mount": False,
     "private_package_index": False,
     "cloud": "aws",
     "project_id": "",
@@ -180,6 +182,10 @@ DUMP_BLOCK_BYTES = 8 * 1024 * 1024
 DUMP_PREFIX = "vecten agent dump: "
 STATUS_ATTEMPTS = 3
 STATUS_RETRY_SECONDS = 5
+# Terraform grants the host role a master secret once its instance exists, and IAM applies a
+# new grant within minutes, so a first ship can be refused a master it was just granted.
+MASTER_GRANT_WAIT_SECONDS = 120
+MASTER_GRANT_POLL_SECONDS = 10
 SHIP_LINE_MAX = 300
 LOG_PREFIX = "vecten agent log: "
 VOLUME_PREFIX = "vecten agent volume: "
@@ -200,7 +206,6 @@ _KEY_PART = re.compile(r"[A-Za-z0-9-]{1,128}")
 _UTC = datetime.timezone(datetime.timedelta(0))
 
 AIRFLOW_ADMIN_USER = "admin"
-AIRFLOW_BASIC_AUTH_USER = "admin"
 AIRFLOW_APP_SECRETS = (
     "AIRFLOW_FERNET_KEY",
     "AIRFLOW_API_SECRET_KEY",
@@ -208,10 +213,8 @@ AIRFLOW_APP_SECRETS = (
     "AIRFLOW_ADMIN_PASSWORD",
     "AIRFLOW_BASIC_AUTH_PASSWORD",
 )
-# The official images run Airflow as uid 50000 (gid 0) and the NGINX workers as uid 101; a
-# 0600 file is readable in the container only when it belongs to that user.
+# Airflow runs as uid 50000 (gid 0) and must be able to read its mode-0600 passwords file.
 AIRFLOW_UID, AIRFLOW_GID = 50000, 0
-NGINX_UID, NGINX_GID = 101, 101
 
 # The setup SQL reads these names through \getenv; the store holds the cloud names.
 SETUP_PASSWORDS = {
@@ -1039,10 +1042,10 @@ def _grant_advice(name: str, backend: Backend, env: str) -> str:
     return f"{lead} {backend.grant_steps(env)}, then ship again"
 
 
-def _instance(outputs: dict, database: str) -> dict:
-    for instance in outputs["postgres"].values():
+def _instance_key(outputs: dict, database: str) -> str:
+    for key, instance in outputs["postgres"].items():
         if database in instance["databases"]:
-            return instance
+            return key
     raise AgentError(f"no instance in the outputs holds {database}")
 
 
@@ -1062,7 +1065,7 @@ def _required(backend: Backend, name: str) -> str:
 
 
 def secret_env(
-    host: dict, outputs: dict, run: Run, backend: Backend | None = None
+    host: dict, outputs: dict, run: Run, backend: Backend | None = None, *, restarting: bool = False
 ) -> dict[str, str]:
     backend = backend or backend_for(host, run)
     env = {}
@@ -1077,11 +1080,17 @@ def secret_env(
             value = backend.read_secret(name)
             if value is not None:
                 env[name] = value
-        state = _instance(outputs, "airflow")
+        key = _instance_key(outputs, "airflow")
+        state = outputs["postgres"][key]
+        mode = "verify-ca" if host["cloud"] == "scaleway" else "verify-full"
+        query = f"sslmode={mode}&sslrootcert=/opt/vecten-env/postgres-ca/{key}.pem"
+        # A rollback or reboot can select an older Compose file without the CA mount.
+        if restarting and host["postgres_ca_mount"] is False:
+            query = "sslmode=require"
         password = urllib.parse.quote(env["AIRFLOW_DB_PASSWORD"], safe="")
         env["AIRFLOW_DATABASE_URL"] = (
             f"postgresql+psycopg2://airflow:{password}@{state['host']}:{state['port']}"
-            "/airflow?sslmode=require"
+            f"/airflow?{query}"
         )
     if "mcp" in components:
         env["MCP_STATE_DB_PASSWORD"] = _required(backend, "MCP_STATE_DB_PASSWORD")
@@ -1274,8 +1283,19 @@ def scram_verifier(password: str, salt: bytes | None = None) -> str:
     return f"SCRAM-SHA-256${SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
-def _master(backend: Backend, key: str, instance: dict) -> tuple[str, str]:
-    raw = backend.read_reference(instance["master_secret"])
+def _master(
+    backend: Backend, key: str, instance: dict, sleep: Callable[[float], None] = time.sleep
+) -> tuple[str, str]:
+    waited = 0
+    while True:
+        try:
+            raw = backend.read_reference(instance["master_secret"])
+            break
+        except UngrantedSecretError:
+            if waited >= MASTER_GRANT_WAIT_SECONDS:
+                raise
+            sleep(MASTER_GRANT_POLL_SECONDS)
+            waited += MASTER_GRANT_POLL_SECONDS
     if raw is None:
         raise AgentError(f"the {key} instance's master secret has no value")
     try:
@@ -1329,6 +1349,7 @@ def dump(
     urls: dict[str, str],
     backend: Backend,
     image: str,
+    ship_dir: Path,
     http_send: Http | None = None,
 ) -> list[str]:
     """Stream `pg_dump -Fc` of each database `urls` names into its blob, and for a
@@ -1373,7 +1394,8 @@ def dump(
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
             "PGUSER": user,
             "PGPASSWORD": password,
-            "PGSSLMODE": "require",
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": f"/sql/postgres-ca/{key}.pem",
         }
         args = [
             DOCKER,
@@ -1381,7 +1403,9 @@ def dump(
             "--rm",
             "--network",
             "host",
-            *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE"),
+            "-v",
+            f"{ship_dir}:/sql:ro",
+            *("-e", "PGUSER", "-e", "PGPASSWORD", "-e", "PGSSLMODE", "-e", "PGSSLROOTCERT"),
             image,
             *(
                 ("pg_dumpall", "--roles-only", "--no-role-passwords")
@@ -1429,27 +1453,29 @@ def dump_current(releases: Path, run: Run) -> list[str]:
     release = (releases / "current").resolve()
     host = load_host(release)
     outputs = load_outputs(release, host["env"])
-    return dump(outputs, urls, backend_for(host, run), host["postgres_image"])
+    return dump(outputs, urls, backend_for(host, run), host["postgres_image"], release / SHIP_DIR)
 
 
-def run_setup(host: dict, outputs: dict, run: Run, backend: Backend | None = None) -> None:
+def run_setup(
+    host: dict,
+    outputs: dict,
+    run: Run,
+    backend: Backend | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
     backend = backend or backend_for(host, run)
     with_mcp = "mcp" in project_components(outputs)
     sql_dir = Path(host["release"]) / SHIP_DIR
     for key in sorted(outputs["postgres"]):
         instance = outputs["postgres"][key]
-        raw = backend.read_reference(instance["master_secret"])
-        if raw is None:
-            raise AgentError(f"the {key} instance's master secret has no value")
-        try:
-            credential = json.loads(raw)
-            user, password = credential["username"], credential["password"]
-        except (ValueError, KeyError, TypeError):
-            raise AgentError(
-                f"the {key} instance's master secret is not username/password JSON"
-            ) from None
+        user, password = _master(backend, key, instance, sleep)
         flags = setup_flags(instance["databases"], with_mcp, _needs_gate_password(host))
-        env = {"PGPASSWORD": password, "PGSSLMODE": "require", "MASTER_ROLE": user}
+        env = {
+            "PGPASSWORD": password,
+            "PGSSLMODE": "verify-ca" if host["cloud"] == "scaleway" else "verify-full",
+            "PGSSLROOTCERT": f"/sql/postgres-ca/{key}.pem",
+            "MASTER_ROLE": user,
+        }
         for flag, pairs in SETUP_PASSWORDS.items():
             if flags[flag] == "true":
                 for sql_name, cloud_name in pairs:
@@ -1628,6 +1654,12 @@ def write_run_files(
         run_dir.unlink()
     run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     run_dir.chmod(0o700)
+    legacy = run_dir / "htpasswd"
+    # Docker can leave an empty directory in place of a missing bind-mount source.
+    if legacy.is_dir() and not legacy.is_symlink():
+        legacy.rmdir()
+    else:
+        legacy.unlink(missing_ok=True)
     if "platform" not in host["components"]:
         return ""
     users = {AIRFLOW_ADMIN_USER: env["AIRFLOW_ADMIN_PASSWORD"]}
@@ -1643,9 +1675,6 @@ def write_run_files(
         users[name] = env[secret]
     passwords = json.dumps(users)
     _write_private(run_dir / "airflow_passwords.json", passwords, (AIRFLOW_UID, AIRFLOW_GID))
-    digest = hashlib.sha1(env["AIRFLOW_BASIC_AUTH_PASSWORD"].encode("utf-8")).digest()
-    line = f"{AIRFLOW_BASIC_AUTH_USER}:{{SHA}}{base64.b64encode(digest).decode()}\n"
-    _write_private(run_dir / "htpasswd", line, (NGINX_UID, NGINX_GID))
     return "".join(f",{name}:viewer" for name in sorted(users) if name != AIRFLOW_ADMIN_USER)
 
 
@@ -1828,7 +1857,7 @@ def _start(
         try:
             with step("read secrets"):
                 backend = backend_for(host, run, http)
-                env = secret_env(host, outputs, run, backend)
+                env = secret_env(host, outputs, run, backend, restarting=True)
             with step("run files"):
                 viewers = write_run_files(host, env, run_dir, skip_missing_accounts=True)
             break

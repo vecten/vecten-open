@@ -243,6 +243,7 @@ def test_semantic_3_starts_its_warehouse_provisioned_with_the_fixture_table(tmp_
     case = CASES["semantic-3"]
     paths = cli.Paths(tmp_path / "evals", "semantic-3")
     built = projects.build(case, paths.dir)
+    assert built is not None
     authority = ca_mod.Authority.create(paths.ca)
     container = f"vecten-eval-warehouse-test-{uuid.uuid4().hex[:8]}"
     warehouse = cli.start_warehouse(
@@ -268,6 +269,9 @@ def test_semantic_3_starts_its_warehouse_provisioned_with_the_fixture_table(tmp_
             text=True,
             check=True,
         ).stdout.strip()
+        assert (
+            built.root / "deploy/warehouse-ca.pem"
+        ).read_bytes() == authority.cert_path.read_bytes()
         assert columns == "order_id,total_amount,refund_amount,country"
         roles = subprocess.run(
             [
@@ -340,6 +344,7 @@ def test_the_existing_warehouse_is_introspected_provisioned_and_served(tmp_path,
             "acme/data",
         )
         root = tmp_path / "proj"
+        warehouse_mod.install_warehouse_ca(root, authority.cert_path)
         vecten(env, root, "secret", "set", "WAREHOUSE_ADMIN_PASSWORD", input=ADMIN_PASSWORD)
         # The rendered project holds an empty datasets draft, which introspect refuses to
         # overwrite without --replace.
