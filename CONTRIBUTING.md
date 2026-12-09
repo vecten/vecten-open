@@ -112,9 +112,10 @@ tests follow them.
   `.ai/openspec/changes/archive/<YYYY-MM-DD>-<name>/`. A live check the test accounts cannot
   run moves to a `live-checks.md` beside the archived tasks, linked from the task it came from.
   `packages/vecten/tests/test_openspec.py` fails while a finished change is outside the archive
-  or a requirement or scenario an archived change specified is missing from the specs. When a
-  later change deliberately removes, renames or rewrites one, record which change replaced it
-  in `.ai/openspec/changes/archive/superseded.toml`.
+  or a requirement or scenario an archived change specified is missing from the specs. It
+  also fails while a requirement an archived change removed is still there. When a later
+  change deliberately removes, renames or rewrites one, or adds a removed one again, record
+  which change replaced it in `.ai/openspec/changes/archive/superseded.toml`.
 
 ## Agents
 

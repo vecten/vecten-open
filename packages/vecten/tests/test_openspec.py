@@ -16,6 +16,8 @@ RENAME = re.compile(
     r"^- FROM: `?### Requirement: (.+?)`?\s*\n- TO: `?### Requirement: (.+?)`?\s*$", re.M
 )
 LEDGER = "superseded.toml"
+PRESENT = {"ADDED", "MODIFIED", "RENAMED_TO"}
+GONE = {"REMOVED", "RENAMED"}
 
 ARCHIVING = (
     "merge its delta specs into .ai/openspec/specs/ and move the folder to "
@@ -52,7 +54,7 @@ def requirements(text):
 
 def deltas(changes):
     """Yield (change, capability, operation, name, body) for every requirement in the deltas;
-    a rename yields its old name as RENAMED and its new name as RENAMED_TO."""
+    a rename yields its old name as RENAMED, then its new name as RENAMED_TO."""
     for change in changes:
         for delta in sorted(change.glob("specs/**/spec.md")):
             capability = delta.parent.relative_to(change / "specs").as_posix()
@@ -82,9 +84,29 @@ def demands(changes):
     with scenario None for the requirement itself."""
     out = []
     for change, capability, operation, name, body in deltas(changes):
-        if operation in ("ADDED", "MODIFIED", "RENAMED_TO"):
+        if operation in PRESENT:
             out.append((change, capability, name, None))
             out += [(change, capability, name, s) for s in SCENARIO.findall(body)]
+    return out
+
+
+def removals(changes):
+    """The requirements each change takes out of the specs, as (change, capability, name, None)."""
+    return [
+        (change, capability, name, None)
+        for change, capability, operation, name, _ in deltas(changes)
+        if operation in GONE
+    ]
+
+
+def renames(changes):
+    """Map (change, capability, old name) to the new name, for every rename."""
+    out, old = {}, None
+    for change, capability, operation, name, _ in deltas(changes):
+        if operation == "RENAMED":
+            old = name
+        elif operation == "RENAMED_TO":
+            out[(change, capability, old)] = name
     return out
 
 
@@ -93,78 +115,133 @@ def ledger(root):
     return tomllib.loads(path.read_text()) if path.exists() else {}
 
 
-def exempt(root):
+def entry_key(entry):
+    return (entry["change"], entry["capability"], entry["requirement"], entry.get("scenario"))
+
+
+def supersessions(root):
+    """The ledger as ({key: the change that replaced it}, {deferred keys})."""
     entries = ledger(root)
-    return {
-        (e["change"], e["capability"], e["requirement"], e.get("scenario"))
-        for kind in ("superseded", "deferred")
-        for e in entries.get(kind, [])
-    }
+    return (
+        {entry_key(e): e["by"] for e in entries.get("superseded", [])},
+        {entry_key(e) for e in entries.get("deferred", [])},
+    )
+
+
+def successors(change, capability, name, superseded, renamed):
+    """The changes that took over a requirement `change` specified, by requirement-level
+    entries: [(by, its name for the requirement, or None once removed)], stopping at a change
+    already met."""
+    hops, seen = [], {change}
+    while (by := superseded.get((change, capability, name, None))) and by not in seen:
+        name = renamed.get((by, capability, name))
+        hops.append((by, name))
+        if name is None:
+            break
+        seen.add(by)
+        change = by
+    return hops
+
+
+def destination(demand, superseded, deferred, renamed):
+    """The requirement a demand must be met under, or None when the ledger excuses it.
+    A scenario follows its requirement through a recorded rename."""
+    change, capability, name, scenario = demand
+    if {demand, (change, capability, name, None)} & deferred or demand in superseded:
+        return None
+    hops = successors(change, capability, name, superseded, renamed)
+    return hops[-1][1] if hops else name
 
 
 def unmet(root):
     """Demands of archived changes that the specs miss and the ledger does not excuse."""
-    specs, excused = canonical(root), exempt(root)
+    specs = canonical(root)
+    superseded, deferred = supersessions(root)
+    renamed = renames(archived(root))
     missing = []
-    for change, capability, name, scenario in demands(archived(root)):
-        if {(change, capability, name, None), (change, capability, name, scenario)} & excused:
+    for demand in demands(archived(root)):
+        target = destination(demand, superseded, deferred, renamed)
+        if target is None:
             continue
-        body = specs.get(capability, {}).get(name)
-        if body is None:
-            missing.append(f"{change}: [{capability}] {name}")
-        elif scenario is not None and scenario not in SCENARIO.findall(body):
-            missing.append(f"{change}: [{capability}] {name}: {scenario}")
+        change, capability, name, scenario = demand
+        body = specs.get(capability, {}).get(target)
+        if body is None or (scenario is not None and scenario not in SCENARIO.findall(body)):
+            moved = f" (as {target})" if target != name else ""
+            missing.append(
+                f"{change}: [{capability}] {name}{moved}" + (f": {scenario}" if scenario else "")
+            )
     return missing
 
 
 def stale_removals(root):
-    """Requirements an archived change removed or renamed away that are still in the specs
-    while no archived change demands them."""
+    """Requirements an archived change removed or renamed away that are still in the specs,
+    unless the ledger records the change that brought them back."""
     specs = canonical(root)
-    excused = exempt(root)
-    wanted = {
-        (capability, name)
-        for change, capability, name, scenario in demands(archived(root))
-        if scenario is None and (change, capability, name, None) not in excused
-    }
+    superseded, _ = supersessions(root)
     return [
         f"{change}: [{capability}] {name}"
-        for change, capability, operation, name, _ in deltas(archived(root))
-        if operation in ("REMOVED", "RENAMED")
-        and (capability, name) not in wanted
-        and name in specs.get(capability, {})
+        for change, capability, name, _ in removals(archived(root))
+        if (change, capability, name, None) not in superseded and name in specs.get(capability, {})
     ]
 
 
+def loops_back(change, capability, requirement, superseded):
+    seen, step = set(), change
+    while (step, capability, requirement, None) in superseded and step not in seen:
+        seen.add(step)
+        step = superseded[(step, capability, requirement, None)]
+        if step == change:
+            return True
+    return False
+
+
 def ledger_errors(root):
-    """Entries naming what no delta specified, or a replacement or deferral that does not hold."""
-    given = set(demands(archived(root)))
-    touched = {
-        (change, capability, name)
-        for change, capability, operation, name, _ in deltas(archived(root))
-        if operation in ("MODIFIED", "REMOVED", "RENAMED")
-    }
+    """Entries naming what no delta specified, a replacement that does not replace it, a loop
+    of replacements, or a deferral the active change does not carry."""
+    changes = archived(root)
+    present, gone = set(demands(changes)), set(removals(changes))
+    operations = {}
+    for change, capability, operation, name, _ in deltas(changes):
+        operations.setdefault((change, capability, name), set()).add(operation)
+    superseded, _ = supersessions(root)
+    renamed = renames(changes)
+    names = {change.name for change in changes}
     carried = set(demands(active(root)))
     active_names = {change.name for change in active(root)}
     errors = []
     entries = ledger(root)
     for kind in ("superseded", "deferred"):
         for e in entries.get(kind, []):
-            key = (e["change"], e["capability"], e["requirement"], e.get("scenario"))
+            key = entry_key(e)
+            change, capability, requirement, scenario = key
             label = f"{kind} {key}"
             if not e.get("reason"):
                 errors.append(f"{label}: no reason")
-            if key not in given:
-                errors.append(f"{label}: {e['change']} does not specify it")
-            if kind == "superseded" and (
-                e["by"] == e["change"]
-                or (e["by"], e["capability"], e["requirement"]) not in touched
-            ):
-                errors.append(f"{label}: {e['by']} does not modify, remove or rename it")
-            if kind == "deferred" and (
-                e["to"] not in active_names or (e["to"], *key[1:]) not in carried
-            ):
-                errors.append(f"{label}: active change {e['to']} does not carry it")
+            if key not in present | gone:
+                errors.append(f"{label}: {change} does not specify it")
+            if kind == "deferred":
+                if e["to"] not in active_names or (e["to"], *key[1:]) not in carried:
+                    errors.append(f"{label}: active change {e['to']} does not carry it")
+                continue
+            by = e["by"]
+            done = operations.get((by, capability, requirement), set())
+            held = {requirement} | {
+                n for _, n in successors(change, capability, requirement, superseded, renamed) if n
+            }
+            if by == change or by not in names:
+                errors.append(f"{label}: {by} is not another archived change")
+            elif key in gone:
+                if not done & PRESENT:
+                    errors.append(f"{label}: {by} does not bring it back")
+            elif scenario is None:
+                if not done & GONE:
+                    errors.append(f"{label}: {by} does not remove or rename it")
+            elif not any((by, capability, n) in operations for n in held):
+                errors.append(f"{label}: {by} does not change it")
+            elif any((by, capability, n, scenario) in present for n in held):
+                errors.append(f"{label}: {by} still specifies it")
+            if scenario is None and loops_back(change, capability, requirement, superseded):
+                errors.append(f"{label}: its replacements lead back to {change}")
     return errors
 
 
@@ -198,7 +275,10 @@ def test_archived_requirements_and_scenarios_are_in_the_specs():
 
 def test_removed_requirements_are_gone_from_the_specs():
     stale = stale_removals(OPENSPEC)
-    assert not stale, "Removed by an archived change but still in the specs: " + "; ".join(stale)
+    assert not stale, (
+        f"Removed by an archived change but still in the specs (delete it, or record in "
+        f"changes/archive/{LEDGER} the change that brought it back): " + "; ".join(stale)
+    )
 
 
 def test_every_superseded_entry_holds():
@@ -229,6 +309,21 @@ def delta(operation, body):
     return f"## {operation} Requirements\n\n{body}"
 
 
+def rename(old, new):
+    return (
+        "## RENAMED Requirements\n\n"
+        f"- FROM: `### Requirement: {old}`\n- TO: `### Requirement: {new}`\n"
+    )
+
+
+def superseded(change, requirement_name, by, scenario=None):
+    line = f'scenario = "{scenario}"\n' if scenario else ""
+    return (
+        f'[[superseded]]\nchange = "{change}"\ncapability = "cli/x"\n'
+        f'requirement = "{requirement_name}"\n{line}by = "{by}"\nreason = "Replaced."\n'
+    )
+
+
 @pytest.fixture
 def tree(tmp_path):
     def write(path, text):
@@ -247,70 +342,125 @@ def spec(tree, *requirement_texts):
     )
 
 
-def test_a_requirement_added_again_after_its_removal_is_demanded(tree):
-    tree.write("changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("ADDED", requirement("R")))
-    tree.write(
-        "changes/archive/2026-01-02-x/specs/cli/x/spec.md", delta("REMOVED", requirement("R"))
-    )
-    tree.write("changes/archive/2026-01-03-y/specs/cli/x/spec.md", delta("ADDED", requirement("R")))
-    tree.write(
-        f"changes/archive/{LEDGER}",
-        '[[superseded]]\nchange = "2026-01-01-w"\ncapability = "cli/x"\nrequirement = "R"\n'
-        'by = "2026-01-02-x"\nreason = "Removed."\n',
-    )
-    assert unmet(tree.root) == ["2026-01-03-y: [cli/x] R"]
-    assert ledger_errors(tree.root) == []
-    spec(tree, requirement("R"))
-    assert unmet(tree.root) == []
-    assert stale_removals(tree.root) == []
+def archive(tree, change, text):
+    tree.write(f"changes/archive/{change}/specs/cli/x/spec.md", text)
 
 
-def test_a_removed_requirement_left_in_the_specs_is_reported(tree):
-    tree.write("changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("ADDED", requirement("R")))
-    tree.write(
-        "changes/archive/2026-01-02-x/specs/cli/x/spec.md", delta("REMOVED", requirement("R"))
-    )
-    tree.write(
-        f"changes/archive/{LEDGER}",
-        '[[superseded]]\nchange = "2026-01-01-w"\ncapability = "cli/x"\nrequirement = "R"\n'
-        'by = "2026-01-02-x"\nreason = "Removed."\n',
-    )
+def record(tree, *entries):
+    tree.write(f"changes/archive/{LEDGER}", "\n".join(entries))
+
+
+def test_a_removal_holds_even_when_an_earlier_change_added_the_requirement(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R")))
+    archive(tree, "2026-01-02-x", delta("REMOVED", requirement("R")))
     spec(tree, requirement("R"))
     assert stale_removals(tree.root) == ["2026-01-02-x: [cli/x] R"]
+    spec(tree)
+    assert unmet(tree.root) == ["2026-01-01-w: [cli/x] R"]
+    record(tree, superseded("2026-01-01-w", "R", by="2026-01-02-x"))
+    assert unmet(tree.root) == []
+    assert stale_removals(tree.root) == []
+    assert ledger_errors(tree.root) == []
+
+
+def test_a_requirement_added_again_after_its_removal_needs_the_reintroduction_recorded(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R")))
+    archive(tree, "2026-01-02-x", delta("REMOVED", requirement("R")))
+    archive(tree, "2026-01-03-y", delta("ADDED", requirement("R")))
+    record(tree, superseded("2026-01-01-w", "R", by="2026-01-02-x"))
+    assert unmet(tree.root) == ["2026-01-03-y: [cli/x] R"]
+    spec(tree, requirement("R"))
+    assert unmet(tree.root) == []
+    assert stale_removals(tree.root) == ["2026-01-02-x: [cli/x] R"]
+    record(
+        tree,
+        superseded("2026-01-01-w", "R", by="2026-01-02-x"),
+        superseded("2026-01-02-x", "R", by="2026-01-03-y"),
+    )
+    assert stale_removals(tree.root) == []
+    assert ledger_errors(tree.root) == []
+
+
+def test_replacements_that_lead_back_to_their_start_are_refused(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R")))
+    archive(tree, "2026-01-02-x", delta("REMOVED", requirement("R")))
+    record(
+        tree,
+        superseded("2026-01-01-w", "R", by="2026-01-02-x"),
+        superseded("2026-01-02-x", "R", by="2026-01-01-w"),
+    )
+    assert ledger_errors(tree.root) == [
+        "superseded ('2026-01-01-w', 'cli/x', 'R', None): its replacements lead back to "
+        "2026-01-01-w",
+        "superseded ('2026-01-02-x', 'cli/x', 'R', None): its replacements lead back to "
+        "2026-01-02-x",
+    ]
+
+
+def test_a_renamed_requirement_keeps_its_scenarios_under_the_new_name(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("Old", "S")))
+    archive(
+        tree, "2026-01-02-x", rename("Old", "New") + "\n" + delta("MODIFIED", requirement("New"))
+    )
+    record(tree, superseded("2026-01-01-w", "Old", by="2026-01-02-x"))
+    spec(tree, requirement("New"))
+    assert unmet(tree.root) == ["2026-01-01-w: [cli/x] Old (as New): S"]
+    spec(tree, requirement("New", "S"))
+    assert unmet(tree.root) == []
+    spec(tree, requirement("New"))
+    record(
+        tree,
+        superseded("2026-01-01-w", "Old", by="2026-01-02-x"),
+        superseded("2026-01-01-w", "Old", by="2026-01-02-x", scenario="S"),
+    )
+    assert unmet(tree.root) == []
+    assert ledger_errors(tree.root) == []
 
 
 def test_a_renamed_scenario_is_excused_only_once_recorded(tree):
-    tree.write(
-        "changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("ADDED", requirement("R", "Old"))
-    )
-    tree.write(
-        "changes/archive/2026-01-02-x/specs/cli/x/spec.md",
-        delta("MODIFIED", requirement("R", "New")),
-    )
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R", "Old")))
+    archive(tree, "2026-01-02-x", delta("MODIFIED", requirement("R", "New")))
     spec(tree, requirement("R", "New"))
     assert unmet(tree.root) == ["2026-01-01-w: [cli/x] R: Old"]
-    tree.write(
-        f"changes/archive/{LEDGER}",
-        '[[superseded]]\nchange = "2026-01-01-w"\ncapability = "cli/x"\nrequirement = "R"\n'
-        'scenario = "Old"\nby = "2026-01-02-x"\nreason = "Renamed."\n',
-    )
+    record(tree, superseded("2026-01-01-w", "R", by="2026-01-02-x", scenario="Old"))
     assert unmet(tree.root) == []
     assert ledger_errors(tree.root) == []
 
 
-def test_an_active_change_repeating_a_scenario_does_not_excuse_its_loss(tree):
-    tree.write(
-        "changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("ADDED", requirement("R", "S"))
+def test_a_scenario_entry_must_name_a_change_that_drops_it(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R", "S")))
+    archive(tree, "2026-01-02-x", delta("MODIFIED", requirement("R", "S")))
+    record(tree, superseded("2026-01-01-w", "R", by="2026-01-02-x", scenario="S"))
+    assert ledger_errors(tree.root) == [
+        "superseded ('2026-01-01-w', 'cli/x', 'R', 'S'): 2026-01-02-x still specifies it"
+    ]
+
+
+def test_a_requirement_entry_must_name_a_change_that_removes_or_renames_it(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R", "S")))
+    archive(tree, "2026-01-02-x", delta("MODIFIED", requirement("R")))
+    archive(tree, "2026-01-03-y", delta("ADDED", requirement("Q")))
+    record(
+        tree,
+        superseded("2026-01-01-w", "R", by="2026-01-02-x"),
+        superseded("2026-01-01-w", "R", by="2026-01-03-y", scenario="S"),
     )
+    assert ledger_errors(tree.root) == [
+        "superseded ('2026-01-01-w', 'cli/x', 'R', None): "
+        "2026-01-02-x does not remove or rename it",
+        "superseded ('2026-01-01-w', 'cli/x', 'R', 'S'): 2026-01-03-y does not change it",
+    ]
+
+
+def test_an_active_change_repeating_a_scenario_does_not_excuse_its_loss(tree):
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R", "S")))
     tree.write("changes/active/specs/cli/x/spec.md", delta("MODIFIED", requirement("R", "S")))
     spec(tree, requirement("R"))
     assert unmet(tree.root) == ["2026-01-01-w: [cli/x] R: S"]
 
 
 def test_a_deferral_holds_only_while_the_active_change_carries_it(tree):
-    tree.write(
-        "changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("MODIFIED", requirement("R", "S"))
-    )
+    archive(tree, "2026-01-01-w", delta("MODIFIED", requirement("R", "S")))
     tree.write("changes/active/specs/cli/x/spec.md", delta("MODIFIED", requirement("R", "S")))
     tree.write(
         f"changes/archive/{LEDGER}",
@@ -326,22 +476,8 @@ def test_a_deferral_holds_only_while_the_active_change_carries_it(tree):
     ]
 
 
-def test_a_superseded_entry_must_name_a_change_that_touches_it(tree):
-    tree.write("changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("ADDED", requirement("R")))
-    tree.write("changes/archive/2026-01-02-x/specs/cli/x/spec.md", delta("ADDED", requirement("Q")))
-    tree.write(
-        f"changes/archive/{LEDGER}",
-        '[[superseded]]\nchange = "2026-01-01-w"\ncapability = "cli/x"\nrequirement = "R"\n'
-        'by = "2026-01-02-x"\nreason = "Wrong."\n',
-    )
-    assert ledger_errors(tree.root) == [
-        "superseded ('2026-01-01-w', 'cli/x', 'R', None): "
-        "2026-01-02-x does not modify, remove or rename it"
-    ]
-
-
 def test_a_removal_in_another_capability_excuses_nothing(tree):
-    tree.write("changes/archive/2026-01-01-w/specs/cli/x/spec.md", delta("ADDED", requirement("R")))
+    archive(tree, "2026-01-01-w", delta("ADDED", requirement("R")))
     tree.write(
         "changes/archive/2026-01-02-x/specs/cli/y/spec.md", delta("REMOVED", requirement("R"))
     )
@@ -349,8 +485,5 @@ def test_a_removal_in_another_capability_excuses_nothing(tree):
 
 
 def test_a_rename_needs_its_new_name_in_the_specs(tree):
-    tree.write(
-        "changes/archive/2026-01-01-w/specs/cli/x/spec.md",
-        "## RENAMED Requirements\n\n- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n",
-    )
+    archive(tree, "2026-01-01-w", rename("Old", "New"))
     assert unmet(tree.root) == ["2026-01-01-w: [cli/x] New"]
