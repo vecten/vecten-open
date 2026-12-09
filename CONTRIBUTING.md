@@ -96,6 +96,14 @@ To enable the supplied pre-commit hook in a fresh clone, run
 
 The root `.terraform-version` pins the exact Terraform version used by tfenv, tenv and repository CI.
 
+Renovate (`renovate.json`) opens dependency pull requests against the open release branch on
+Monday mornings, for releases at least 14 days old, and at once for a security advisory. It
+moves `uv.lock` within the declared ranges, the action pins in the workflows together with their
+copies in `versions.toml`, Playwright with its CI image, uv, and Terraform patches. The ranges
+and images `versions.toml` promises stay with `vecten dev bump-version`. An update to an action
+the publish workflow's images job runs also needs `IMAGE_JOB_ACTIONS` in
+`test_publish_workflow.py` changed by hand, which is that job's review.
+
 ## Specs
 
 The requirements the software is built to are in `.ai/openspec/specs/`, one folder per

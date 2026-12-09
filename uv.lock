@@ -3271,7 +3271,7 @@ dev = [
 [package.metadata]
 
 [package.metadata.requires-dev]
-browser = [{ name = "playwright", specifier = ">=1.56,<2" }]
+browser = [{ name = "playwright", specifier = "==1.64.1" }]
 dev = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "markdown-it-py", specifier = ">=4.2,<5" },
