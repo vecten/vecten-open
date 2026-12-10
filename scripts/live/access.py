@@ -23,7 +23,7 @@ from typing import NoReturn
 ALLOWED_EXECUTABLES = frozenset(
     {"vecten", "aws", "scw", "az", "snow", "gh", "git", "terraform", "uv"}
 )
-IDENTITIES = ("aws", "scaleway", "azure", "snowflake", "github")
+IDENTITIES = ("aws", "scaleway", "azure", "gcp", "snowflake", "github")
 GITHUB_MODES = ("sandbox", "upstream")
 # The AWS profile and the Snowflake connection the credential home defines.
 LIVECHECK = "livecheck"
@@ -42,6 +42,7 @@ PROBES = {
         # exits 0 when the sign-in fails.
         "azure": "az rest --method get"
         ' --url "https://management.azure.com/subscriptions?api-version=2022-12-01"',
+        "gcp": "gcloud projects list --format=json",
         "snowflake": f'snow sql -c {LIVECHECK} -q "select current_account()" --format json',
         "github": 'gh api /installation/repositories --paginate --jq ".repositories[].full_name"',
     }.items()
@@ -111,7 +112,7 @@ ENV_FILES = r"^{home}/(.*/)?\.env(\.[^/]+)?$"
 REGEX_SPECIAL = frozenset(".^$|?*+()[]{}")
 # What the wrapped tools write in the credential home; the rest of it, `allow.toml` and the
 # token cache above all, is the guard's own and stays unwritable.
-LIVE_WRITABLE = ("home", "home-plain", "snowflake/logs", "github/gh", "azure/cli")
+LIVE_WRITABLE = ("home", "home-plain", "snowflake/logs", "github/gh", "azure/cli", "gcp/cli")
 # Files that steer every later shell or git under the real home, and the trees of the agent's
 # own settings, hooks, plugins and memory.
 HOME_UNWRITABLE = (
@@ -489,6 +490,17 @@ def _problem(name: str, allowed: dict, value: str | list[str], github: str) -> s
         others = sorted(set(value) - {expected})
         if others:
             return f"subscription {', '.join(others)} is not the live-check subscription"
+    if name == "gcp":
+        projects = allowed.get("projects")
+        if (
+            not isinstance(projects, list)
+            or not projects
+            or not all(isinstance(project, str) and project.strip() for project in projects)
+        ):
+            return "[gcp] projects must list the live-check project IDs"
+        others = sorted(set(value) - set(projects))
+        if others:
+            return f"project {', '.join(others)} is not a live-check project"
     # Snowflake account locators are case-insensitive.
     # A list answer cannot be the one account, so it is refused rather than compared.
     if name == "snowflake" and (
@@ -625,6 +637,44 @@ def _subscriptions(out: str) -> list[str]:
     return pairs
 
 
+def _projects(out: str) -> list[str]:
+    rows = json.loads(out)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("expected projects")
+    projects = set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(project := row.get("projectId"), str):
+            raise ValueError("missing project ID")
+        projects.add(_text(project))
+    return sorted(projects)
+
+
+def _gcp_probe_env(
+    home: Path, env: dict[str, str], allowed: dict, sandbox: list[str], secrets: set[str]
+) -> dict[str, str]:
+    account = allowed.get("service_account")
+    if not isinstance(account, str) or not account.strip():
+        raise ProbeFailed("[gcp] service_account must name the live-check account")
+    gcp = env | {
+        "CLOUDSDK_CONFIG": str(home / "gcp/cli"),
+        "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+        "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
+        "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
+    }
+    accounts = _probe(
+        "gcloud", [*sandbox, "gcloud", "auth", "list", "--format=json"], gcp, json.loads, secrets
+    )
+    if not (
+        isinstance(accounts, list)
+        and len(accounts) == 1
+        and isinstance(accounts[0], dict)
+        and accounts[0].get("account") == account
+        and accounts[0].get("status") == "ACTIVE"
+    ):
+        raise ProbeFailed("gcp/cli must hold only the active live-check account")
+    return gcp
+
+
 def _snowflake_account(out: str) -> str:
     rows = json.loads(out)
     if rows and isinstance(rows[0], list):
@@ -640,6 +690,7 @@ PARSERS: dict[str, Callable[[str], str | list[str]]] = {
     "aws": _text,
     "scaleway": _organizations,
     "azure": _subscriptions,
+    "gcp": _projects,
     "snowflake": _snowflake_account,
     "github": _repositories,
 }
@@ -703,7 +754,12 @@ def _examine(
         if name in allow and name not in found:
             argv = PROBES[name]
             try:
-                found[name] = _probe(argv[0], [*sandbox, *argv], env, PARSERS[name], secrets)
+                probe_env = (
+                    _gcp_probe_env(home, env, allow[name], sandbox, secrets)
+                    if name == "gcp"
+                    else env
+                )
+                found[name] = _probe(argv[0], [*sandbox, *argv], probe_env, PARSERS[name], secrets)
             except ProbeFailed as failed:
                 found[name], reasons[name] = None, str(failed)
     return env, found, reasons
@@ -816,7 +872,7 @@ def _doctor() -> int:
     allow = _load_allow(home)
     secrets = secret_values(home)
     sandbox = _os_sandbox()
-    checks = [(name, "sandbox", name) for name in ("aws", "scaleway", "azure", "snowflake")]
+    checks = [(name, "sandbox", name) for name in IDENTITIES if name != "github"]
     checks += [("github", mode, f"github-{mode}") for mode in GITHUB_MODES]
     failed = not tools.startswith("tools ok: ")
     for name, github, title in checks:

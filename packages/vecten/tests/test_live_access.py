@@ -34,6 +34,9 @@ organization_id = "{ORG}"
 [azure]
 tenant_id = "{TENANT}"
 subscription_id = "{SUB}"
+[gcp]
+projects = ["example-pg", "example-bq"]
+service_account = "live@example-pg.iam.gserviceaccount.com"
 [snowflake]
 account = "EXAMPLE"
 [github]
@@ -44,6 +47,7 @@ ALLOW = {
     "aws": {"account_id": "111111111111"},
     "scaleway": {"organization_id": ORG},
     "azure": {"tenant_id": TENANT, "subscription_id": SUB},
+    "gcp": {"projects": ["example-pg", "example-bq"]},
     "snowflake": {"account": "EXAMPLE"},
     "github": {"sandbox_org": "example-sandbox", "upstream_repo": "vecten/vecten-open"},
 }
@@ -51,6 +55,7 @@ GOOD = {
     "aws": "111111111111",
     "scaleway": [ORG],
     "azure": [f"{TENANT}/{SUB}"],
+    "gcp": ["example-bq", "example-pg"],
     "snowflake": "EXAMPLE",
     "github": ["example-sandbox/demo-aws-postgres"],
 }
@@ -161,7 +166,8 @@ DENIED_TEXT = (
     ' (subpath "/Users/example/.config/vecten-livecheck/home-plain")'
     ' (subpath "/Users/example/.config/vecten-livecheck/snowflake/logs")'
     ' (subpath "/Users/example/.config/vecten-livecheck/github/gh")'
-    ' (subpath "/Users/example/.config/vecten-livecheck/azure/cli"))'
+    ' (subpath "/Users/example/.config/vecten-livecheck/azure/cli")'
+    ' (subpath "/Users/example/.config/vecten-livecheck/gcp/cli"))'
     '(deny file-write* (literal "/Users/example/.zshrc") (literal "/Users/example/.zprofile")'
     ' (literal "/Users/example/.zshenv") (literal "/Users/example/.bashrc")'
     ' (literal "/Users/example/.bash_profile") (literal "/Users/example/.profile")'
@@ -269,6 +275,11 @@ def fake_clis(tmp_path, **overrides):
         "aws": printing(AWS_OUTPUT),
         "scw": printing(SCW_OUTPUT),
         "az": printing(AZ_OUTPUT),
+        "gcloud": """case "$1" in
+          auth) echo '[{"account":"live@example-pg.iam.gserviceaccount.com","status":"ACTIVE"}]';;
+          projects) echo '[{"projectId":"example-pg"},{"projectId":"example-bq"}]';;
+          *) exit 2;;
+        esac""",
         "snow": printing(SNOW_OUTPUT),
         "gh": (
             'case "$GH_TOKEN" in\n'
@@ -1139,6 +1150,7 @@ def test_doctor_reports_every_identity_and_fails_on_one(tmp_path):
         "aws ok",
         f"scaleway FAIL: organization {other} is not the live-check organization",
         "azure ok",
+        "gcp ok",
         "snowflake ok",
         "github-sandbox ok",
         "github-upstream ok",
@@ -1169,6 +1181,7 @@ def test_doctor_fails_an_identity_missing_from_allow_toml(tmp_path):
         "aws ok",
         "scaleway FAIL: not configured in allow.toml",
         "azure ok",
+        "gcp ok",
         "snowflake ok",
         "github-sandbox ok",
         "github-upstream ok",
@@ -1278,7 +1291,16 @@ def test_on_macos_probes_and_command_run_inside_the_os_sandbox(tmp_path):
     )
     calls = invocations(record)
     assert all(call[:2] == ["-p", profile] for call in calls)
-    assert [call[2] for call in calls] == ["aws", "scw", "az", "snow", "gh", "vecten"]
+    assert [call[2] for call in calls] == [
+        "aws",
+        "scw",
+        "az",
+        "gcloud",
+        "gcloud",
+        "snow",
+        "gh",
+        "vecten",
+    ]
     assert calls[-1][2:] == ["vecten", "status"]
 
 
@@ -2768,3 +2790,67 @@ def test_a_credential_in_history_is_named_under_every_path_it_had(tmp_path):
         f"first.tf  (credential value; in a commit: {REWRITE})",
         f"second.tf  (credential value; in a commit: {REWRITE})",
     ]
+
+
+def test_gcp_checks_every_project_and_removes_duplicates():
+    driver = mod()
+    projects = driver.PARSERS["gcp"](
+        '[{"projectId":"outside"},{"projectId":"example-bq"},{"projectId":"outside"}]'
+    )
+    assert projects == ["example-bq", "outside"]
+    assert driver.violations(ALLOW, {**GOOD, "gcp": projects}, "sandbox") == [
+        "gcp: project outside is not a live-check project"
+    ]
+
+
+@pytest.mark.parametrize("output", ["[]", "{}", "[{}]", '[{"projectId":null}]'])
+def test_unreadable_gcp_projects_fail_the_probe(output):
+    with pytest.raises(ValueError):
+        mod().PARSERS["gcp"](output)
+
+
+@pytest.mark.parametrize(
+    "accounts",
+    [
+        [{"account": "other@example.net", "status": "ACTIVE"}],
+        [{"account": "live@example-pg.iam.gserviceaccount.com", "status": ""}],
+        [
+            {"account": "live@example-pg.iam.gserviceaccount.com", "status": "ACTIVE"},
+            {"account": "other@example.net", "status": ""},
+        ],
+    ],
+)
+def test_gcp_doctor_checks_the_dedicated_login_before_listing_projects(tmp_path, accounts):
+    root = home(tmp_path)
+    marker = tmp_path / "listed"
+    fake_clis(
+        tmp_path,
+        gcloud=f"""
+        [ "$CLOUDSDK_CONFIG" = "{root}/gcp/cli" ] || exit 1
+        case "$1" in
+          auth) echo '{json.dumps(accounts)}';;
+          projects) touch "{marker}";;
+        esac
+    """,
+    )
+    result = access(tmp_path, "doctor")
+    assert result.returncode == 1
+    assert "gcp FAIL: gcp/cli must hold only the active live-check account" in result.stdout
+    assert not marker.exists()
+
+
+def test_gcp_project_outside_the_allowlist_blocks_execution(tmp_path):
+    home(tmp_path)
+    marker = tmp_path / "started"
+    fake_clis(
+        tmp_path,
+        gcloud="""case "$1" in
+        auth) echo '[{"account":"live@example-pg.iam.gserviceaccount.com","status":"ACTIVE"}]';;
+        projects) echo '[{"projectId":"other"}]';;
+    esac""",
+        vecten=f'touch "{marker}"',
+    )
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 3
+    assert "gcp: project other is not a live-check project" in result.stderr
+    assert not marker.exists()
