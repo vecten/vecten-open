@@ -40,7 +40,8 @@ writes its audit row under the parent's request chain. Its visibility is `["app"
 
 A client that does not support the extension would show an app-only tool to the model. The
 server therefore lists `answer_card_query` only in sessions whose client declared the
-extension at initialize, and only while `mcp_apps` is on.
+extension, and only while `mcp_apps` is on. The server decides per request, from the
+capabilities that request declares (see "Capabilities in stateless mode").
 
 ### Wrong-answer reports use the existing tool
 

@@ -57,7 +57,9 @@ every authenticated principal who can call a tool that points at it (`query_metr
 `answer_card_query` SHALL accept a `query_metrics` request plus `parent_receipt`, and SHALL
 compile and run it exactly as `query_metrics` does: same identity, row cap, timeout, deny
 policy, refusals and receipt. Its `_meta.ui.visibility` SHALL be `["app"]`. The server SHALL
-list it only in sessions whose client declared `io.modelcontextprotocol/ui` at initialize.
+list it, and answer a call to it, only while `mcp_apps` is on and only for a request whose
+client declares `io.modelcontextprotocol/ui`; to any other request it is a tool that is not
+available.
 
 #### Scenario: Change of grain
 

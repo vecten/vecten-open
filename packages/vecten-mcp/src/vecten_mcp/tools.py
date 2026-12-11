@@ -194,13 +194,16 @@ async def answer_card_query(
     """Re-query an answer from its panel: a query_metrics request and the answer's receipt."""
 
     def parent_problem():
-        runtime, caller, _ = request()
-        if runtime.tool_service.owned_answer(caller, parent_receipt) is None:
+        runtime, caller, call = request()
+        parent = runtime.tool_service.owned_answer(caller, parent_receipt)
+        if parent is None:
             return rejected(
                 "parent_receipt does not name an answer you received that the audit still keeps "
                 "(invalid_parent_receipt).",
                 "invalid_parent_receipt",
             )
+        # The answer and every change made from its panel read as one request in the audit.
+        call.row["request_chain_id"] = parent.get("request_chain_id") or parent_receipt
         return None
 
     refused = await offload(parent_problem)

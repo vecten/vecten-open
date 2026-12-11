@@ -160,3 +160,44 @@ def describe_receipt(builtins):
     result = call(builtins, "describe", {})
     builtins.runtime.audit.flush()
     return result["_meta"]["vecten/receipt"]["id"]
+
+
+def chain_of(builtins, result):
+    return audit_row(builtins, result)["request_chain_id"]
+
+
+def test_card_queries_join_their_answers_request_chain(builtins, warehouse):
+    apps(builtins, True)
+    answer = call(builtins, "query_metrics", {"metrics": ["revenue"]})
+    builtins.runtime.audit.flush()
+    regrouped = call(
+        builtins,
+        "answer_card_query",
+        {
+            "parent_receipt": answer["_meta"]["vecten/receipt"]["id"],
+            "metrics": ["revenue"],
+            "dimensions": ["orders.email"],
+        },
+    )
+    builtins.runtime.audit.flush()
+    regrained = call(
+        builtins,
+        "answer_card_query",
+        {"parent_receipt": regrouped["_meta"]["vecten/receipt"]["id"], "metrics": ["revenue"]},
+    )
+    chain = chain_of(builtins, answer)
+    assert chain_of(builtins, regrouped) == chain_of(builtins, regrained) == chain
+    assert regrained["_meta"]["vecten/request_chain_id"] == chain
+
+
+def test_a_refused_card_query_keeps_its_own_chain(builtins, warehouse):
+    apps(builtins, True)
+    result = call(
+        builtins,
+        "answer_card_query",
+        {
+            "parent_receipt": saved_receipt(builtins, principal="someone-else"),
+            "metrics": ["revenue"],
+        },
+    )
+    assert chain_of(builtins, result) == result["_meta"]["vecten/receipt"]["id"]
