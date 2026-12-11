@@ -23,6 +23,9 @@ from vecten_mcp.runtime import Runtime
 from vecten_mcp.state import StateStore
 from vecten_mcp.transport import current_request
 
+# How long a wait may take on a loaded machine before the test counts it stuck.
+PATIENCE_SECONDS = 30
+
 
 def helper(module):
     spec = importlib.util.spec_from_file_location(
@@ -494,12 +497,14 @@ def test_redaction_does_not_hold_http_response_and_sink_gets_only_redacted_rows(
     entered, release = threading.Event(), threading.Event()
     original = module.redact_row
 
-    def slow_redaction(*args, **kwargs):
+    def blocked_redaction(*args, **kwargs):
         entered.set()
-        release.wait(5)
+        # Held until the test releases it, so a response that waited for redaction would never
+        # arrive; the generous waits below bound only a stuck test, never the property.
+        release.wait(PATIENCE_SECONDS * 2)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(module, "redact_row", slow_redaction)
+    monkeypatch.setattr(module, "redact_row", blocked_redaction)
     audited.runtime.access.set_denied("default", ["customers.email"])
     delivered = []
     audited.runtime.audit.sink = delivered.append
@@ -508,9 +513,12 @@ def test_redaction_does_not_hold_http_response_and_sink_gets_only_redacted_rows(
             invoke, audited, "sql-exec", {"sql": "SELECT email FROM customers WHERE email='secret'"}
         )
         try:
-            first = future.result(timeout=1)
-            assert entered.wait(1)
-            second = pool.submit(invoke, audited, "echo", {"value": "hello"}).result(timeout=1)
+            first = future.result(timeout=PATIENCE_SECONDS)
+            assert entered.wait(PATIENCE_SECONDS)
+            assert not release.is_set()
+            second = pool.submit(invoke, audited, "echo", {"value": "hello"}).result(
+                timeout=PATIENCE_SECONDS
+            )
             assert first["_meta"]["vecten/receipt"]["id"] != second["_meta"]["vecten/receipt"]["id"]
             assert delivered == []
         finally:
