@@ -123,6 +123,18 @@ problem with a status and evidence, distinct from an individual report: reports 
 implicit signals fold into gaps, and the reporter hears the outcome on their next session. The
 [feedback loop](feedback-loop.md) page says which activity creates a gap and how one is resolved.
 
+## Re-query from an answer panel
+
+`answer_card_query` is the tool an answer panel calls when a person changes an answer's
+grouping, grain or filter. It takes the `query_metrics` arguments plus `parent_receipt`, the
+receipt of the answer being changed, and runs exactly as `query_metrics` does, with a new
+receipt. It refuses with `invalid_parent_receipt`, before any warehouse connection, unless
+`parent_receipt` is an answer (`query_metrics` or `answer_card_query`) of the caller's own that
+the audit still keeps; admins get no exemption. It is listed, as app-only
+(`_meta.ui.visibility: ["app"]`), only while the `mcp_apps` setting is on and only to a client
+whose request declares the `io.modelcontextprotocol/ui` extension; any other call is answered
+as a tool that is not available.
+
 ## Verify a receipt
 
 Call `verify_receipt` with `{"receipt_id":"<id from a query response>"}`. People and services

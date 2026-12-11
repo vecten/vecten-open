@@ -22,6 +22,8 @@ NO_ORIGINS_CSP = {
 }
 PANEL_FILES: Mapping[str, str] = {ANSWER_CARD_URI: "assets/panels/answer-card.html"}
 TOOL_PANELS: Mapping[str, str] = {"query_metrics": ANSWER_CARD_URI, "sql-exec": ANSWER_CARD_URI}
+# Tools only a panel calls; a client that cannot render panels would show them to the model.
+APP_ONLY_TOOLS = frozenset({"answer_card_query"})
 
 
 def apps_enabled(state) -> bool:
@@ -87,10 +89,14 @@ def visible_panels(allowed_tools: Mapping[str, object]) -> frozenset[str]:
 
 
 def with_panel(tool: Tool) -> Tool:
-    """The tool as listed, pointing at its panel when it has one."""
-    uri = TOOL_PANELS.get(tool.name)
-    if uri is None:
+    """The tool as listed: pointing at its panel, and app-only when only panels call it."""
+    ui: dict[str, object] = {}
+    if tool.name in TOOL_PANELS:
+        ui["resourceUri"] = TOOL_PANELS[tool.name]
+    if tool.name in APP_ONLY_TOOLS:
+        ui["visibility"] = ["app"]
+    if not ui:
         return tool
     meta = dict(tool.meta or {})
-    meta["ui"] = {**meta.get("ui", {}), "resourceUri": uri}
+    meta["ui"] = {**meta.get("ui", {}), **ui}
     return tool.model_copy(update={"meta": meta})

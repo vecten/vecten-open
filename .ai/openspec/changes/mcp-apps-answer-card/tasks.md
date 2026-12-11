@@ -12,7 +12,7 @@ Each task starts with a failing test.
 - [x] 1.2 `mcp_apps` setting: default, range check, access event
 - [x] 1.3 Structured content on `query_metrics` and `sql-exec`, with text content byte-identical to `mcp_apps` off
 - [x] 1.4 Resource registry: `ui://vecten/answer-card` from the wheel, CSP metadata, group filtering, listed only while `mcp_apps` is on, startup check that every declared URI resolves
-- [ ] 1.5 `answer_card_query`: parent receipt ownership check, same compile path as `query_metrics`, `["app"]` visibility, listed only while `mcp_apps` is on and for clients whose request declares the extension
+- [x] 1.5 `answer_card_query`: parent receipt ownership check, same compile path as `query_metrics`, `["app"]` visibility, listed only while `mcp_apps` is on and for clients whose request declares the extension
 - [ ] 1.6 Audit: card queries inherit the parent's request chain id
 
 ## 2. Answer card

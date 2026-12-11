@@ -76,6 +76,7 @@ def test_all_twelve_groups_land(extension):
         "search",
         "sql-exec",
         "query_metrics",
+        "answer_card_query",
         "report_feedback",
         "verify_receipt",
     }

@@ -176,6 +176,40 @@ async def query_metrics(
 
 
 query_metrics_tool = {"handler": query_metrics, "groups": ["*"]}
+
+
+async def answer_card_query(
+    parent_receipt: str,
+    metrics: list[str],
+    dimensions: list[str] | None = None,
+    time: dict | None = None,
+    filters: list[dict] | None = None,
+    order_by: Annotated[
+        list[dict] | None,
+        Field(description='Each item is {"field": <metric or dimension>, "dir": "asc" or "desc"}'),
+    ] = None,
+    limit: int | None = None,
+    question: str = "",
+):
+    """Re-query an answer from its panel: a query_metrics request and the answer's receipt."""
+
+    def parent_problem():
+        runtime, caller, _ = request()
+        if runtime.tool_service.owned_answer(caller, parent_receipt) is None:
+            return rejected(
+                "parent_receipt does not name an answer you received that the audit still keeps "
+                "(invalid_parent_receipt).",
+                "invalid_parent_receipt",
+            )
+        return None
+
+    refused = await offload(parent_problem)
+    if refused is not None:
+        return refused
+    return await query_metrics(metrics, dimensions, time, filters, order_by, limit, question)
+
+
+answer_card_query_tool = {"handler": answer_card_query, "groups": ["*"]}
 # The only tools an app principal may call, by name and by handler, so that no tool another
 # package registers is reached by an app: each of these reads through the app's scope.
 APP_HANDLERS = {

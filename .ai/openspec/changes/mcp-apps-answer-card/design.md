@@ -112,6 +112,11 @@ otherwise forbids; that exception is part of what the spike decides.
   them; on an older protocol it is `None`. A client that declares nothing on the request gets
   the text answer and no app-only tool, which is the fallback the hosts table already promises.
 
+- **A parent not yet in the audit.** Audit rows are written from a queue, so for a few
+  milliseconds after an answer returns, its row may not be stored. A card query in that window
+  is refused with `invalid_parent_receipt` and can be retried; it never runs unchecked. People
+  act on a card seconds after it renders, so the window does not arise in use.
+
 ## Open questions
 
 - The Claude Code route (see above), decided by task 0.1.

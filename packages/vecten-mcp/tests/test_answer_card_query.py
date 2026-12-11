@@ -1,0 +1,162 @@
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from vecten_mcp.audit import receipt
+
+
+def helper(module, name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(module + ".py"))
+    assert spec is not None and spec.loader is not None
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+service_fixture = helper("test_tool_service", "card_service_fixture")
+builtins = service_fixture.builtins
+saved_receipt = service_fixture.saved_receipt
+rpc = helper("test_mcp_transport", "card_transport_fixture").rpc
+
+UI_CLIENT = {
+    "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}
+}
+ROWS = {"columns": ["revenue"], "rows": [[42]], "row_count": 1}
+
+
+@pytest.fixture
+def warehouse(builtins):
+    """A fake warehouse that answers every statement and records that it was reached."""
+    executed = []
+
+    def execute(caller, sql, parameters, stamp):
+        executed.append(sql)
+        return {**ROWS, "receipt": dict(stamp)}
+
+    builtins.runtime.queries = SimpleNamespace(
+        kind="postgres", execute=execute, setting=lambda name, default, maximum: default
+    )
+    return executed
+
+
+def apps(builtins, on):
+    builtins.runtime.state.put("settings", "mcp_apps", {"value": on})
+
+
+def call(builtins, name, arguments, capabilities=UI_CLIENT):
+    return rpc(
+        builtins.http,
+        builtins.token,
+        "tools/call",
+        {"name": name, "arguments": arguments},
+        capabilities,
+    ).json()["result"]
+
+
+def listed(builtins, capabilities=UI_CLIENT):
+    tools = rpc(builtins.http, builtins.token, "tools/list", {}, capabilities).json()["result"]
+    return {tool["name"]: tool for tool in tools["tools"]}
+
+
+def audit_row(builtins, result):
+    builtins.runtime.audit.flush()
+    return builtins.runtime.audit.find(result["_meta"]["vecten/receipt"]["id"])
+
+
+@pytest.mark.parametrize(("on", "capabilities"), [(False, UI_CLIENT), (True, None), (False, None)])
+def test_it_is_neither_listed_nor_callable_unless_apps_are_on_for_an_app_client(
+    builtins, warehouse, on, capabilities
+):
+    apps(builtins, on)
+    parent = saved_receipt(builtins)
+    assert "answer_card_query" not in listed(builtins, capabilities)
+    result = call(
+        builtins,
+        "answer_card_query",
+        {"parent_receipt": parent, "metrics": ["revenue"]},
+        capabilities,
+    )
+    assert result["isError"] and "not available" in result["content"][0]["text"]
+    assert warehouse == []
+
+
+def test_an_app_client_sees_it_as_app_only(builtins, warehouse):
+    apps(builtins, True)
+    tool = listed(builtins)["answer_card_query"]
+    assert tool["_meta"]["ui"]["visibility"] == ["app"]
+    assert {"parent_receipt", "metrics"} <= set(tool["inputSchema"]["required"])
+
+
+def test_it_answers_exactly_as_query_metrics_with_a_new_receipt(builtins, warehouse):
+    apps(builtins, True)
+    parent = saved_receipt(builtins)
+    request = {"metrics": ["revenue"], "dimensions": ["orders.email"]}
+    direct = call(builtins, "query_metrics", request)
+    card = call(builtins, "answer_card_query", {"parent_receipt": parent, **request})
+    assert not card.get("isError"), card
+    direct_body = json.loads(direct["content"][0]["text"])
+    card_body = json.loads(card["content"][0]["text"])
+    assert card_body["receipt"]["id"] not in {parent, direct_body["receipt"]["id"]}
+    strip = {"receipt"}
+    assert {k: v for k, v in card_body.items() if k not in strip} == {
+        k: v for k, v in direct_body.items() if k not in strip
+    }
+    assert warehouse[0] == warehouse[1]
+    assert card["structuredContent"] == card_body
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        "foreign",
+        "unknown",
+        "expired",
+        "not-an-answer",
+        "malformed",
+    ],
+)
+def test_a_parent_that_is_not_the_callers_own_answer_is_refused_before_the_warehouse(
+    builtins, warehouse, parent
+):
+    apps(builtins, True)
+    identifier = {
+        "foreign": lambda: saved_receipt(builtins, principal="someone-else"),
+        "unknown": lambda: receipt(None)["id"],
+        "expired": lambda: saved_receipt(builtins, now=1),
+        "not-an-answer": lambda: describe_receipt(builtins),
+        "malformed": lambda: "not-a-receipt",
+    }[parent]()
+    result = call(
+        builtins, "answer_card_query", {"parent_receipt": identifier, "metrics": ["revenue"]}
+    )
+    assert result["isError"]
+    assert "invalid_parent_receipt" in result["content"][0]["text"]
+    assert warehouse == []
+    row = audit_row(builtins, result)
+    assert row["resolution"] == "refused"
+    assert row["refusal_reason"] == "invalid_parent_receipt"
+
+
+def test_an_earlier_card_query_is_a_valid_parent(builtins, warehouse):
+    apps(builtins, True)
+    first = call(
+        builtins,
+        "answer_card_query",
+        {"parent_receipt": saved_receipt(builtins), "metrics": ["revenue"]},
+    )
+    builtins.runtime.audit.flush()
+    second = call(
+        builtins,
+        "answer_card_query",
+        {"parent_receipt": first["_meta"]["vecten/receipt"]["id"], "metrics": ["revenue"]},
+    )
+    assert not second.get("isError"), second
+
+
+def describe_receipt(builtins):
+    result = call(builtins, "describe", {})
+    builtins.runtime.audit.flush()
+    return result["_meta"]["vecten/receipt"]["id"]

@@ -15,10 +15,11 @@ from mcp.server.mcpserver.exceptions import (
     UnexpectedToolError,
 )
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ClientCapabilities, TextContent
 
 from vecten_mcp import __version__
 from vecten_mcp.answer_panels import (
+    APP_ONLY_TOOLS,
     STRUCTURED_TOOLS,
     TOOL_PANELS,
     apps_enabled,
@@ -37,6 +38,9 @@ from vecten_mcp.runtime import Runtime
 
 current_request: ContextVar[tuple[Runtime, Resolved] | None] = ContextVar(
     "vecten_request", default=None
+)
+listing_capabilities: ContextVar[ClientCapabilities | None] = ContextVar(
+    "vecten_listing_capabilities", default=None
 )
 logger = logging.getLogger(__name__)
 
@@ -93,11 +97,13 @@ class AuthorizedMCP(MCPServer):
             raise ValueError("authentication required")
         return self.runtime.oauth.resolve(access.token)
 
-    def allowed_tools(self, resolved):
+    def allowed_tools(self, resolved, *, app_client=False):
         allowed = self.runtime.extensions.tools_for(
             resolved.groups,
             admin=is_admin(resolved),
         )
+        if not app_client:
+            allowed = {name: h for name, h in allowed.items() if name not in APP_ONLY_TOOLS}
         apps = getattr(self.runtime, "apps", None)
         if apps is not None and apps.scope(resolved.principal["id"]) is not None:
             from vecten_mcp.tools import APP_HANDLERS
@@ -109,11 +115,27 @@ class AuthorizedMCP(MCPServer):
             }
         return allowed
 
+    async def _handle_list_tools(self, ctx, params):
+        # The SDK drops the request context before list_tools; which tools are listed
+        # depends on the capabilities this request declares (mcp>=2.3,<2.4).
+        token = listing_capabilities.set(ctx.session.client_capabilities)
+        try:
+            return await super()._handle_list_tools(ctx, params)
+        finally:
+            listing_capabilities.reset(token)
+
+    async def app_client(self, capabilities):
+        return declares_ui(capabilities) and await asyncio.to_thread(
+            apps_enabled, self.runtime.state
+        )
+
     async def list_tools(self):
         resolved = self.resolved()
-        allowed = self.allowed_tools(resolved)
+        apps_on = await asyncio.to_thread(apps_enabled, self.runtime.state)
+        app_client = apps_on and declares_ui(listing_capabilities.get())
+        allowed = self.allowed_tools(resolved, app_client=app_client)
         tools = [tool for tool in await super().list_tools() if tool.name in allowed]
-        if await asyncio.to_thread(apps_enabled, self.runtime.state):
+        if apps_on:
             return [with_panel(tool) for tool in tools]
         return tools
 
@@ -133,18 +155,15 @@ class AuthorizedMCP(MCPServer):
         return await super().read_resource(uri, context)
 
     async def call_tool(self, name, arguments, context=None):
-        result = await self.answer(name, arguments, context)
         capabilities = context.client_capabilities if context is not None else None
-        if (
-            name in STRUCTURED_TOOLS
-            and isinstance(result, CallToolResult)
-            and declares_ui(capabilities)
-            and await asyncio.to_thread(apps_enabled, self.runtime.state)
-        ):
-            return with_structured_body(result)
+        app_client = await self.app_client(capabilities)
+        result = await self.answer(name, arguments, context, app_client=app_client)
+        if name in STRUCTURED_TOOLS | APP_ONLY_TOOLS and app_client:
+            if isinstance(result, CallToolResult):
+                return with_structured_body(result)
         return result
 
-    async def answer(self, name, arguments, context):
+    async def answer(self, name, arguments, context, *, app_client):
         resolved = self.resolved()
         call = AuditCall(self.runtime, resolved, name, arguments) if self.runtime.audit else None
         token = current_request.set((self.runtime, resolved))
@@ -153,7 +172,7 @@ class AuthorizedMCP(MCPServer):
         try:
             if call:
                 call.prepare(await asyncio.to_thread(call.policy, self.runtime))
-            if name not in self.allowed_tools(resolved):
+            if name not in self.allowed_tools(resolved, app_client=app_client):
                 if call:
                     call.refuse("tool_not_available")
                 result = CallToolResult(
