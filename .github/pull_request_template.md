@@ -14,4 +14,4 @@
 
 ## Changelog
 
-<!-- The line you added under [Unreleased], or "not user-visible". -->
+<!-- The fragment you added under changes/ (see changes/README.md), or "not user-visible". -->
