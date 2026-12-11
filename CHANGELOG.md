@@ -5,6 +5,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Fixed
+
+- On the laptop stack, MCP clients reach the server at `https://mcp.localhost:8443/mcp`: NGINX
+  now forwards the host with its port, which the server's host check requires, where every MCP
+  request was refused with 421 after sign-in ([#290](https://github.com/vecten/vecten-open/issues/290)).
+
 ## [0.2.1] - 2026-12-09
 
 ### Added

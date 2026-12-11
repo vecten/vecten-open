@@ -82,7 +82,9 @@ def _tls(host: str, mode: str) -> str:
 
 
 MCP_PROXY = (
-    _upstream("http://mcp-server:8001") + PROXY_HEADERS + "        proxy_set_header Host $host;\n"
+    _upstream("http://mcp-server:8001")
+    + PROXY_HEADERS
+    + "        proxy_set_header Host $http_host;\n"
     "        proxy_set_header Connection '';\n        proxy_buffering off;\n"
     "        proxy_cache off;\n"
     "        proxy_read_timeout 86400s;\n"
