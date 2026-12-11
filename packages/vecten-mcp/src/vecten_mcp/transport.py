@@ -9,15 +9,24 @@ from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.server.mcpserver.exceptions import (
+    ResourceNotFoundError,
+    ToolError,
+    UnexpectedToolError,
+)
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 
 from vecten_mcp import __version__
 from vecten_mcp.answer_panels import (
     STRUCTURED_TOOLS,
+    TOOL_PANELS,
     apps_enabled,
+    check_declared_panels,
     declares_ui,
+    panel_resources,
+    visible_panels,
+    with_panel,
     with_structured_body,
 )
 from vecten_mcp.audit_call import AuditCall, current_audit
@@ -74,6 +83,9 @@ class AuthorizedMCP(MCPServer):
                 description=metadata.description,
                 annotations=metadata.annotations,
             )
+        check_declared_panels(TOOL_PANELS)
+        for resource in panel_resources():
+            self.add_resource(resource)
 
     def resolved(self):
         access = get_access_token()
@@ -100,7 +112,25 @@ class AuthorizedMCP(MCPServer):
     async def list_tools(self):
         resolved = self.resolved()
         allowed = self.allowed_tools(resolved)
-        return [tool for tool in await super().list_tools() if tool.name in allowed]
+        tools = [tool for tool in await super().list_tools() if tool.name in allowed]
+        if await asyncio.to_thread(apps_enabled, self.runtime.state):
+            return [with_panel(tool) for tool in tools]
+        return tools
+
+    async def panels_for_caller(self):
+        if not await asyncio.to_thread(apps_enabled, self.runtime.state):
+            return frozenset()
+        return visible_panels(self.allowed_tools(self.resolved()))
+
+    async def list_resources(self):
+        visible = await self.panels_for_caller()
+        return [r for r in await super().list_resources() if str(r.uri) in visible]
+
+    async def read_resource(self, uri, context=None):
+        # A panel the caller may not see reads exactly like one that does not exist.
+        if str(uri) not in await self.panels_for_caller():
+            raise ResourceNotFoundError(f"Unknown resource: {uri}")
+        return await super().read_resource(uri, context)
 
     async def call_tool(self, name, arguments, context=None):
         result = await self.answer(name, arguments, context)

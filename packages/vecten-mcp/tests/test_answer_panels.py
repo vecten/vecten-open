@@ -1,7 +1,13 @@
 import pytest
 from mcp.types import CallToolResult, ClientCapabilities, ImageContent, TextContent
 
-from vecten_mcp.answer_panels import declares_ui, with_structured_body
+from vecten_mcp.answer_panels import (
+    TOOL_PANELS,
+    check_declared_panels,
+    declares_ui,
+    shipped_panel,
+    with_structured_body,
+)
 
 
 def text(body, *, is_error=False):
@@ -45,3 +51,21 @@ def test_plain_error_text_becomes_an_error_body():
 )
 def test_only_a_declared_ui_extension_counts(capabilities, expected):
     assert declares_ui(capabilities) is expected
+
+
+def test_startup_refuses_a_tool_whose_panel_is_not_shipped():
+    with pytest.raises(RuntimeError, match=r"query_metrics.*ui://vecten/missing"):
+        check_declared_panels({"query_metrics": "ui://vecten/missing"})
+
+
+def test_every_declared_panel_is_shipped():
+    check_declared_panels(TOOL_PANELS)
+
+
+def test_the_answer_card_loads_nothing_from_any_origin():
+    import re
+
+    html = shipped_panel("ui://vecten/answer-card")
+    assert html.lstrip().lower().startswith("<!doctype html>")
+    assert not re.search(r"\b(src|href|action|srcset|poster)\s*=", html, re.I)
+    assert not re.search(r"https?:|//[a-z0-9]|@import|url\(", html, re.I)

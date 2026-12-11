@@ -99,6 +99,8 @@ def rpc(http, token, method, params=None, capabilities=None):
     headers["mcp-method"] = method
     if params and "name" in params:
         headers["mcp-name"] = params["name"]
+    elif params and "uri" in params:
+        headers["mcp-name"] = params["uri"]
     if token:
         headers["Authorization"] = "Bearer " + token
     return http.post(

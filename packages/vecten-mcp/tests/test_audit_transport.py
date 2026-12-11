@@ -609,3 +609,58 @@ def test_a_failed_query_tool_carries_its_error_text_as_structured_content(audite
     assert before["isError"] and after["isError"]
     assert after["content"] == before["content"]
     assert after["structuredContent"] == {"error": before["content"][0]["text"]}
+
+
+ANSWER_CARD = "ui://vecten/answer-card"
+
+
+def listing(audited, method, params=None):
+    return rpc(audited.http, audited.tokens[0], method, params or {}, UI_CLIENT).json()
+
+
+def ui_resources(audited):
+    resources = listing(audited, "resources/list")["result"]["resources"]
+    return [r for r in resources if r["uri"].startswith("ui://")]
+
+
+def panel_of(audited):
+    tools = listing(audited, "tools/list")["result"]["tools"]
+    return {t["name"]: (t.get("_meta") or {}).get("ui", {}).get("resourceUri") for t in tools}
+
+
+def test_with_apps_off_no_tool_points_at_a_panel_and_no_panel_is_served(audited):
+    apps(audited, False)
+    assert ui_resources(audited) == []
+    assert set(panel_of(audited).values()) == {None}
+    assert "error" in listing(audited, "resources/read", {"uri": ANSWER_CARD})
+
+
+def test_with_apps_on_the_query_tools_point_at_the_served_answer_card(audited):
+    from importlib.resources import files
+
+    apps(audited, True)
+    [card] = ui_resources(audited)
+    assert card["uri"] == ANSWER_CARD
+    assert card["mimeType"] == "text/html;profile=mcp-app"
+    csp = card["_meta"]["ui"]["csp"]
+    assert csp == {
+        "connectDomains": [],
+        "resourceDomains": [],
+        "frameDomains": [],
+        "baseUriDomains": [],
+    }
+    [content] = listing(audited, "resources/read", {"uri": ANSWER_CARD})["result"]["contents"]
+    shipped = files("vecten_mcp").joinpath("assets/panels/answer-card.html").read_text()
+    assert content["text"] == shipped
+    assert content["mimeType"] == "text/html;profile=mcp-app"
+    panels = panel_of(audited)
+    assert panels["query_metrics"] == panels["sql-exec"] == ANSWER_CARD
+    assert {name for name, uri in panels.items() if uri} == {"query_metrics", "sql-exec"}
+
+
+def test_a_principal_who_can_call_neither_query_tool_gets_no_answer_card(audited):
+    apps(audited, True)
+    for name in ("query_metrics", "sql-exec"):
+        audited.runtime.extensions.tools[name]["groups"] = ["finance"]
+    assert ui_resources(audited) == []
+    assert "error" in listing(audited, "resources/read", {"uri": ANSWER_CARD})

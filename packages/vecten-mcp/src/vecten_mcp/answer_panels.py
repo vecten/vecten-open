@@ -1,13 +1,27 @@
 """Answer panels (MCP Apps): when a tool call gets them, and the structured body they read."""
 
 import json
+from collections.abc import Mapping
+from importlib.resources import files
 
-from mcp.types import CallToolResult, ClientCapabilities, TextContent
+from mcp.server.mcpserver.resources import TextResource
+from mcp.types import CallToolResult, ClientCapabilities, TextContent, Tool
 
 from vecten_mcp.admin_service import SETTINGS
 
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 STRUCTURED_TOOLS = frozenset({"query_metrics", "sql-exec"})
+PANEL_MIME_TYPE = "text/html;profile=mcp-app"
+ANSWER_CARD_URI = "ui://vecten/answer-card"
+# The panel is one self-contained document: it may reach no origin at all.
+NO_ORIGINS_CSP = {
+    "connectDomains": [],
+    "resourceDomains": [],
+    "frameDomains": [],
+    "baseUriDomains": [],
+}
+PANEL_FILES: Mapping[str, str] = {ANSWER_CARD_URI: "assets/panels/answer-card.html"}
+TOOL_PANELS: Mapping[str, str] = {"query_metrics": ANSWER_CARD_URI, "sql-exec": ANSWER_CARD_URI}
 
 
 def apps_enabled(state) -> bool:
@@ -39,3 +53,44 @@ def with_structured_body(result: CallToolResult) -> CallToolResult:
             return result
         body = {"error": text}
     return result.model_copy(update={"structured_content": body})
+
+
+def shipped_panel(uri: str) -> str:
+    """The panel document shipped in the wheel for a `ui://` URI."""
+    return files("vecten_mcp").joinpath(PANEL_FILES[uri]).read_text(encoding="utf-8")
+
+
+def check_declared_panels(tool_panels: Mapping[str, str]) -> None:
+    """Refuse to start when a tool points at a panel the wheel does not ship."""
+    for tool, uri in tool_panels.items():
+        if uri not in PANEL_FILES or not files("vecten_mcp").joinpath(PANEL_FILES[uri]).is_file():
+            raise RuntimeError(f"tool {tool} declares panel {uri}, which is not shipped")
+
+
+def panel_resources() -> list[TextResource]:
+    """Every shipped panel as a resource, with the content security policy the host enforces."""
+    return [
+        TextResource(
+            uri=uri,
+            name=uri.removeprefix("ui://"),
+            mime_type=PANEL_MIME_TYPE,
+            meta={"ui": {"csp": NO_ORIGINS_CSP}},
+            text=shipped_panel(uri),
+        )
+        for uri in PANEL_FILES
+    ]
+
+
+def visible_panels(allowed_tools: Mapping[str, object]) -> frozenset[str]:
+    """The panel URIs a principal may list and read: those of the tools it may call."""
+    return frozenset(uri for tool, uri in TOOL_PANELS.items() if tool in allowed_tools)
+
+
+def with_panel(tool: Tool) -> Tool:
+    """The tool as listed, pointing at its panel when it has one."""
+    uri = TOOL_PANELS.get(tool.name)
+    if uri is None:
+        return tool
+    meta = dict(tool.meta or {})
+    meta["ui"] = {**meta.get("ui", {}), "resourceUri": uri}
+    return tool.model_copy(update={"meta": meta})

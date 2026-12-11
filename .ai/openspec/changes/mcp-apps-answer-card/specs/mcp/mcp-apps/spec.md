@@ -38,8 +38,9 @@ and errors. The text content SHALL be unchanged, so the model reads the same row
 The server SHALL serve `ui://vecten/answer-card` with MIME type `text/html;profile=mcp-app`
 from a file shipped in the `vecten-mcp` wheel. The resource SHALL declare a content security
 policy with no connect, resource, frame or base-URI domains, and the document SHALL load
-nothing from any origin. The resource SHALL be listed and readable by every authenticated
-principal who can call `query_metrics`.
+nothing from any origin. While `mcp_apps` is on, the resource SHALL be listed and readable by
+every authenticated principal who can call a tool that points at it (`query_metrics` or
+`sql-exec`), and by no one else: to anyone else it reads as an unknown resource.
 
 #### Scenario: Reading the resource
 
