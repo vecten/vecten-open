@@ -33,6 +33,7 @@ ROOT_FILES = {
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
     "scripts/check_tools.py",
+    "scripts/base_check.py",
     "scripts/comment_lint.py",
     "scripts/preflight.py",
 }

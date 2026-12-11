@@ -21,7 +21,7 @@ BROWSERS =
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync lint types format comments wheels versions test e2e terraform browser images plugin preflight hooks
+.PHONY: help setup sync base lint types format comments wheels versions test e2e terraform browser images plugin preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -34,6 +34,9 @@ setup: ## One-time setup: packages, the pre-commit hook, a tool check (BROWSERS=
 
 sync: ## Install every package and the dev group from the lock
 	uv sync --locked --all-packages
+
+base: ## Fail when the branch lacks commits of its base: BASE=<commit>, or the remote's open release branch
+	uv run --no-project python scripts/base_check.py $(if $(BASE),--base '$(BASE)')
 
 lint: ## Ruff lint and format check of the working tree
 	uv run ruff check .
@@ -99,5 +102,5 @@ hooks: ## Enable the repository's pre-commit hook, unless this clone already run
 	  echo "pre-commit hook enabled (core.hooksPath=.githooks)"; \
 	fi
 
-preflight: ## CI's lint and unit jobs, before a push (BASE=<commit> sets the comment lint's base, as in a fork)
+preflight: ## CI's lint and unit jobs, before a push (BASE=<commit> sets the base for the base check and comment lint, as in a fork)
 	@MAKE='$(PREFLIGHT_MAKE)' uv run --no-project python scripts/preflight.py --log-dir '$(PREFLIGHT_LOGS)'
