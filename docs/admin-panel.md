@@ -151,6 +151,7 @@ turned on.
 | `row_cap` | 1000 | 1–10000 | Rows a query tool returns at most |
 | `statement_timeout_seconds` | 30 | 1–3600 | Seconds a warehouse statement may run |
 | `reconcile_drift` | revoke (report on a state an earlier release created) | revoke, report | What reconciliation does with a read grant a managed role holds and the state does not: revoke it, or only list it in access health |
+| `mcp_apps` | off | on, off | Offer answer panels (MCP Apps) to clients that declare support; others keep the text answer |
 
 ## Restricting who reaches the panel
 

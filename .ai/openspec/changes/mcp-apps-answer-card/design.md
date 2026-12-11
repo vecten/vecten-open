@@ -103,9 +103,14 @@ otherwise forbids; that exception is part of what the spike decides.
   see no change. The spike comes first so this change does not ship value only to Claude
   chat users.
 - **Spec maturity.** The extension's spec and SDK are pinned to one version.
-- **SDK support.** Whether `mcp>=2.3,<2.4` already passes `_meta` on tools and resources and
-  `structuredContent` on results is checked first (task 1.1). If it does not, the change waits for an SDK
-  release rather than patching the SDK.
+- **SDK support.** Checked (task 1.1): `mcp` 2.3.0 takes `meta` on `add_tool` and on resources,
+  a `mime_type` on resources, `structured_content` on results and `extensions` in the client's
+  capabilities. No SDK change is needed.
+- **Capabilities in stateless mode.** The server runs streamable HTTP with `stateless_http=True`,
+  so it keeps nothing from `initialize`. On protocol `2026-07-28` and later every request
+  declares the client's capabilities in its envelope, and `session.client_capabilities` reads
+  them; on an older protocol it is `None`. A client that declares nothing on the request gets
+  the text answer and no app-only tool, which is the fallback the hosts table already promises.
 
 ## Open questions
 
