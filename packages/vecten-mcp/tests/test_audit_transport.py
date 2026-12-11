@@ -123,12 +123,13 @@ def audited(tmp_path):
         yield SimpleNamespace(http=http, runtime=runtime, tokens=tokens)
 
 
-def invoke(audited, name="echo", arguments=None, token=0):
+def invoke(audited, name="echo", arguments=None, token=0, capabilities=None):
     return rpc(
         audited.http,
         audited.tokens[token],
         "tools/call",
         {"name": name, "arguments": arguments or {}},
+        capabilities,
     ).json()["result"]
 
 
@@ -551,3 +552,60 @@ def test_a_tool_asking_for_input_keeps_its_request_and_leaves_notices_undelivere
     result = invoke(audited, "ask")
     assert result["resultType"] == "input_required" and not result.get("isError"), result
     assert delivered == []
+
+
+UI_CLIENT = {
+    "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}
+}
+
+
+def apps(audited, on):
+    audited.runtime.state.put("settings", "mcp_apps", {"value": on})
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [("query_metrics", {"question": "net revenue"}), ("sql-exec", {"sql": "SELECT 1"})],
+)
+def test_query_tools_add_their_body_as_structured_content_for_an_app_client(
+    audited, name, arguments
+):
+    apps(audited, False)
+    before = invoke(audited, name, arguments, capabilities=UI_CLIENT)
+    apps(audited, True)
+    after = invoke(audited, name, arguments, capabilities=UI_CLIENT)
+    assert "structuredContent" not in before
+    assert after["content"] == before["content"]
+    assert after["structuredContent"] == json.loads(after["content"][0]["text"])
+
+
+@pytest.mark.parametrize(
+    ("on", "capabilities"),
+    [(False, UI_CLIENT), (True, None), (True, {"extensions": {"io.example/other": {}}})],
+)
+def test_no_structured_content_unless_apps_are_on_and_the_request_declares_them(
+    audited, on, capabilities
+):
+    apps(audited, on)
+    result = invoke(audited, "query_metrics", {"question": "q"}, capabilities=capabilities)
+    assert "structuredContent" not in result
+
+
+def test_other_tools_keep_their_result_when_apps_are_on(audited):
+    apps(audited, True)
+    result = invoke(audited, "echo", {"value": "hello"}, capabilities=UI_CLIENT)
+    assert "structuredContent" not in result
+
+
+def test_a_failed_query_tool_carries_its_error_text_as_structured_content(audited):
+    def broken(*args, **kwargs):
+        raise RuntimeError("warehouse down")
+
+    audited.runtime.queries = SimpleNamespace(execute=broken, kind="postgres")
+    apps(audited, False)
+    before = invoke(audited, "sql-exec", {"sql": "SELECT 1"}, capabilities=UI_CLIENT)
+    apps(audited, True)
+    after = invoke(audited, "sql-exec", {"sql": "SELECT 1"}, capabilities=UI_CLIENT)
+    assert before["isError"] and after["isError"]
+    assert after["content"] == before["content"]
+    assert after["structuredContent"] == {"error": before["content"][0]["text"]}

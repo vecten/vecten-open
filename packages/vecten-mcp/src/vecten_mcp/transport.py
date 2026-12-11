@@ -14,6 +14,12 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 
 from vecten_mcp import __version__
+from vecten_mcp.answer_panels import (
+    STRUCTURED_TOOLS,
+    apps_enabled,
+    declares_ui,
+    with_structured_body,
+)
 from vecten_mcp.audit_call import AuditCall, current_audit
 from vecten_mcp.auth.service import Resolved, is_admin
 from vecten_mcp.extensions import tool_metadata
@@ -97,6 +103,18 @@ class AuthorizedMCP(MCPServer):
         return [tool for tool in await super().list_tools() if tool.name in allowed]
 
     async def call_tool(self, name, arguments, context=None):
+        result = await self.answer(name, arguments, context)
+        capabilities = context.client_capabilities if context is not None else None
+        if (
+            name in STRUCTURED_TOOLS
+            and isinstance(result, CallToolResult)
+            and declares_ui(capabilities)
+            and await asyncio.to_thread(apps_enabled, self.runtime.state)
+        ):
+            return with_structured_body(result)
+        return result
+
+    async def answer(self, name, arguments, context):
         resolved = self.resolved()
         call = AuditCall(self.runtime, resolved, name, arguments) if self.runtime.audit else None
         token = current_request.set((self.runtime, resolved))

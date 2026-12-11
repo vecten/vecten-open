@@ -91,7 +91,7 @@ def client():
         yield http, oauth, svc, token, calls
 
 
-def rpc(http, token, method, params=None):
+def rpc(http, token, method, params=None, capabilities=None):
     headers = {
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
@@ -112,7 +112,7 @@ def rpc(http, token, method, params=None):
                 **(params or {}),
                 "_meta": {
                     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientCapabilities": capabilities or {},
                 },
             },
         },
