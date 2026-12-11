@@ -91,7 +91,7 @@ jobs:
           enable-cache: true
       - run: uv python install 3.14
       - run: uv sync --locked --all-packages --group browser
-      - run: uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q
+      - run: uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten-mcp/tests/test_answer_card_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q
 
   render-matrix:
     runs-on: ubuntu-24.04

@@ -1,0 +1,213 @@
+"""The answer card in a real browser, framed by a fake MCP Apps host."""
+
+import copy
+import json
+from importlib.resources import files
+
+import pytest
+
+pytestmark = pytest.mark.browser
+
+CARD = files("vecten_mcp").joinpath("assets/panels/answer-card.html").read_text(encoding="utf-8")
+
+# Plays the host side of the MCP Apps handshake and records what the card sends.
+HOST = """<!DOCTYPE html><html><body><iframe id="card" style="width:900px;height:900px"></iframe>
+<script>
+  window.sent = [];
+  const frame = document.getElementById("card");
+  window.addEventListener("message", (event) => {
+    if (event.source !== frame.contentWindow) return;
+    const message = event.data;
+    window.sent.push(message);
+    if (message.method === "ui/initialize") {
+      frame.contentWindow.postMessage({
+        jsonrpc: "2.0", id: message.id,
+        result: {
+          protocolVersion: message.params.protocolVersion,
+          hostInfo: {name: "fake-host", version: "0"},
+          hostCapabilities: {},
+          hostContext: {theme: "light"},
+        },
+      }, "*");
+    }
+  });
+  window.deliver = (result) => frame.contentWindow.postMessage(
+    {jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result}, "*");
+</script></body></html>"""
+
+RECEIPT = {"id": "01JF3Q8M2ZK4ABCDEFGHJKMNPQ", "issued_at": 1796000000.0, "model": "local:abc123"}
+MONTHS = ["2026-10-01", "2026-11-01", "2026-12-01"]
+COUNTRIES = ["DE", "FR", "NL", "PL"]
+SQL = 'SELECT country AS "country", order_month AS "order_month", SUM(...)'
+ANSWER = {
+    "resolution": "compiled",
+    "datasets": ["sales_order"],
+    "definitions": {
+        "source": "warehouse.marts.sales_order",
+        "fields": {"sales_order.country": {"expression": "country"}},
+        "metrics": {
+            "net_revenue": {
+                "expression": "SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END)",
+                "verified": None,
+            }
+        },
+    },
+    "operations": {
+        "net_revenue": {
+            "additivity": "additive",
+            "rows_may": ["filter", "sort", "sum_across_dimensions"],
+        }
+    },
+    "columns": ["country", "order_month", "net_revenue"],
+    "rows": [
+        [country, month, f"{1000 + i * 10 + j}.50"]
+        for i, country in enumerate(COUNTRIES)
+        for j, month in enumerate(MONTHS)
+    ],
+    "sql": SQL,
+    "sql_template": SQL + "\nLIMIT 1000",
+    "receipt": RECEIPT,
+}
+
+
+def result(body, *, is_error=False):
+    return {
+        "content": [{"type": "text", "text": json.dumps(body, indent=2)}],
+        "structuredContent": body,
+        "isError": is_error,
+        "_meta": {"vecten/receipt": body.get("receipt", RECEIPT)},
+    }
+
+
+@pytest.fixture(params=["chromium", "webkit"])
+def browser(request):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = getattr(playwright, request.param).launch()
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+@pytest.fixture
+def host(browser):
+    page = browser.new_page()
+    page.set_content(HOST)
+    page.evaluate("html => { document.getElementById('card').srcdoc = html; }", CARD)
+    page.wait_for_function(
+        "window.sent.some(m => m.method === 'ui/notifications/initialized')", timeout=5000
+    )
+    yield page
+    page.close()
+
+
+def show(host, body, **kwargs):
+    host.evaluate("result => window.deliver(result)", result(body, **kwargs))
+    card = host.frame_locator("#card")
+    card.locator("[data-state]").first.wait_for(timeout=5000)
+    return card
+
+
+def test_the_card_completes_the_host_handshake_before_anything_else(host):
+    methods = [m.get("method") for m in host.evaluate("window.sent")]
+    assert methods[0] == "ui/initialize"
+    assert methods.index("ui/notifications/initialized") > 0
+
+
+def test_a_compiled_answer_shows_its_table_receipt_definitions_and_closed_sql(host):
+    card = show(host, ANSWER)
+    assert card.locator("[data-state]").get_attribute("data-state") == "answer"
+    assert card.locator("table thead th").all_inner_texts() == ANSWER["columns"]
+    assert card.locator("table tbody tr").count() == len(ANSWER["rows"])
+    assert card.locator("table tbody tr").first.locator("td").all_inner_texts() == [
+        "DE",
+        "2026-10-01",
+        "1000.50",
+    ]
+    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    definitions = card.locator("#definitions").inner_text()
+    assert "net_revenue" in definitions and "status = 'paid'" in definitions
+    assert "not verified" in definitions
+    sql = card.locator("details#sql")
+    assert sql.get_attribute("open") is None
+    assert "SELECT country" in sql.locator("pre").text_content()
+
+
+def test_a_time_dimension_draws_one_line_per_series(host):
+    card = show(host, ANSWER)
+    chart = card.locator("#chart svg[data-kind='line']")
+    assert chart.count() == 1
+    assert chart.locator("path[data-series]").count() == len(COUNTRIES)
+    assert (
+        sorted(
+            chart.locator("path[data-series]").evaluate_all("ps => ps.map(p => p.dataset.series)")
+        )
+        == COUNTRIES
+    )
+
+
+def test_a_single_category_dimension_draws_one_bar_per_row(host):
+    body = copy.deepcopy(ANSWER)
+    body["columns"] = ["country", "net_revenue"]
+    body["rows"] = [[c, f"{100 * (i + 1)}.00"] for i, c in enumerate(COUNTRIES)]
+    card = show(host, body)
+    chart = card.locator("#chart svg[data-kind='bar']")
+    assert chart.locator("rect[data-row]").count() == len(COUNTRIES)
+
+
+def test_the_chart_shows_no_value_the_server_did_not_return(host):
+    card = show(host, ANSWER)
+    shown = card.locator("#chart svg text").all_inner_texts()
+    served = {str(cell) for row in ANSWER["rows"] for cell in row}
+    numbers = [t for t in shown if t and t[0].isdigit() and t not in MONTHS]
+    assert all(t in served for t in numbers), numbers
+
+
+@pytest.mark.parametrize(("returned", "noticed"), [(3, True), (2, False)])
+def test_hitting_the_row_limit_says_so(host, returned, noticed):
+    body = copy.deepcopy(ANSWER)
+    body["rows"] = body["rows"][:returned]
+    body["sql_template"] = body["sql_template"].replace("LIMIT 1000", "LIMIT 3")
+    card = show(host, body)
+    notice = card.locator("#limit")
+    assert (notice.count() == 1) is noticed
+    if noticed:
+        assert "3 rows" in notice.inner_text()
+
+
+def test_a_refusal_shows_its_reason_and_context_and_no_figures(host):
+    refusal = {
+        "resolution": "refused",
+        "reason": "unknown_field",
+        "context": {"field": "sales_order.nope"},
+        "skeleton": "SELECT /* complete the calculation */ * FROM warehouse.marts.sales_order",
+        "sql": None,
+        "receipt": RECEIPT,
+    }
+    card = show(host, refusal)
+    assert card.locator("[data-state]").get_attribute("data-state") == "refused"
+    text = card.locator("#refusal").inner_text()
+    assert "unknown_field" in text and "sales_order.nope" in text
+    assert card.locator("table").count() == 0 and card.locator("#chart svg").count() == 0
+    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+
+
+def test_an_error_shows_the_servers_text(host):
+    card = show(host, {"error": "Tool execution failed"}, is_error=True)
+    assert card.locator("[data-state]").get_attribute("data-state") == "error"
+    assert card.locator("#error").inner_text() == "Tool execution failed"
+
+
+def test_markup_in_a_value_is_shown_as_text_and_never_runs(host):
+    body = copy.deepcopy(ANSWER)
+    hostile = '<img src=x onerror="window.parent.pwned=1">'
+    body["rows"][0][0] = hostile
+    body["columns"][0] = "<b>country</b>"
+    card = show(host, body)
+    assert card.locator("table tbody tr").first.locator("td").first.inner_text() == hostile
+    assert card.locator("table thead th").first.inner_text() == "<b>country</b>"
+    assert card.locator("img").count() == 0 and card.locator("b").count() == 0
+    host.wait_for_timeout(200)
+    assert host.evaluate("window.pwned") is None

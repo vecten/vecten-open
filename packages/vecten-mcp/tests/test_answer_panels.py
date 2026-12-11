@@ -67,5 +67,7 @@ def test_the_answer_card_loads_nothing_from_any_origin():
 
     html = shipped_panel("ui://vecten/answer-card")
     assert html.lstrip().lower().startswith("<!doctype html>")
+    # SVG's namespace name is an identifier the browser never fetches.
+    html = html.replace('"http://www.w3.org/2000/svg"', '""')
     assert not re.search(r"\b(src|href|action|srcset|poster)\s*=", html, re.I)
     assert not re.search(r"https?:|//[a-z0-9]|@import|url\(", html, re.I)

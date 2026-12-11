@@ -5,11 +5,365 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vecten answer</title>
 <style>
-  :root { color-scheme: light dark; font: 14px/1.4 system-ui, sans-serif; }
-  body { margin: 0; padding: 12px; }
+  :root {
+    --ink: #10233c; --muted: #5b6b80; --line: #dfe4ea; --panel: #ffffff; --soft: #f4f6f9;
+    --accent: #f9aa0b; --warn-bg: #fff4dc; --warn-ink: #6b4a00; --bad-bg: #fde8e8; --bad-ink: #8a1c1c;
+    --series-0: #2f6fb3; --series-1: #d9822b; --series-2: #2e9e6e; --series-3: #8e5ac7;
+    --series-4: #c2477a; --series-5: #5f7f8f;
+    color-scheme: light;
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --ink: #e8edf3; --muted: #9aa8ba; --line: #2b3a4f; --panel: #10233c; --soft: #17304f;
+    --warn-bg: #3d3110; --warn-ink: #ffd98a; --bad-bg: #4a1d1d; --bad-ink: #ffb4b4;
+    --series-0: #6ea8e6; --series-1: #f0a560; --series-2: #5cc99a; --series-3: #b48ce6;
+    --series-4: #e07aa5; --series-5: #9bb4c0;
+    color-scheme: dark;
+  }
+  body { margin: 0; background: var(--panel); color: var(--ink); }
+  main { padding: 12px 14px 14px; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .logo { height: 14px; width: auto; color: var(--ink); }
+  .badge { font-size: 12px; color: var(--muted); }
+  .muted { color: var(--muted); }
+  .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .problem { background: var(--bad-bg); color: var(--bad-ink); border-radius: 6px; padding: 10px 12px; }
+  .problem dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
+  .problem dt { font-weight: 600; }
+  .problem dd { margin: 0; }
+  #chart svg { width: 100%; height: auto; display: block; margin: 4px 0 10px; }
+  #chart .axis { stroke: var(--line); }
+  #chart text { fill: var(--muted); font-size: 11px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
+  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { background: var(--soft); font-weight: 600; position: sticky; top: 0; }
+  td.number, th.number { text-align: right; }
+  tbody tr:last-child td { border-bottom: 0; }
+  section { margin-top: 12px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
+  #definitions dl { margin: 0; }
+  #definitions dt { font-weight: 600; }
+  #definitions dd { margin: 0 0 6px; }
+  code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0 0; }
+  details summary { cursor: pointer; color: var(--muted); }
+  footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  footer code { color: var(--ink); }
 </style>
 </head>
 <body>
-<main id="card" aria-live="polite">Loading the answer…</main>
+<main id="card" aria-live="polite">
+  <header><svg class="logo" aria-hidden="true" viewBox="0 0 1710 320" fill="currentColor"><path d="M156.48 88.6391V129.839L0 7.03906V115.519L82.48 180.239L0 223.199V319.999L156.48 238.319V197.199L312.96 319.999V211.519L230.56 146.799L312.96 103.759V7.03906L156.48 88.6391Z"/><path d="M496.959 267.599L425.359 59.3594H477.199L527.839 208.719H536.079L586.319 59.3594H638.559L566.559 267.599H497.039H496.959Z"/><path d="M757.041 271.759C737.281 271.759 719.361 267.119 703.121 257.759C686.961 248.399 674.241 235.519 665.041 219.119C655.841 202.639 651.281 184.159 651.281 163.599C651.281 143.039 655.841 124.479 665.041 108.079C674.241 91.5994 686.881 78.7194 703.121 69.3594C719.281 59.9994 737.281 55.3594 757.041 55.3594C776.801 55.3594 793.281 59.9194 808.881 68.9594C824.481 77.9994 836.801 90.3994 845.681 106.159C854.561 121.919 859.041 139.439 859.041 158.639C859.041 163.279 858.801 167.599 858.401 171.599C858.001 175.599 857.521 178.399 856.961 180.079H701.041C702.161 189.679 705.281 198.319 710.481 205.999C715.681 213.679 722.321 219.599 730.401 223.679C738.481 227.759 747.361 229.839 756.961 229.839C767.361 229.839 776.481 227.679 784.321 223.279C792.161 218.879 798.081 213.519 802.241 207.199H853.281C849.681 217.919 843.761 228.159 835.361 237.839C826.961 247.599 816.241 255.679 803.041 262.079C789.841 268.559 774.481 271.759 756.961 271.759H757.041ZM809.681 146.239C808.561 136.879 805.681 128.479 801.041 120.959C796.401 113.439 790.241 107.439 782.721 103.039C775.201 98.6394 766.561 96.4794 756.961 96.4794C746.801 96.4794 737.761 98.6394 729.841 103.039C721.921 107.439 715.441 113.359 710.481 120.959C705.521 128.479 702.401 136.959 701.041 146.239H809.681Z"/><path d="M995.28 271.759C975.52 271.759 957.599 267.119 941.359 257.759C925.199 248.399 912.48 235.519 903.28 219.119C894.08 202.639 889.52 184.159 889.52 163.599C889.52 143.039 894.08 124.479 903.28 108.079C912.48 91.6794 925.119 78.7194 941.359 69.3594C957.519 59.9994 975.52 55.3594 995.28 55.3594C1013.68 55.3594 1029.76 59.0394 1043.6 66.4794C1057.44 73.9194 1068.64 83.5994 1077.12 95.6794C1085.6 107.759 1091.28 120.959 1094 135.199H1043.84C1040.56 125.359 1034.88 117.279 1026.8 111.119C1018.72 104.959 1008.24 101.839 995.28 101.839C985.12 101.839 975.76 104.399 967.28 109.439C958.8 114.559 952.08 121.759 947.12 131.279C942.16 140.719 939.68 151.519 939.68 163.599C939.68 175.679 942.16 186.399 947.12 195.919C952.08 205.359 958.8 212.719 967.28 217.919C975.76 223.119 985.12 225.759 995.28 225.759C1008.16 225.759 1018.64 222.559 1026.8 216.079C1034.88 209.679 1040.56 201.199 1043.84 190.799H1094C1091.28 205.359 1085.6 218.799 1077.12 231.119C1068.64 243.439 1057.44 253.359 1043.6 260.719C1029.76 268.159 1013.6 271.839 995.28 271.839V271.759Z"/><path d="M1198.16 267.6C1181.44 267.6 1168.56 263.36 1159.68 254.88C1150.8 246.4 1146.32 234.48 1146.32 219.12V106.4H1113.36V59.52H1146.32V26L1196.08 0V59.36H1243.44V106.24H1196.08V208.72C1196.08 213.36 1197.2 216.8 1199.36 219.04C1201.52 221.2 1204.96 222.32 1209.68 222.32H1243.44V267.6H1198.16Z"/><path d="M1374.72 271.759C1354.96 271.759 1337.04 267.119 1320.8 257.759C1304.64 248.399 1291.92 235.519 1282.72 219.119C1273.52 202.639 1268.96 184.159 1268.96 163.599C1268.96 143.039 1273.52 124.479 1282.72 108.079C1291.92 91.6794 1304.56 78.7194 1320.8 69.3594C1336.96 59.9994 1354.96 55.3594 1374.72 55.3594C1394.48 55.3594 1410.96 59.9194 1426.56 68.9594C1442.16 77.9994 1454.48 90.3994 1463.36 106.159C1472.24 121.919 1476.72 139.439 1476.72 158.639C1476.72 163.279 1476.48 167.599 1476.08 171.599C1475.68 175.599 1475.2 178.399 1474.64 180.079H1318.72C1319.84 189.679 1322.96 198.319 1328.16 205.999C1333.36 213.679 1340 219.599 1348.08 223.679C1356.16 227.759 1365.04 229.839 1374.64 229.839C1385.04 229.839 1394.16 227.679 1402 223.279C1409.84 218.879 1415.76 213.519 1419.92 207.199H1470.96C1467.36 217.919 1461.44 228.159 1453.04 237.839C1444.64 247.599 1433.92 255.679 1420.72 262.079C1407.52 268.559 1392.16 271.759 1374.64 271.759H1374.72ZM1427.36 146.239C1426.24 136.879 1423.36 128.479 1418.72 120.959C1414.08 113.439 1407.92 107.439 1400.4 103.039C1392.88 98.6394 1384.24 96.4794 1374.64 96.4794C1364.48 96.4794 1355.44 98.6394 1347.52 103.039C1339.6 107.439 1333.12 113.359 1328.16 120.959C1323.2 128.479 1320.08 136.959 1318.72 146.239H1427.36Z"/><path d="M1518.32 267.603V59.3631H1561.52L1565.6 79.5231H1567.68C1572.64 73.2031 1580.32 67.6031 1590.72 62.6431C1601.12 57.6831 1613.36 55.2031 1627.36 55.2031C1643.28 55.2031 1657.44 58.8031 1669.92 66.0831C1682.4 73.3631 1692.16 83.6031 1699.12 96.9631C1706.16 110.243 1709.6 125.443 1709.6 142.403V267.523H1659.84V149.043C1659.84 140.003 1657.92 132.003 1654.08 124.963C1650.24 118.003 1644.88 112.483 1638 108.483C1631.12 104.483 1623.44 102.483 1614.96 102.483C1605.92 102.483 1597.84 104.563 1590.72 108.643C1583.6 112.723 1578 118.323 1574.08 125.283C1570.16 132.243 1568.08 140.163 1568.08 148.963V267.443H1518.32V267.603Z"/></svg><span class="badge">Answer</span></header>
+  <div id="body"><p class="muted">Waiting for the answer…</p></div>
+</main>
+<script>
+"use strict";
+(() => {
+  const PROTOCOL_VERSION = "2026-01-26";
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+  const ROW_LIMIT = /\bLIMIT\s+(\d+)\s*;?\s*$/i;
+  const SERIES_COLOURS = 6;
+  const CHART = { width: 640, height: 240, left: 64, right: 12, top: 10, bottom: 28 };
+
+  // --- JSON-RPC with the host over postMessage -----------------------------------------
+  let nextId = 1;
+  const pending = new Map();
+  const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const notify = (method, params) => send({ method, params });
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    send({ id, method, params });
+  });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.id !== undefined && pending.has(message.id) && !message.method) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) reject(message.error); else resolve(message.result);
+      return;
+    }
+    if (message.method === "ui/notifications/tool-result") render(message.params || {});
+    if (message.method === "ui/notifications/host-context-changed") applyContext(message.params);
+  });
+
+  function applyContext(context) {
+    if (context && (context.theme === "dark" || context.theme === "light")) {
+      document.documentElement.dataset.theme = context.theme;
+    }
+  }
+
+  function reportSize() {
+    notify("ui/notifications/size-changed", {
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight,
+    });
+  }
+
+  // --- DOM helpers: every server value enters the page as a text node -------------------
+  function el(tag, attributes, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, value);
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(child instanceof Node ? child : String(child));
+    }
+    return node;
+  }
+
+  function svgEl(tag, attributes) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, String(value));
+    return node;
+  }
+
+  function svgText(x, y, text, anchor) {
+    const node = svgEl("text", { x, y, "text-anchor": anchor || "start" });
+    node.textContent = String(text);
+    return node;
+  }
+
+  const display = (value) => (value === null || value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value));
+  const numeric = (value) => value !== null && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value));
+
+  // --- Reading the tool result --------------------------------------------------------
+  function bodyOf(result) {
+    if (result.structuredContent && typeof result.structuredContent === "object") return result.structuredContent;
+    const first = (result.content || [])[0];
+    if (first && first.type === "text") {
+      try {
+        const parsed = JSON.parse(first.text);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      } catch (_) { /* plain text: shown as an error below */ }
+      return { error: first.text };
+    }
+    return { error: "The answer had no content the card can show." };
+  }
+
+  function render(result) {
+    const body = bodyOf(result);
+    const target = document.getElementById("body");
+    let view;
+    if (typeof body.error === "string" || (result.isError && body.resolution !== "refused")) view = errorView(body);
+    else if (body.resolution === "refused") view = refusalView(body);
+    else view = answerView(body);
+    target.replaceChildren(view);
+    reportSize();
+  }
+
+  function errorView(body) {
+    return el("div", { "data-state": "error" },
+      el("div", { class: "problem", id: "error" }, display(body.error || "The query failed.")));
+  }
+
+  function refusalView(body) {
+    const details = el("dl");
+    details.append(el("dt", {}, "Reason"), el("dd", {}, display(body.reason)));
+    for (const [key, value] of Object.entries(body.context || {})) {
+      details.append(el("dt", {}, key), el("dd", {}, display(value)));
+    }
+    const view = el("div", { "data-state": "refused" },
+      el("div", { class: "problem", id: "refusal" },
+        "The semantic model cannot answer this exactly, so no figures are shown.", details));
+    if (body.skeleton) view.append(sqlSection(body.skeleton, "SQL starting point"));
+    view.append(receiptFooter(body.receipt));
+    return view;
+  }
+
+  function answerView(body) {
+    const columns = (body.columns || []).map(display);
+    const rows = body.rows || [];
+    const view = el("div", { "data-state": "answer" });
+    const limit = rowLimit(body.sql_template, rows.length);
+    if (limit !== null) {
+      view.append(el("p", { class: "notice", id: "limit" },
+        `Showing the first ${limit} rows: the query was limited to ${limit} rows. Ask for a coarser grain or a filter to see the rest.`));
+    }
+    const measures = measureColumns(body, columns, rows);
+    view.append(el("div", { id: "chart" }, chartFor(columns, rows, measures)));
+    view.append(tableView(columns, rows, measures));
+    if (body.definitions && body.definitions.metrics) view.append(definitionsView(body.definitions));
+    if (body.sql) view.append(sqlSection(body.sql, "SQL"));
+    view.append(receiptFooter(body.receipt));
+    return view;
+  }
+
+  function rowLimit(template, count) {
+    const match = typeof template === "string" ? template.trim().match(ROW_LIMIT) : null;
+    if (!match) return null;
+    const limit = Number(match[1]);
+    return count === limit ? limit : null;
+  }
+
+  function measureColumns(body, columns, rows) {
+    const metrics = Object.keys(body.operations || {});
+    if (metrics.length) return new Set(columns.filter((column) => metrics.includes(column)));
+    return new Set(columns.filter((_, index) => rows.length && rows.every((row) => numeric(row[index]))));
+  }
+
+  function tableView(columns, rows, measures) {
+    const head = el("tr");
+    columns.forEach((column) => head.append(el("th", measures.has(column) ? { class: "number" } : {}, column)));
+    const tbody = el("tbody");
+    for (const row of rows) {
+      const line = el("tr");
+      row.forEach((cell, index) => line.append(el("td", measures.has(columns[index]) ? { class: "number" } : {}, display(cell))));
+      tbody.append(line);
+    }
+    return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), tbody));
+  }
+
+  function definitionsView(definitions) {
+    const list = el("dl");
+    for (const [name, metric] of Object.entries(definitions.metrics)) {
+      list.append(el("dt", {}, name));
+      list.append(el("dd", {}, el("code", {}, display(metric.expression)), " · ",
+        metric.verified ? "verified" : "not verified"));
+    }
+    const section = el("section", { id: "definitions" }, el("h2", {}, "Definitions"), list);
+    if (definitions.source) section.append(el("p", { class: "muted" }, "From ", el("code", {}, display(definitions.source))));
+    return section;
+  }
+
+  function sqlSection(sql, label) {
+    return el("section", {}, el("details", { id: "sql" }, el("summary", {}, label), el("pre", {}, display(sql))));
+  }
+
+  function receiptFooter(receipt) {
+    const footer = el("footer", { id: "receipt" });
+    if (receipt && receipt.id) {
+      footer.append("Receipt ", el("code", {}, display(receipt.id)));
+      if (receipt.model) footer.append(" · model ", el("code", {}, display(receipt.model)));
+    } else {
+      footer.append("No receipt was returned.");
+    }
+    return footer;
+  }
+
+  // --- Charts: positions are scaled, but every printed figure is a served value ----------
+  function chartFor(columns, rows, measures) {
+    const measureIndex = columns.findIndex((column) => measures.has(column));
+    if (measureIndex < 0 || !rows.length) return null;
+    const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
+    const timeIndex = dimensions.find((index) => rows.every((row) => typeof row[index] === "string" && ISO_DATE.test(row[index])));
+    return timeIndex === undefined
+      ? barChart(columns, rows, measureIndex, dimensions)
+      : lineChart(columns, rows, measureIndex, timeIndex, dimensions.filter((index) => index !== timeIndex));
+  }
+
+  function valueScale(values) {
+    const numbers = values.map(Number);
+    const low = Math.min(0, ...numbers);
+    const high = Math.max(0, ...numbers);
+    const span = high - low || 1;
+    const top = CHART.top, bottom = CHART.height - CHART.bottom;
+    return { y: (value) => bottom - ((Number(value) - low) / span) * (bottom - top), zero: bottom - ((0 - low) / span) * (bottom - top) };
+  }
+
+  function extremes(rows, measureIndex) {
+    let lowest = null, highest = null;
+    for (const row of rows) {
+      const value = row[measureIndex];
+      if (lowest === null || Number(value) < Number(lowest)) lowest = value;
+      if (highest === null || Number(value) > Number(highest)) highest = value;
+    }
+    return { lowest, highest };
+  }
+
+  function frame(kind, columns, measureIndex) {
+    const svg = svgEl("svg", { viewBox: `0 0 ${CHART.width} ${CHART.height}`, role: "img", "data-kind": kind });
+    const title = svgEl("title");
+    title.textContent = `${display(columns[measureIndex])} (${kind} chart)`;
+    svg.append(title);
+    svg.append(svgEl("line", { class: "axis", x1: CHART.left, x2: CHART.width - CHART.right, y1: CHART.height - CHART.bottom, y2: CHART.height - CHART.bottom }));
+    return svg;
+  }
+
+  function labelExtremes(svg, rows, measureIndex, scale) {
+    const { lowest, highest } = extremes(rows, measureIndex);
+    svg.append(svgText(CHART.left - 6, scale.y(highest) + 4, display(highest), "end"));
+    if (Number(lowest) !== Number(highest)) svg.append(svgText(CHART.left - 6, scale.y(lowest) + 4, display(lowest), "end"));
+  }
+
+  function lineChart(columns, rows, measureIndex, timeIndex, seriesIndexes) {
+    const svg = frame("line", columns, measureIndex);
+    const times = [...new Set(rows.map((row) => row[timeIndex]))].sort();
+    const scale = valueScale(rows.map((row) => row[measureIndex]));
+    const plot = CHART.width - CHART.left - CHART.right;
+    const x = (time) => CHART.left + (times.length === 1 ? plot / 2 : (times.indexOf(time) / (times.length - 1)) * plot);
+    const series = new Map();
+    for (const row of rows) {
+      const name = seriesIndexes.length ? seriesIndexes.map((index) => display(row[index])).join(" · ") : display(columns[measureIndex]);
+      if (!series.has(name)) series.set(name, []);
+      series.get(name).push(row);
+    }
+    const legend = el("div", { class: "legend" });
+    let colour = 0;
+    for (const [name, points] of series) {
+      points.sort((a, b) => (a[timeIndex] < b[timeIndex] ? -1 : 1));
+      const d = points.map((row, i) => `${i ? "L" : "M"}${x(row[timeIndex]).toFixed(1)},${scale.y(row[measureIndex]).toFixed(1)}`).join(" ");
+      const swatch = `var(--series-${colour % SERIES_COLOURS})`;
+      const path = svgEl("path", { d, fill: "none", stroke: swatch, "stroke-width": 2, "data-series": name });
+      const tip = svgEl("title");
+      tip.textContent = name;
+      path.append(tip);
+      svg.append(path);
+      legend.append(el("span", { style: `--swatch: ${swatch}` }, name));
+      colour++;
+    }
+    times.forEach((time, i) => {
+      const anchor = times.length === 1 ? "middle" : i === 0 ? "start" : i === times.length - 1 ? "end" : "middle";
+      svg.append(svgText(x(time), CHART.height - 10, display(time).slice(0, 10), anchor));
+    });
+    labelExtremes(svg, rows, measureIndex, scale);
+    const wrapper = document.createDocumentFragment();
+    wrapper.append(svg);
+    if (series.size > 1 || seriesIndexes.length) wrapper.append(legend);
+    return wrapper;
+  }
+
+  function barChart(columns, rows, measureIndex, dimensions) {
+    const svg = frame("bar", columns, measureIndex);
+    const scale = valueScale(rows.map((row) => row[measureIndex]));
+    const plot = CHART.width - CHART.left - CHART.right;
+    const slot = plot / rows.length;
+    const width = Math.max(2, slot * 0.7);
+    rows.forEach((row, index) => {
+      const label = dimensions.map((d) => display(row[d])).join(" · ");
+      const top = Math.min(scale.y(row[measureIndex]), scale.zero);
+      const height = Math.abs(scale.y(row[measureIndex]) - scale.zero);
+      const left = CHART.left + index * slot + (slot - width) / 2;
+      const bar = svgEl("rect", { x: left.toFixed(1), y: top.toFixed(1), width: width.toFixed(1), height: Math.max(1, height).toFixed(1), fill: "var(--series-0)", "data-row": index });
+      const tip = svgEl("title");
+      tip.textContent = `${label}: ${display(row[measureIndex])}`;
+      bar.append(tip);
+      svg.append(bar);
+      if (rows.length <= 24) svg.append(svgText(left + width / 2, CHART.height - 10, label.slice(0, 14), "middle"));
+    });
+    labelExtremes(svg, rows, measureIndex, scale);
+    return svg;
+  }
+
+  // --- Start: the host answers ui/initialize before it sends any tool data ---------------
+  request("ui/initialize", {
+    protocolVersion: PROTOCOL_VERSION,
+    appInfo: { name: "vecten-answer-card", version: "1" },
+    appCapabilities: {},
+  }).then((result) => {
+    applyContext(result && result.hostContext);
+    notify("ui/notifications/initialized", {});
+  }, () => {
+    document.getElementById("body").replaceChildren(
+      el("div", { "data-state": "error" }, el("div", { class: "problem", id: "error" }, "The host did not start the answer card.")));
+  });
+})();
+</script>
 </body>
 </html>
