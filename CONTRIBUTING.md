@@ -155,8 +155,8 @@ urgent bug that is not a vulnerability goes to the release branch. A maintainer 
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`fix(mcp): …`, `docs: …`). The template asks what changed, why, which tests ran and whether a
-spec or a doc moved. A change a user would notice adds a line under `[Unreleased]` in the
-[changelog](CHANGELOG.md), in the same pull request.
+spec or a doc moved. A change a user would notice adds a changelog fragment, one file under
+[changes/](changes/README.md), in the same pull request.
 Name the issue a pull request fixes with a closing keyword at the start of a line or sentence
 (`Fixes #123.`); the issue closes when the pull request merges into the release branch, not
 when the release reaches `main`. A keyword in inline code, a code block or a quote closes nothing.
@@ -166,8 +166,9 @@ when the release reaches `main`. A keyword in inline code, a code block or a quo
 For maintainers. Versions follow [Semantic Versioning](https://semver.org/), the four
 distributions share one, and the tag is `v<version>`.
 
-1. As the last commit on the release branch: move the `[Unreleased]` entries of the changelog
-   under `## [<version>] - <date>`, update the compare links at its foot, run
+1. As the last commit on the release branch: run `make changelog VERSION=<version>`, which
+   moves the fragments in `changes/` and any `[Unreleased]` entries under
+   `## [<version>] - <date>` and updates the compare links (`DRY_RUN=1` shows it first), run
    `uv run vecten dev bump-version <version>` and confirm the lock with
    `uv sync --locked --all-packages`. Until this commit the branch reports the released
    version.

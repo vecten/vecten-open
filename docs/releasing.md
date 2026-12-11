@@ -2170,10 +2170,10 @@ finished OpenSpec change is archived (`packages/vecten/tests/test_openspec.py` p
      git switch --create chore/release-<version> origin/release/<version>
    ```
 
-2. In `CHANGELOG.md`, move the entries under `## [Unreleased]` into a new
-   `## [<version>] - <YYYY-MM-DD>` below it, leaving `## [Unreleased]` empty, and update the
-   compare links at its foot: `[Unreleased]` compares `v<version>...HEAD`, and a new
-   `[<version>]` line compares `v<previous>...v<version>`.
+2. Run `make changelog VERSION=<version> DRY_RUN=1`, read the section it prints, then run it
+   without `DRY_RUN`. It moves the fragments in `changes/` and any entries under
+   `## [Unreleased]` into a new `## [<version>] - <YYYY-MM-DD>` below it, removes the
+   fragments and updates the compare links at the changelog's foot.
 3. Before bumping the version, check that the platform and MCP deployment bundles match
    their expected SHA-256 hashes. From the repository root, keep the archives under
    `.claude/bundle-check-<version>/` so they can be compared after the bump. Confirm the

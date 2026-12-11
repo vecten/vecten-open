@@ -17,11 +17,14 @@ BASE =
 MARKER = docker or network
 TESTS =
 BROWSERS =
+VERSION =
+DATE =
+DRY_RUN =
 # The recipe names this, not MAKE itself: a recipe line naming MAKE runs even under make -n,
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync lint types format comments wheels versions test e2e terraform browser images plugin preflight hooks
+.PHONY: help setup sync lint types format comments wheels versions test e2e terraform browser images plugin changelog preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -81,6 +84,9 @@ images: ## Build the base images locally
 
 plugin: ## Render the plugin and docs/agent-guide.md from the skills
 	uv run vecten dev render-plugin --repo .
+
+changelog: ## Release changes/ into CHANGELOG.md (make changelog VERSION=<x.y.z> [DATE=<yyyy-mm-dd>] [DRY_RUN=1])
+	uv run --no-project python scripts/collect_changes.py '$(VERSION)' '$(or $(DATE),$(shell date +%F))' $(if $(DRY_RUN),--dry-run)
 
 # Setting core.hooksPath would silently stop a developer's own hooks (a global hooksPath, or
 # hooks in .git/hooks) from running, so with either present it only prints what to add.
