@@ -189,3 +189,18 @@ def test_any_dns_name_fits_the_server_name_bucket(mode):
     conf = generate_nginx_conf(["platform", "mcp"], HOSTS, mode)
     found = re.findall(r"^server_names_hash_bucket_size (\d+);$", conf, re.M)
     assert len(found) == 1 and int(found[0]) >= slot + 8
+
+
+@pytest.mark.parametrize("mode", ["local", "vm"])
+def test_mcp_receives_the_host_the_client_sent_port_included(mode):
+    # The MCP accepts only requests addressed to its issuer's host and port; on the laptop the
+    # issuer is https://mcp.localhost:8443, and $host would drop the :8443 and get a 421.
+    hosts = {"airflow": "airflow.localhost:8443", "mcp": "mcp.localhost:8443"}
+    conf = generate_nginx_conf(["platform", "mcp"], hosts, mode)
+    mcp = next(b for b in servers(conf) if "server_name mcp.localhost" in b and "listen 443" in b)
+    locations = _locations(mcp)
+    assert locations
+    for body in locations.values():
+        if "set $upstream http://mcp-server:8001;" in body:
+            assert "proxy_set_header Host $http_host;" in body
+            assert "proxy_set_header Host $host;" not in body
