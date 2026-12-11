@@ -5,6 +5,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code can sign in to the MCP: a client metadata document that registers an
+  `http://localhost` redirect may now use the port it picks at sign-in, as one that registers
+  `127.0.0.1` already could ([#288](https://github.com/vecten/vecten-open/issues/288)).
+
 ## [0.2.1] - 2026-12-09
 
 ### Added
