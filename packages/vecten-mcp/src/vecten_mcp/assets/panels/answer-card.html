@@ -34,6 +34,10 @@
   #chart svg { width: 100%; height: auto; display: block; margin: 4px 0 10px; }
   #chart .axis { stroke: var(--line); }
   #chart text { fill: var(--muted); font-size: 11px; }
+  #views { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 0 0 6px; }
+  #views button { font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+  #views button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
+  #no-stack { font-size: 12px; margin: 0 0 6px; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
   .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
@@ -187,7 +191,7 @@
         `Showing the first ${limit} rows: the query was limited to ${limit} rows. Ask for a coarser grain or a filter to see the rest.`));
     }
     const measures = measureColumns(body, columns, rows);
-    view.append(el("div", { id: "chart" }, chartFor(columns, rows, measures)));
+    view.append(chartArea(body, columns, rows, measures));
     view.append(tableView(columns, rows, measures));
     if (body.definitions && body.definitions.metrics) view.append(definitionsView(body.definitions));
     if (body.sql) view.append(sqlSection(body.sql, "SQL"));
@@ -248,14 +252,64 @@
   }
 
   // --- Charts: positions are scaled, but every printed figure is a served value ----------
-  function chartFor(columns, rows, measures) {
+  function chartLayout(columns, rows, measures) {
     const measureIndex = columns.findIndex((column) => measures.has(column));
     if (measureIndex < 0 || !rows.length) return null;
     const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
     const timeIndex = dimensions.find((index) => rows.every((row) => typeof row[index] === "string" && ISO_DATE.test(row[index])));
-    return timeIndex === undefined
-      ? barChart(columns, rows, measureIndex, dimensions)
-      : lineChart(columns, rows, measureIndex, timeIndex, dimensions.filter((index) => index !== timeIndex));
+    const xIndex = timeIndex !== undefined ? timeIndex : dimensions[0];
+    const series = dimensions.filter((index) => index !== xIndex);
+    return { measureIndex, dimensions, timeIndex, xIndex, series };
+  }
+
+  // A stack adds up the series at each x, so it is drawn only where the server says the metric
+  // may be summed across those dimensions; time is always the x axis, never a series.
+  function stackRule(body, columns, layout) {
+    if (!layout || !layout.series.length) return { allowed: false, reason: null };
+    const metric = columns[layout.measureIndex];
+    const operations = (body.operations || {})[metric];
+    const across = layout.series.map((index) => columns[index]).join(", ");
+    if (!operations) {
+      return { allowed: false, reason: `The server gave no additivity for ${metric}, so its rows are not stacked.` };
+    }
+    const may = operations.rows_may || [];
+    const acrossTime = layout.series.includes(layout.timeIndex);
+    if (may.includes("sum_across_dimensions") || (may.includes("sum_across_non_time") && !acrossTime)) {
+      return { allowed: true, reason: null };
+    }
+    return { allowed: false, reason: `${metric} does not add up across ${across} (${display(operations.additivity)}), so its rows are not stacked.` };
+  }
+
+  function chartArea(body, columns, rows, measures) {
+    const area = el("div", { id: "chart" });
+    const layout = chartLayout(columns, rows, measures);
+    if (!layout) return area;
+    const rule = stackRule(body, columns, layout);
+    const plain = layout.timeIndex !== undefined ? "lines" : "bars";
+    const draw = (view) => (view === "stacked"
+      ? stackedChart(columns, rows, layout)
+      : layout.timeIndex !== undefined
+        ? lineChart(columns, rows, layout.measureIndex, layout.timeIndex, layout.series)
+        : barChart(columns, rows, layout.measureIndex, layout.dimensions));
+    const canvas = el("div", {});
+    if (rule.allowed) {
+      const switcher = el("div", { id: "views", role: "group", "aria-label": "Chart view" });
+      for (const [view, label] of [[plain, plain === "lines" ? "Lines" : "Bars"], ["stacked", "Stacked"]]) {
+        const button = el("button", { type: "button", "data-view": view, "aria-pressed": String(view === plain) }, label);
+        button.addEventListener("click", () => {
+          for (const other of switcher.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === button));
+          canvas.replaceChildren(draw(view));
+          reportSize();
+        });
+        switcher.append(button);
+      }
+      area.append(switcher);
+    } else if (rule.reason) {
+      area.append(el("p", { id: "no-stack", class: "muted" }, rule.reason));
+    }
+    canvas.append(draw(plain));
+    area.append(canvas);
+    return area;
   }
 
   function valueScale(values) {
@@ -349,6 +403,55 @@
     });
     labelExtremes(svg, rows, measureIndex, scale);
     return svg;
+  }
+
+  function stackedChart(columns, rows, layout) {
+    const { measureIndex, xIndex, series, timeIndex } = layout;
+    const svg = frame("stacked", columns, measureIndex);
+    const xs = [...new Set(rows.map((row) => row[xIndex]))];
+    if (timeIndex !== undefined) xs.sort();
+    const names = [];
+    const nameOf = (row) => series.map((index) => display(row[index])).join(" · ");
+    for (const row of rows) if (!names.includes(nameOf(row))) names.push(nameOf(row));
+    // Stack heights scale the axis only; no stack height is ever printed.
+    const reach = new Map(xs.map((x) => [x, { up: 0, down: 0 }]));
+    for (const row of rows) {
+      const value = Number(row[measureIndex]);
+      const extent = reach.get(row[xIndex]);
+      if (value >= 0) extent.up += value; else extent.down += value;
+    }
+    const scale = valueScale([...reach.values()].flatMap((extent) => [extent.up, extent.down]));
+    const plot = CHART.width - CHART.left - CHART.right;
+    const slot = plot / xs.length;
+    const width = Math.max(2, slot * 0.6);
+    const offsets = new Map(xs.map((x) => [x, { up: 0, down: 0 }]));
+    rows.forEach((row, index) => {
+      const value = Number(row[measureIndex]);
+      const offset = offsets.get(row[xIndex]);
+      const base = value >= 0 ? offset.up : offset.down;
+      const end = base + value;
+      if (value >= 0) offset.up = end; else offset.down = end;
+      const top = Math.min(scale.y(base), scale.y(end));
+      const height = Math.abs(scale.y(end) - scale.y(base));
+      const left = CHART.left + xs.indexOf(row[xIndex]) * slot + (slot - width) / 2;
+      const colour = `var(--series-${names.indexOf(nameOf(row)) % SERIES_COLOURS})`;
+      const segment = svgEl("rect", { x: left.toFixed(1), y: top.toFixed(1), width: width.toFixed(1), height: Math.max(1, height).toFixed(1), fill: colour, "data-row": index });
+      const tip = svgEl("title");
+      tip.textContent = `${display(row[xIndex])} · ${nameOf(row)}: ${display(row[measureIndex])}`;
+      segment.append(tip);
+      svg.append(segment);
+    });
+    xs.forEach((x, i) => {
+      const anchor = xs.length === 1 ? "middle" : i === 0 ? "start" : i === xs.length - 1 ? "end" : "middle";
+      const centre = CHART.left + i * slot + slot / 2;
+      const at = anchor === "start" ? CHART.left + i * slot + (slot - width) / 2 : anchor === "end" ? CHART.left + i * slot + (slot + width) / 2 : centre;
+      svg.append(svgText(at, CHART.height - 10, display(x).slice(0, 14), anchor));
+    });
+    const legend = el("div", { class: "legend" });
+    names.forEach((name, i) => legend.append(el("span", { style: `--swatch: var(--series-${i % SERIES_COLOURS})` }, name)));
+    const wrapper = document.createDocumentFragment();
+    wrapper.append(svg, legend);
+    return wrapper;
   }
 
   // --- Start: the host answers ui/initialize before it sends any tool data ---------------

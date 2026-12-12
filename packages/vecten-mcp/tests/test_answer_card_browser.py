@@ -211,3 +211,67 @@ def test_markup_in_a_value_is_shown_as_text_and_never_runs(host):
     assert card.locator("img").count() == 0 and card.locator("b").count() == 0
     host.wait_for_timeout(200)
     assert host.evaluate("window.pwned") is None
+
+
+def classed(additivity, *, operations=True):
+    body = copy.deepcopy(ANSWER)
+    rows_may = {
+        "additive": ["filter", "sort", "sum_across_dimensions"],
+        "semi_additive": ["filter", "sort", "sum_across_non_time"],
+        "non_additive": ["filter", "sort"],
+    }[additivity]
+    body["operations"] = {"net_revenue": {"additivity": additivity, "rows_may": rows_may}}
+    if not operations:
+        del body["operations"]
+    return body
+
+
+def views(card):
+    return card.locator("#views button").evaluate_all("bs => bs.map(b => b.dataset.view)")
+
+
+@pytest.mark.parametrize("additivity", ["additive", "semi_additive"])
+def test_a_metric_that_may_be_summed_across_its_series_offers_a_stacked_view(host, additivity):
+    card = show(host, classed(additivity))
+    assert views(card) == ["lines", "stacked"]
+    assert card.locator("#chart svg[data-kind='line']").count() == 1
+    card.locator("#views button[data-view='stacked']").click()
+    stacked = card.locator("#chart svg[data-kind='stacked']")
+    assert stacked.count() == 1
+    assert stacked.locator("rect[data-row]").count() == len(ANSWER["rows"])
+    served = {str(cell) for row in ANSWER["rows"] for cell in row}
+    printed = [t for t in stacked.locator("text").all_inner_texts() if t and t[0].isdigit()]
+    assert all(t in served for t in printed if t not in MONTHS), printed
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (classed("non_additive"), "does not add up"),
+        (classed("additive", operations=False), "additivity"),
+    ],
+)
+def test_no_stacked_view_where_the_server_does_not_allow_summing(host, body, reason):
+    card = show(host, body)
+    assert "stacked" not in views(card)
+    assert card.locator("#chart svg[data-kind='stacked']").count() == 0
+    assert reason in card.locator("#no-stack").inner_text()
+
+
+def test_a_single_series_offers_nothing_to_stack(host):
+    body = classed("additive")
+    body["columns"] = ["order_month", "net_revenue"]
+    body["rows"] = [[month, f"{100 + i}.00"] for i, month in enumerate(MONTHS)]
+    card = show(host, body)
+    assert views(card) == []
+    assert card.locator("#no-stack").count() == 0
+
+
+@pytest.mark.parametrize("additivity", ["additive", "semi_additive", "non_additive"])
+def test_the_table_never_gains_a_total_row(host, additivity):
+    card = show(host, classed(additivity))
+    if views(card):
+        card.locator("#views button").last.click()
+    assert card.locator("table tbody tr").count() == len(ANSWER["rows"])
+    assert card.locator("tfoot").count() == 0
+    assert "total" not in card.locator("table").inner_text().lower()
