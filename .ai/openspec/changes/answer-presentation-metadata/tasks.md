@@ -16,7 +16,7 @@ Each task starts with a failing test.
 
 - [x] 3.1 Executor: `row_limit` from the executed statement and `limit_reached`
 - [x] 3.2 Partial periods: a pure function of rows, grain, range and as-of instant
-- [ ] 3.3 `query_metrics`: `time.as_of` from the receipt and `time.partial_periods`, identical in text and structured content
+- [x] 3.3 `query_metrics`: `time.as_of` from the receipt and `time.partial_periods`, identical in text and structured content
 
 ## 4. Docs and consumers
 
