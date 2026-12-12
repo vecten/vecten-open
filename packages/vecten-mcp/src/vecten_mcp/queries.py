@@ -4,6 +4,7 @@ import datetime
 import decimal
 
 from psycopg import sql as pg_sql
+from sqlglot import exp
 
 from vecten_mcp.audit import bound_sql, bound_sql_hash, receipt_time
 from vecten_mcp.audit_call import current_audit
@@ -25,6 +26,21 @@ def json_value(value):
     if isinstance(value, (tuple, list)):
         return [json_value(item) for item in value]
     return value
+
+
+def executed_row_limit(statement, cap: int) -> int:
+    """The most rows a statement can return: its own `LIMIT`, which the statement policy has
+    already clamped to the cap, or the cap the fetch applies.
+
+    An `EXPLAIN` returns plan rows, which its inner statement's `LIMIT` does not bound.
+    """
+    if statement.tree is None or statement.sql.startswith("EXPLAIN"):
+        return cap
+    limit = statement.tree.args.get("limit")
+    literal = limit.expression if isinstance(limit, exp.Limit) else None
+    if isinstance(literal, exp.Literal) and literal.is_int:
+        return min(int(literal.this), cap)
+    return cap
 
 
 def query_setting(state, name, default, maximum):
@@ -127,6 +143,7 @@ class QueryService:
                     cursor.close()
         if call:
             call.row["row_count"] = len(rows)
+        row_limit = executed_row_limit(statement, cap)
         return {
             "rows": json_value(rows),
             "columns": columns,
@@ -135,4 +152,6 @@ class QueryService:
             "receipt": receipt,
             "tables": statement.tables,
             "referenced_columns": statement.columns,
+            "row_limit": row_limit,
+            "limit_reached": len(rows) >= row_limit,
         }
