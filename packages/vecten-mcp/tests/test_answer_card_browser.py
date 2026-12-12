@@ -375,7 +375,7 @@ def views(card):
 
 @pytest.mark.parametrize("additivity", ["additive", "semi_additive"])
 def test_a_metric_that_may_be_summed_across_its_series_offers_a_stacked_view(host, additivity):
-    card = show(host, classed(additivity))
+    card = asked(host, REQUEST, classed(additivity))
     assert views(card) == ["lines", "stacked"]
     assert card.locator("#chart svg[data-kind='line']").count() == 1
     card.locator("#views button[data-view='stacked']").click()
@@ -744,14 +744,12 @@ def test_a_single_time_point_is_drawn_as_bars_not_an_empty_line(host):
     assert card.locator("#chart svg[data-kind='bar'] rect[data-row]").count() == len(rows)
 
 
-def test_rows_are_ordered_by_time_then_the_other_columns(host):
+def test_rows_keep_the_order_the_server_returned(host):
     body = copy.deepcopy(ANSWER)
     body["rows"] = [body["rows"][i] for i in (7, 2, 11, 0, 5, 9, 1, 4, 10, 3, 6, 8)]
     card = show(host, body)
-    shown = [
-        tuple(r.locator("td").all_inner_texts()[:2]) for r in card.locator("table tbody tr").all()
-    ]
-    assert shown == sorted(shown, key=lambda r: (r[1], r[0]))
+    shown = [r.locator("td").all_inner_texts() for r in card.locator("table tbody tr").all()]
+    assert shown == body["rows"]
 
 
 def test_series_keep_their_colour_whatever_order_rows_arrive_in(host):
