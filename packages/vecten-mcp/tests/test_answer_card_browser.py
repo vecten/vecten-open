@@ -89,10 +89,16 @@ class TimeRequest(TypedDict):
     grain: str
 
 
+class Ordering(TypedDict):
+    field: str
+    dir: str
+
+
 class MetricRequest(TypedDict):
     metrics: list[str]
     dimensions: list[str]
-    time: TimeRequest
+    time: NotRequired[TimeRequest]
+    order_by: NotRequired[list[Ordering]]
     question: str
 
 
@@ -454,6 +460,40 @@ def test_each_change_names_the_answer_it_changes_as_its_parent(host):
     assert second["arguments"]["parent_receipt"] == SECOND["id"]
     assert second["arguments"]["dimensions"] == []
     assert second["arguments"]["time"]["grain"] == "year"
+
+
+GROUPED_AND_SORTED: MetricRequest = {
+    "metrics": ["net_revenue"],
+    "dimensions": ["sales_order.country", "sales_order.order_month"],
+    "order_by": [
+        {"field": "sales_order.order_month", "dir": "asc"},
+        {"field": "net_revenue", "dir": "desc"},
+    ],
+    "question": "Net revenue by country by month?",
+}
+
+
+def test_dropping_a_dimension_also_stops_sorting_by_it(host):
+    card = asked(host, GROUPED_AND_SORTED)
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("button[data-drop='sales_order.order_month']").click()
+    wait_receipt(card, SECOND)
+    [sent] = host.evaluate("window.calls")
+    assert sent["arguments"]["dimensions"] == ["sales_order.country"]
+    assert sent["arguments"]["order_by"] == [{"field": "net_revenue", "dir": "desc"}]
+
+
+def test_dropping_the_only_sorted_dimension_sends_no_ordering(host):
+    only: MetricRequest = {
+        **GROUPED_AND_SORTED,
+        "order_by": [{"field": "sales_order.order_month", "dir": "asc"}],
+    }
+    card = asked(host, only)
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("button[data-drop='sales_order.order_month']").click()
+    wait_receipt(card, SECOND)
+    [sent] = host.evaluate("window.calls")
+    assert "order_by" not in sent["arguments"]
 
 
 def test_the_original_answer_comes_back_without_a_query(host):

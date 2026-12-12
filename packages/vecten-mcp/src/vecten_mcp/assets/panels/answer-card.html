@@ -222,6 +222,17 @@
     return `${request.metrics.join(", ")} by ${dimensions.length ? dimensions.join(", ") : "no grouping"}${grain}`;
   }
 
+  // The server refuses to order by a field the query no longer selects.
+  function withoutDimension(request, dimension) {
+    const next = { ...request, dimensions: request.dimensions.filter((d) => d !== dimension) };
+    if (Array.isArray(request.order_by)) {
+      const ordering = request.order_by.filter((entry) => !entry || entry.field !== dimension);
+      if (ordering.length) next.order_by = ordering;
+      else delete next.order_by;
+    }
+    return next;
+  }
+
   function controlsView() {
     const request = state.request;
     const bar = el("div", { id: "controls" });
@@ -237,7 +248,7 @@
     }
     for (const dimension of request.dimensions || []) {
       const drop = el("button", { type: "button", "data-drop": dimension, "aria-label": `Stop grouping by ${dimension}` }, "×");
-      drop.addEventListener("click", () => change({ ...request, dimensions: request.dimensions.filter((d) => d !== dimension) }));
+      drop.addEventListener("click", () => change(withoutDimension(request, dimension)));
       bar.append(el("span", { class: "chip" }, dimension, drop));
     }
     if (state.current !== state.original) {
