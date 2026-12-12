@@ -5,6 +5,14 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `query_metrics` sorting by a field or metric that exists but is not selected is still
+  refused as `unknown_field`, and now says so: the context adds `selected: false` and the
+  request's `output` columns (#295).
+- An `unknown_metric` refusal suggests only metrics, matched on metric names and synonyms, and
+  no longer offers a field or a name that shares only a few letters (#296).
+
 ## [0.2.1] - 2026-12-09
 
 ### Added

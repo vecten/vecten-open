@@ -93,7 +93,7 @@ The response SHALL carry each metric's additivity class and a `rows_may` list de
 - **THEN** the response marks it `additive` with `sum_across_dimensions` allowed
 
 ### Requirement: Structured refusal
-When a request cannot be compiled the tool SHALL return a refusal with a reason code from `join_required`, `unknown_metric`, `unknown_field`, `ambiguous_dataset`, `dialect_missing`, `rollup_not_allowed`, a context object, and a SQL skeleton built from the dataset sources and the relationship join condition.
+When a request cannot be compiled the tool SHALL return a refusal with a reason code from `join_required`, `unknown_metric`, `unknown_field`, `ambiguous_dataset`, `dialect_missing`, `rollup_not_allowed`, a context object, and a SQL skeleton built from the dataset sources and the relationship join condition. An `unknown_metric` refusal SHALL suggest only metric names, matched on metric names and metric synonyms the caller may see. An `unknown_field` refusal for an `order_by` item that names a field or metric the caller may see but the request does not output SHALL carry `selected: false` and `output`, the request's output column names.
 
 #### Scenario: Join required
 - **WHEN** the metric lives on `orders` and a dimension lives on `customers`
@@ -101,7 +101,19 @@ When a request cannot be compiled the tool SHALL return a refusal with a reason 
 
 #### Scenario: Unknown metric
 - **WHEN** the request names a metric that does not exist
-- **THEN** the refusal has reason `unknown_metric` and context listing the nearest names from fields, metrics and synonyms
+- **THEN** the refusal has reason `unknown_metric` and context listing the nearest metric names, matched on metric names and metric synonyms
+
+#### Scenario: Only a field is close
+- **WHEN** the request names metric `markets` and the only close name is the synonym of field `country`
+- **THEN** the refusal has reason `unknown_metric` and no suggestion
+
+#### Scenario: Sort on a field the request does not select
+- **WHEN** the request selects `total_revenue` and sorts by `country`, a dimension it does not request
+- **THEN** the refusal has reason `unknown_field` and context `{"field": "country", "selected": false, "output": ["total_revenue"]}`
+
+#### Scenario: Sort on a name the model does not know
+- **WHEN** the request sorts by `colour`, which is no field or metric
+- **THEN** the refusal has reason `unknown_field` and context `{"field": "colour"}`
 
 ### Requirement: Refusal is audited and chained to the fallback
 A refusal SHALL write an audit row with resolution `refused`. A `sql-exec` call that follows it in the same session SHALL be linked to it through the request chain id and recorded with resolution `agent_sql`.
