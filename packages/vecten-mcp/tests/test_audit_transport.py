@@ -455,7 +455,8 @@ def test_cancellation_during_preparation_records_once_without_waiting_for_policy
 
     def blocked_policy(principal):
         entered.set()
-        release.wait(5)
+        # Outlasts the cancellation wait below, so a cancellation that waits for the policy fails.
+        release.wait(PATIENCE_SECONDS * 2)
         return {"customers.email"}
 
     monkeypatch.setattr(audited.runtime.access, "denied", blocked_policy)
@@ -467,10 +468,10 @@ def test_cancellation_during_preparation_records_once_without_waiting_for_policy
             )
         )
         try:
-            assert await asyncio.to_thread(entered.wait, 1)
+            assert await asyncio.to_thread(entered.wait, PATIENCE_SECONDS)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, 1)
+                await asyncio.wait_for(task, PATIENCE_SECONDS)
             assert current_request.get() is None
             audited.runtime.audit.flush()
             rows = audited.runtime.audit.rows()

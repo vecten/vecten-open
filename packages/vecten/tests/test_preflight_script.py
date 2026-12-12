@@ -142,6 +142,9 @@ def test_a_signal_to_preflight_takes_the_running_steps_process_tree_down(tmp_pat
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        # A shell's background job starts with SIGINT ignored, the child inherits that, and
+        # Python then installs no Ctrl-C handler; preflight from a terminal has SIGINT live.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
     )
     try:
         deadline = time.monotonic() + 10
