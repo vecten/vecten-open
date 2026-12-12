@@ -18,9 +18,11 @@ matches nothing keeps `{"field": ...}`.
 `SemanticModel.suggestions` takes the kinds to offer, defaulting to metrics; the compiler asks
 for metrics. Field names and field synonyms are no longer offered for an unknown metric. A
 field-suggestion path for `unknown_field` would pass the field kind; it is not built here.
-The `difflib` cutoff stays at 0.4: with fields gone, the remaining matches are metrics, and
-no test shows a weak metric match that a tighter cutoff would drop without also dropping
-real typos.
+The `difflib` cutoff rises from 0.4 to difflib's default, 0.6. With fields gone, the test
+for a name only a field is close to (`markets`, a synonym of `country`) still got `cents`
+at 0.5, a metric sharing three letters. Real typos and synonyms in the tests score above 0.89
+(`total_revenu`, `turnovr`, `gross sale`), so 0.6 keeps them and drops such leads. An empty
+list is returned when nothing is that close.
 
 ## Not done
 

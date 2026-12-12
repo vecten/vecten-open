@@ -3,12 +3,10 @@
     "metric": "total_revenu",
     "suggestions": [
       "total_revenue",
-      "net_revenue",
-      "event_count",
-      "event_id"
+      "net_revenue"
     ]
   },
-  "message": "No metric named total_revenu is available to you. The nearest names are total_revenue, net_revenue, event_count, event_id. Next step: retry with one of the nearest names, or find one with search.",
+  "message": "No metric named total_revenu is available to you. The nearest names are total_revenue, net_revenue. Next step: retry with one of the nearest names, or find one with search.",
   "reason": "unknown_metric",
   "skeleton": null
 }

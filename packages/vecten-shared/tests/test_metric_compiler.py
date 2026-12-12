@@ -184,15 +184,16 @@ REASONS = {
     [
         ("turnovr", set(), "total_revenue", None),
         ("gross sale", set(), "total_revenue", None),
-        ("markets", set(), "country", None),
-        ("markets", {"orders.country"}, None, "country"),
+        ("net revenu", {"orders.discount"}, None, "net_revenue"),
     ],
 )
 def test_unknown_metric_suggests_through_synonyms(asked, denied, suggested, hidden):
-    result = load_fixture().compile({"metrics": [asked]}, denied=denied)
+    model = load_fixture()
+    result = model.compile({"metrics": [asked]}, denied=denied)
     assert result["reason"] == "unknown_metric"
     suggestions = result["context"]["suggestions"]
     assert suggested is None or suggestions[0] == suggested
+    assert set(suggestions) <= set(model.metrics)
     assert hidden not in suggestions
     assert len(suggestions) == len(set(suggestions))
 
@@ -366,3 +367,9 @@ def test_sort_on_an_unselected_field_says_it_is_not_in_the_output(sort, denied, 
     assert (result["reason"], result["context"]) == ("unknown_field", context)
     if context.get("selected") is False:
         assert "not in the result" in result["message"] and "Next step:" in result["message"]
+
+
+def test_unknown_metric_never_suggests_a_field():
+    result = load_fixture().compile({"metrics": ["markets"]})
+    assert result["reason"] == "unknown_metric"
+    assert result["context"]["suggestions"] == []

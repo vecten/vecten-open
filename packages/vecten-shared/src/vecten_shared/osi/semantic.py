@@ -15,6 +15,8 @@ from vecten_shared.osi.extensions import read_vecten_extension
 from vecten_shared.osi.issues import ModelError
 from vecten_shared.osi.validate import validate_osi
 
+SUGGESTION_CUTOFF = 0.6
+
 
 def classification(field):
     if "dimension" not in field:
@@ -237,8 +239,9 @@ class SemanticModel:
             )
         ][:100]
 
-    def suggestions(self, value, denied):
-        """The nearest visible metric and field names, matched on names and synonyms."""
+    def suggestions(self, value, denied, kinds=("metric",)):
+        """The nearest visible names of the given kinds (`metric`, `field`), matched on names
+        and synonyms."""
         offered = {}
 
         def offer(name, element):
@@ -249,14 +252,17 @@ class SemanticModel:
                 if isinstance(synonym, str):
                     offered.setdefault(synonym, name)
 
-        for name, metric in self.visible_metrics(denied).items():
-            offer(name, metric)
+        if "metric" in kinds:
+            for name, metric in self.visible_metrics(denied).items():
+                offer(name, metric)
         denied, _ = self.visibility(denied)
-        for dataset in self.datasets:
+        for dataset in self.datasets if "field" in kinds else ():
             for name, field in self.fields(dataset).items():
                 if (dataset + "." + name).casefold() not in denied:
                     offer(name, field)
-        matches = difflib.get_close_matches(value, sorted(offered), n=10, cutoff=0.4)
+        # Below difflib's default 0.6 a match shares only a few letters (markets, cents): a
+        # wrong lead an agent would follow, so no suggestion is the honest answer.
+        matches = difflib.get_close_matches(value, sorted(offered), n=10, cutoff=SUGGESTION_CUTOFF)
         return list(dict.fromkeys(offered[match] for match in matches))[:5]
 
     def compile(self, query, *, denied=(), row_cap=1000):

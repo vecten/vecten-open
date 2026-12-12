@@ -15,6 +15,7 @@ What changes:
   keeps reason `unknown_field` and gains `selected: false` and `output`, the query's output
   column names. A name the model does not know keeps today's context.
 - `unknown_metric` suggests metric names, matched on metric names and metric synonyms only.
-  An empty list is returned rather than a field.
+  A match must be at least 0.6 similar (difflib's default, up from 0.4); an empty list is
+  returned rather than a field or a weak lead.
 
 Both stay within today's reason codes, so a client branching on `reason` is unaffected.
