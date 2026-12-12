@@ -401,3 +401,45 @@ def test_dataset_extension_values_are_checked(osi, extension, fragment):
     _edit(osi / "datasets.json", set_extension)
     report = validate_osi(osi, warehouse_kind="postgres")
     assert any(i.code == "invalid_extension" and fragment in i.message for i in report.errors)
+
+
+@pytest.mark.parametrize(
+    "extension, fragment",
+    [
+        ({"unit": 100}, "unit"),
+        ({"unit": ""}, "unit"),
+        ({"unit": "x" * 33}, "unit"),
+        ({"label": "Net\nrevenue"}, "label"),
+        ({"label": "x" * 101}, "label"),
+        ({"label": ["Revenue"]}, "label"),
+    ],
+)
+@pytest.mark.parametrize("element", ["metric", "field"])
+def test_label_and_unit_values_are_checked(osi, element, extension, fragment):
+    def set_extension(doc):
+        target = (
+            doc["semantic_model"][0]["metrics"][0]
+            if element == "metric"
+            else _first_dataset(doc)["fields"][0]
+        )
+        target["custom_extensions"] = [vecten_extension(extension)]
+
+    _edit(osi / ("metrics.json" if element == "metric" else "datasets.json"), set_extension)
+    report = validate_osi(osi, warehouse_kind="postgres")
+    flagged = [i.message for i in report.errors if i.code == "invalid_extension"]
+    assert flagged and any(element in m and fragment in m for m in flagged), report.errors
+
+
+def test_label_and_unit_are_accepted_on_metrics_and_fields(osi):
+    display = {"label": "Net revenue", "unit": "EUR"}
+
+    def on_metric(doc):
+        doc["semantic_model"][0]["metrics"][0]["custom_extensions"] = [vecten_extension(display)]
+
+    def on_field(doc):
+        _first_dataset(doc)["fields"][0]["custom_extensions"] = [vecten_extension(display)]
+
+    _edit(osi / "metrics.json", on_metric)
+    _edit(osi / "datasets.json", on_field)
+    report = validate_osi(osi, warehouse_kind="postgres")
+    assert report.ok, report.errors

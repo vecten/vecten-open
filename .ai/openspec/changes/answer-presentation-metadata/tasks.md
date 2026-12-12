@@ -4,7 +4,7 @@ Each task starts with a failing test.
 
 ## 1. Model
 
-- [ ] 1.1 Validator: `label` and `unit` in the Vecten extension on metrics and fields, with type and length checks
+- [x] 1.1 Validator: `label` and `unit` in the Vecten extension on metrics and fields, with type and length checks
 
 ## 2. Compiler
 
