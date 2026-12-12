@@ -21,7 +21,7 @@ Each task starts with a failing test.
 - [x] 2.2 Views offered per additivity class; no client-side aggregates
 - [x] 2.3 Regroup and regrain controls calling `answer_card_query`; `ui/update-model-context` after each
 - [x] 2.4 Wrong-answer form calling `report_feedback` with the original call and follow-ups
-- [ ] 2.5 Text-only rendering of every server value
+- [x] 2.5 Text-only rendering of every server value
 
 ## 3. Proof and docs
 

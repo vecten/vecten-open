@@ -26,6 +26,7 @@
   .logo { height: 14px; width: auto; color: var(--ink); }
   .badge { font-size: 12px; color: var(--muted); }
   .muted { color: var(--muted); }
+  #question { font-size: 15px; font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
   .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   .problem { background: var(--bad-bg); color: var(--bad-ink); border-radius: 6px; padding: 10px 12px; }
   .problem dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
@@ -188,6 +189,8 @@
     else if (body.resolution === "refused") view = refusalView(body);
     else view = answerView(body);
     if (state.request) view.prepend(controlsView());
+    const question = (state.input || {}).question;
+    if (typeof question === "string" && question.trim()) view.prepend(el("p", { id: "question" }, question));
     view.append(reportArea());
     target.replaceChildren(view);
     reportSize();

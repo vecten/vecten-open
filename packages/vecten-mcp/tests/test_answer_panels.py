@@ -71,3 +71,16 @@ def test_the_answer_card_loads_nothing_from_any_origin():
     html = html.replace('"http://www.w3.org/2000/svg"', '""')
     assert not re.search(r"\b(src|href|action|srcset|poster)\s*=", html, re.I)
     assert not re.search(r"https?:|//[a-z0-9]|@import|url\(", html, re.I)
+
+
+def test_the_answer_card_has_no_way_to_turn_a_value_into_markup_code_or_a_link():
+    import re
+
+    html = shipped_panel("ui://vecten/answer-card")
+    script = html[html.index("<script>") : html.index("</script>")]
+    sinks = (
+        r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|srcdoc|"
+        r"\.href\b|\.src\b|<a[\s>]|javascript:|\blocation\b|window\.open"
+    )
+    assert not re.search(sinks, script), re.findall(sinks, script)
+    assert not re.search(r"""["']on[a-z]+["']\s*:""", script), "inline event attribute"

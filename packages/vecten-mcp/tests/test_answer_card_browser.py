@@ -477,3 +477,88 @@ def test_the_form_offers_exactly_the_servers_categories(host):
         "os => os.map(o => o.value).filter(Boolean)"
     )
     assert offered == list(CATEGORIES)
+
+
+HOSTILE = (
+    '<img src=x onerror="parent.pwned=1"><script>parent.pwned=2</script>'
+    '<a href="javascript:parent.pwned=3">link</a>'
+)
+
+
+def planted(place):
+    """A request, a body and where the hostile value must show up as text."""
+    request, body = copy.deepcopy(REQUEST), copy.deepcopy(ANSWER)
+    if place == "question":
+        request["question"] = HOSTILE
+        return request, body, "#question"
+    if place == "column":
+        body["columns"][0] = HOSTILE
+        return request, body, "table thead"
+    if place == "cell":
+        body["rows"][0][0] = HOSTILE
+        return request, body, "table tbody"
+    if place == "series":
+        for row in body["rows"][:3]:
+            row[0] = HOSTILE
+        return request, body, ".legend"
+    if place == "metric":
+        body["definitions"]["metrics"] = {HOSTILE: {"expression": HOSTILE, "verified": None}}
+        return request, body, "#definitions"
+    if place == "receipt":
+        body["receipt"] = {"id": HOSTILE, "model": HOSTILE}
+        return request, body, "#receipt"
+    if place == "dimension":
+        request["dimensions"] = [HOSTILE]
+        return request, body, "#controls"
+    if place in ("refusal-reason", "refusal-context"):
+        refusal = {"resolution": "refused", "reason": "unknown_field", "context": {"field": "x"}}
+        if place == "refusal-reason":
+            refusal["reason"] = HOSTILE
+        else:
+            refusal["context"] = {HOSTILE: HOSTILE}
+        refusal["receipt"] = RECEIPT
+        return request, refusal, "#refusal"
+    raise AssertionError(place)
+
+
+def assert_inert(host, card, where):
+    assert HOSTILE in card.locator(where).first.inner_text()
+    for tag in ("img", "script", "a", "iframe"):
+        assert card.locator(f"#body {tag}").count() == 0, tag
+    host.wait_for_timeout(200)
+    assert host.evaluate("window.pwned") is None
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "question",
+        "column",
+        "cell",
+        "series",
+        "metric",
+        "receipt",
+        "dimension",
+        "refusal-reason",
+        "refusal-context",
+    ],
+)
+def test_every_server_value_is_shown_as_text_and_runs_nothing(host, place):
+    request, body, where = planted(place)
+    card = asked(host, request, body)
+    assert_inert(host, card, where)
+
+
+@pytest.mark.parametrize("failure", ["change", "report"])
+def test_a_hosts_error_text_is_shown_as_text_and_runs_nothing(host, failure):
+    card = asked(host)
+    host.evaluate("r => window.replies.push(r)", {"error": {"code": -32603, "message": HOSTILE}})
+    if failure == "change":
+        card.locator("select#grain").select_option("week")
+        where = "#update-error"
+    else:
+        report(card)
+        where = "#report-status"
+    card.locator(where).wait_for(timeout=5000)
+    card.locator(where, has_text="link").wait_for(timeout=5000)
+    assert_inert(host, card, where)
