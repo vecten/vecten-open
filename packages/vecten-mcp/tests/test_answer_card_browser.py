@@ -121,6 +121,11 @@ def host(browser):
     page.close()
 
 
+def svg_texts(locator):
+    """SVG text has no innerText, so read textContent."""
+    return locator.evaluate_all("ts => ts.map(t => t.textContent)")
+
+
 def show(host, body, **kwargs):
     host.evaluate("result => window.deliver(result)", result(body, **kwargs))
     card = host.frame_locator("#card")
@@ -177,7 +182,7 @@ def test_a_single_category_dimension_draws_one_bar_per_row(host):
 
 def test_the_chart_shows_no_value_the_server_did_not_return(host):
     card = show(host, ANSWER)
-    shown = card.locator("#chart svg text").all_inner_texts()
+    shown = svg_texts(card.locator("#chart svg text"))
     served = {str(cell) for row in ANSWER["rows"] for cell in row}
     numbers = [t for t in shown if t and t[0].isdigit() and t not in MONTHS]
     assert all(t in served for t in numbers), numbers
@@ -258,7 +263,7 @@ def test_a_metric_that_may_be_summed_across_its_series_offers_a_stacked_view(hos
     assert stacked.count() == 1
     assert stacked.locator("rect[data-row]").count() == len(ANSWER["rows"])
     served = {str(cell) for row in ANSWER["rows"] for cell in row}
-    printed = [t for t in stacked.locator("text").all_inner_texts() if t and t[0].isdigit()]
+    printed = [t for t in svg_texts(stacked.locator("text")) if t and t[0].isdigit()]
     assert all(t in served for t in printed if t not in MONTHS), printed
 
 
@@ -562,3 +567,85 @@ def test_a_hosts_error_text_is_shown_as_text_and_runs_nothing(host, failure):
     card.locator(where).wait_for(timeout=5000)
     card.locator(where, has_text="link").wait_for(timeout=5000)
     assert_inert(host, card, where)
+
+
+STAMP = "2026-10-01T00:00:00+00:00"
+
+
+def quarter(rows):
+    body = classed("additive")
+    body["columns"] = ["country", "order_date", "net_revenue"]
+    body["rows"] = rows
+    return body
+
+
+def test_a_single_time_point_is_drawn_as_bars_not_an_empty_line(host):
+    rows = [["FR", STAMP, "53778.00"], ["DE", STAMP, "64236.50"], ["PL", STAMP, "30536.00"]]
+    card = show(host, quarter(rows))
+    assert card.locator("#chart svg[data-kind='line']").count() == 0
+    assert card.locator("#chart svg[data-kind='bar'] rect[data-row]").count() == len(rows)
+
+
+def test_rows_are_ordered_by_time_then_the_other_columns(host):
+    body = copy.deepcopy(ANSWER)
+    body["rows"] = [body["rows"][i] for i in (7, 2, 11, 0, 5, 9, 1, 4, 10, 3, 6, 8)]
+    card = show(host, body)
+    shown = [
+        tuple(r.locator("td").all_inner_texts()[:2]) for r in card.locator("table tbody tr").all()
+    ]
+    assert shown == sorted(shown, key=lambda r: (r[1], r[0]))
+
+
+def test_series_keep_their_colour_whatever_order_rows_arrive_in(host):
+    body = copy.deepcopy(ANSWER)
+    reordered = copy.deepcopy(ANSWER)
+    reordered["rows"] = list(reversed(reordered["rows"]))
+    colours = []
+    for each in (body, reordered):
+        card = show(host, each)
+        colours.append(
+            card.locator("#chart path[data-series]").evaluate_all(
+                "ps => Object.fromEntries(ps.map(p => [p.dataset.series, p.getAttribute("
+                "'stroke')]))"
+            )
+        )
+    assert colours[0] == colours[1]
+
+
+def test_a_midnight_utc_time_shows_as_its_date_and_keeps_the_full_value(host):
+    card = show(host, quarter([["FR", STAMP, "53778.00"]]))
+    cell = card.locator("table tbody tr").first.locator("td").nth(1)
+    assert cell.inner_text() == "2026-10-01"
+    assert cell.get_attribute("title") == STAMP
+
+
+def test_after_a_change_the_card_says_what_it_now_shows(host):
+    card = asked(host)
+    assert card.locator("#showing").count() == 0
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("select#grain").select_option("quarter")
+    wait_receipt(card, SECOND)
+    showing = card.locator("#showing").inner_text()
+    assert "quarter" in showing and "sales_order.country" in showing
+
+
+def test_a_body_the_card_cannot_draw_shows_an_error_instead_of_nothing(host):
+    card = show(host, {"resolution": "compiled", "columns": ["a"], "rows": "not rows"})
+    assert card.locator("[data-state]").get_attribute("data-state") == "error"
+    assert "could not show this answer" in card.locator("#error").inner_text()
+
+
+def test_axis_labels_show_dates_and_leave_out_what_every_bar_shares(host):
+    rows = [["FR", STAMP, "53778.00"], ["DE", STAMP, "64236.50"]]
+    card = show(host, quarter(rows))
+    labels = svg_texts(card.locator("#chart svg[data-kind='bar'] text"))
+    assert "DE" in labels and "FR" in labels
+    assert not any("T00" in label or "2026" in label for label in labels)
+    monthly = quarter(
+        [["DE", "2026-10-01T00:00:00+00:00", "1.00"], ["DE", "2026-11-01T00:00:00+00:00", "2.00"]]
+    )
+    monthly["rows"].append(["FR", "2026-10-01T00:00:00+00:00", "3.00"])
+    card = show(host, monthly)
+    card.locator("#views button[data-view='stacked']").click()
+    ticks = svg_texts(card.locator("#chart svg[data-kind='stacked'] text"))
+    assert "2026-10-01" in ticks and not any("T00" in tick for tick in ticks)

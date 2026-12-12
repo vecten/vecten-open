@@ -27,6 +27,7 @@
   .badge { font-size: 12px; color: var(--muted); }
   .muted { color: var(--muted); }
   #question { font-size: 15px; font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
+  #showing { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
   .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   .problem { background: var(--bad-bg); color: var(--bad-ink); border-radius: 6px; padding: 10px 12px; }
   .problem dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
@@ -84,6 +85,8 @@
   const PROTOCOL_VERSION = "2026-01-26";
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+  // A period start at midnight UTC says no more than its date.
+  const MIDNIGHT_UTC = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/;
   const ROW_LIMIT = /\bLIMIT\s+(\d+)\s*;?\s*$/i;
   const SERIES_COLOURS = 6;
   const CHART = { width: 640, height: 240, left: 64, right: 12, top: 10, bottom: 28 };
@@ -185,10 +188,17 @@
     const body = bodyOf(result);
     const target = document.getElementById("body");
     let view;
-    if (typeof body.error === "string" || (result.isError && body.resolution !== "refused")) view = errorView(body);
-    else if (body.resolution === "refused") view = refusalView(body);
-    else view = answerView(body);
+    try {
+      if (typeof body.error === "string" || (result.isError && body.resolution !== "refused")) view = errorView(body);
+      else if (body.resolution === "refused") view = refusalView(body);
+      else view = answerView(body);
+    } catch (error) {
+      view = errorView({ error: `The card could not show this answer: ${display((error && error.message) || error)}` });
+    }
     if (state.request) view.prepend(controlsView());
+    if (state.request && state.current !== state.original) {
+      view.prepend(el("p", { id: "showing" }, `Showing ${describeRequest(state.request)}`));
+    }
     const question = (state.input || {}).question;
     if (typeof question === "string" && question.trim()) view.prepend(el("p", { id: "question" }, question));
     view.append(reportArea());
@@ -368,20 +378,40 @@
 
   function answerView(body) {
     const columns = (body.columns || []).map(display);
-    const rows = body.rows || [];
     const view = el("div", { "data-state": "answer" });
-    const limit = rowLimit(body.sql_template, rows.length);
+    const limit = rowLimit(body.sql_template, (body.rows || []).length);
     if (limit !== null) {
       view.append(el("p", { class: "notice", id: "limit" },
         `Showing the first ${limit} rows: the query was limited to ${limit} rows. Ask for a coarser grain or a filter to see the rest.`));
     }
-    const measures = measureColumns(body, columns, rows);
+    const measures = measureColumns(body, columns, body.rows || []);
+    const rows = ordered(columns, body.rows || [], measures);
     view.append(chartArea(body, columns, rows, measures));
     view.append(tableView(columns, rows, measures));
     if (body.definitions && body.definitions.metrics) view.append(definitionsView(body.definitions));
     if (body.sql) view.append(sqlSection(body.sql, "SQL"));
     view.append(receiptFooter(body.receipt));
     return view;
+  }
+
+  // Every additivity class may sort rows (rows_may), and a fixed order keeps series colours put.
+  function ordered(columns, rows, measures) {
+    const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
+    const time = dimensions.find((index) => rows.every((row) => typeof row[index] === "string" && ISO_DATE.test(row[index])));
+    const keys = time === undefined ? dimensions : [time, ...dimensions.filter((index) => index !== time)];
+    return [...rows].sort((a, b) => {
+      for (const index of keys) {
+        const order = display(a[index]).localeCompare(display(b[index]));
+        if (order) return order;
+      }
+      return 0;
+    });
+  }
+
+  function cellText(value) {
+    const text = display(value);
+    const midnight = typeof value === "string" ? value.match(MIDNIGHT_UTC) : null;
+    return midnight ? { text: midnight[1], title: text } : { text, title: null };
   }
 
   function rowLimit(template, count) {
@@ -403,7 +433,12 @@
     const tbody = el("tbody");
     for (const row of rows) {
       const line = el("tr");
-      row.forEach((cell, index) => line.append(el("td", measures.has(columns[index]) ? { class: "number" } : {}, display(cell))));
+      row.forEach((cell, index) => {
+        const { text, title } = cellText(cell);
+        const attributes = measures.has(columns[index]) ? { class: "number" } : {};
+        if (title) attributes.title = title;
+        line.append(el("td", attributes, text));
+      });
       tbody.append(line);
     }
     return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), tbody));
@@ -470,10 +505,11 @@
     const layout = chartLayout(columns, rows, measures);
     if (!layout) return area;
     const rule = stackRule(body, columns, layout);
-    const plain = layout.timeIndex !== undefined ? "lines" : "bars";
+    const overTime = layout.timeIndex !== undefined && new Set(rows.map((row) => row[layout.timeIndex])).size > 1;
+    const plain = overTime ? "lines" : "bars";
     const draw = (view) => (view === "stacked"
       ? stackedChart(columns, rows, layout)
-      : layout.timeIndex !== undefined
+      : overTime
         ? lineChart(columns, rows, layout.measureIndex, layout.timeIndex, layout.series)
         : barChart(columns, rows, layout.measureIndex, layout.dimensions));
     const canvas = el("div", {});
@@ -567,7 +603,7 @@
     }
     times.forEach((time, i) => {
       const anchor = times.length === 1 ? "middle" : i === 0 ? "start" : i === times.length - 1 ? "end" : "middle";
-      svg.append(svgText(x(time), CHART.height - 10, display(time).slice(0, 10), anchor));
+      svg.append(svgText(x(time), CHART.height - 10, cellText(time).text.slice(0, 10), anchor));
     });
     labelExtremes(svg, rows, measureIndex, scale);
     const wrapper = document.createDocumentFragment();
@@ -582,8 +618,11 @@
     const plot = CHART.width - CHART.left - CHART.right;
     const slot = plot / rows.length;
     const width = Math.max(2, slot * 0.7);
+    // A dimension every bar shares (the one quarter, say) says nothing on the axis.
+    const varying = dimensions.filter((d) => new Set(rows.map((row) => display(row[d]))).size > 1);
+    const labelled = varying.length ? varying : dimensions;
     rows.forEach((row, index) => {
-      const label = dimensions.map((d) => display(row[d])).join(" · ");
+      const label = labelled.map((d) => cellText(row[d]).text).join(" · ");
       const top = Math.min(scale.y(row[measureIndex]), scale.zero);
       const height = Math.abs(scale.y(row[measureIndex]) - scale.zero);
       const left = CHART.left + index * slot + (slot - width) / 2;
@@ -638,7 +677,7 @@
       const anchor = xs.length === 1 ? "middle" : i === 0 ? "start" : i === xs.length - 1 ? "end" : "middle";
       const centre = CHART.left + i * slot + slot / 2;
       const at = anchor === "start" ? CHART.left + i * slot + (slot - width) / 2 : anchor === "end" ? CHART.left + i * slot + (slot + width) / 2 : centre;
-      svg.append(svgText(at, CHART.height - 10, display(x).slice(0, 14), anchor));
+      svg.append(svgText(at, CHART.height - 10, cellText(x).text.slice(0, 14), anchor));
     });
     const legend = el("div", { class: "legend" });
     names.forEach((name, i) => legend.append(el("span", { style: `--swatch: var(--series-${i % SERIES_COLOURS})` }, name)));
