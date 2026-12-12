@@ -201,3 +201,31 @@ def test_a_refused_card_query_keeps_its_own_chain(builtins, warehouse):
         },
     )
     assert chain_of(builtins, result) == result["_meta"]["vecten/receipt"]["id"]
+
+
+def test_the_server_accepts_the_report_the_card_builds(builtins, warehouse):
+    parent = saved_receipt(builtins)
+    request = {"metrics": ["revenue"], "question": "Sales?"}
+    report = {
+        "question": "Sales?",
+        "expected": "Revenue excluding refunds",
+        "returned": json.dumps({"rows": [[42]]}, indent=2),
+        "tool_calls": [
+            {"name": "query_metrics", "arguments": request, "receipt": parent},
+            {
+                "name": "answer_card_query",
+                "arguments": {**request, "dimensions": ["orders.email"], "parent_receipt": parent},
+                "receipt": receipt(None)["id"],
+            },
+        ],
+        "category": "wrong definition",
+        "raised_by": "user",
+    }
+    result = call(builtins, "report_feedback", report, capabilities=None)
+    assert not result.get("isError"), result
+    stored = builtins.runtime.state.get("feedback", json.loads(result["content"][0]["text"])["id"])
+    assert stored["raised_by"] == "user" and stored["category"] == "wrong definition"
+    kept = [json.loads(c["text"]) for c in stored["evidence"]["tool_calls"]]
+    assert [(c["name"], c["receipt"]) for c in kept] == [
+        (c["name"], c["receipt"]) for c in report["tool_calls"]
+    ]

@@ -386,3 +386,94 @@ def test_a_failed_change_keeps_the_answer_and_does_not_tell_the_model(host):
 def test_no_controls_without_a_metric_request(host, request_):
     card = asked(host, request_) if request_ else show(host, ANSWER)
     assert card.locator("#controls").count() == 0
+
+
+REPORT_ID = "01JF5REPORTIDABCDEFGHJKMN0"
+ACCEPTED = {
+    "result": {
+        "content": [{"type": "text", "text": json.dumps({"id": REPORT_ID, "status": "accepted"})}]
+    }
+}
+
+
+def report(card, category="wrong definition", expected="Revenue excluding refunds"):
+    card.locator("button#report-open").click()
+    card.locator("select#report-category").select_option(category)
+    card.locator("textarea#report-expected").fill(expected)
+    card.locator("button#report-send").click()
+
+
+def test_a_report_sends_the_original_call_and_every_change_as_the_person(host):
+    card = asked(host)
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("select#grain").select_option("quarter")
+    wait_receipt(card, SECOND)
+    host.evaluate("r => window.replies.push(r)", ACCEPTED)
+    report(card)
+    card.locator("#report-status", has_text=REPORT_ID).wait_for(timeout=5000)
+    sent = host.evaluate("window.calls")[-1]
+    assert sent["name"] == "report_feedback"
+    arguments = sent["arguments"]
+    assert arguments["raised_by"] == "user"
+    assert arguments["category"] == "wrong definition"
+    assert arguments["expected"] == "Revenue excluding refunds"
+    assert arguments["question"] == REQUEST["question"]
+    assert arguments["returned"] == answered(SECOND)["result"]["content"][0]["text"]
+    quarterly = {**REQUEST, "time": {**REQUEST["time"], "grain": "quarter"}}
+    assert arguments["tool_calls"] == [
+        {"name": "query_metrics", "arguments": REQUEST, "receipt": RECEIPT["id"]},
+        {
+            "name": "answer_card_query",
+            "arguments": {**quarterly, "parent_receipt": RECEIPT["id"]},
+            "receipt": SECOND["id"],
+        },
+    ]
+    assert card.locator("form#report").count() == 0
+
+
+def test_the_report_keeps_the_original_call_and_the_latest_changes_within_twenty(host):
+    card = asked(host)
+    grains = ["quarter", "year"] * 11
+    for index, grain in enumerate(grains):
+        receipt = {**RECEIPT, "id": f"01JF6CHANGE{index:015d}"}
+        host.evaluate("r => window.replies.push(r)", answered(receipt))
+        card.locator("select#grain").select_option(grain)
+        wait_receipt(card, receipt)
+    host.evaluate("r => window.replies.push(r)", ACCEPTED)
+    report(card, "wrong value", "Smaller")
+    card.locator("#report-status", has_text=REPORT_ID).wait_for(timeout=5000)
+    calls = host.evaluate("window.calls")[-1]["arguments"]["tool_calls"]
+    assert len(calls) == 20
+    assert calls[0]["receipt"] == RECEIPT["id"]
+    assert calls[-1]["receipt"] == f"01JF6CHANGE{len(grains) - 1:015d}"
+
+
+def test_a_report_needs_a_category_and_what_was_expected(host):
+    card = asked(host)
+    card.locator("button#report-open").click()
+    card.locator("button#report-send").click()
+    card.locator("textarea#report-expected").fill("Something")
+    card.locator("button#report-send").click()
+    host.wait_for_timeout(300)
+    assert host.evaluate("window.calls") == []
+
+
+def test_a_failed_report_keeps_the_form_and_says_so(host):
+    card = asked(host)
+    host.evaluate(
+        "r => window.replies.push(r)", {"error": {"code": -32603, "message": "rate limited"}}
+    )
+    report(card)
+    card.locator("#report-status", has_text="rate limited").wait_for(timeout=5000)
+    assert card.locator("textarea#report-expected").input_value() == "Revenue excluding refunds"
+
+
+def test_the_form_offers_exactly_the_servers_categories(host):
+    from vecten_mcp.tool_service import CATEGORIES
+
+    card = asked(host)
+    card.locator("button#report-open").click()
+    offered = card.locator("select#report-category option").evaluate_all(
+        "os => os.map(o => o.value).filter(Boolean)"
+    )
+    assert offered == list(CATEGORIES)

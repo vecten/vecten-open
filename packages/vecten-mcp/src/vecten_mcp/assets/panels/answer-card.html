@@ -46,6 +46,12 @@
   #controls .chip button { border: 0; background: transparent; padding: 0 6px; color: var(--muted); }
   #controls[aria-busy="true"] { opacity: .6; }
   #update-error { flex-basis: 100%; margin: 0; }
+  #report-area { margin-top: 10px; font-size: 12px; }
+  #report-area > button, #report button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  #report { display: grid; gap: 6px; max-width: 520px; }
+  #report select, #report textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  #report textarea { min-height: 56px; resize: vertical; }
+  #report-status { margin: 6px 0 0; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
   .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
@@ -81,8 +87,11 @@
   const SERIES_COLOURS = 6;
   const CHART = { width: 640, height: 240, left: 64, right: 12, top: 10, bottom: 28 };
   const GRAINS = ["day", "week", "month", "quarter", "year"];
+  // report_feedback's categories and its cap on tool_calls; the server rejects anything else.
+  const CATEGORIES = ["wrong value", "missing metric", "missing dataset", "wrong definition", "access denied"];
+  const CALL_CAP = 20;
   // The request behind the answer on show, and the first answer the host delivered.
-  const state = { request: null, original: null, originalRequest: null, current: null, busy: false };
+  const state = { input: null, request: null, original: null, originalRequest: null, current: null, busy: false, calls: [] };
 
   // --- JSON-RPC with the host over postMessage -----------------------------------------
   let nextId = 1;
@@ -105,10 +114,14 @@
       if (message.error) reject(message.error); else resolve(message.result);
       return;
     }
-    if (message.method === "ui/notifications/tool-input") state.request = metricRequest((message.params || {}).arguments);
+    if (message.method === "ui/notifications/tool-input") {
+      state.input = (message.params || {}).arguments || null;
+      state.request = metricRequest(state.input);
+    }
     if (message.method === "ui/notifications/tool-result") {
       state.original = state.current = message.params || {};
       state.originalRequest = state.request;
+      state.calls = originalCall(state.input, state.original);
       render(state.current);
     }
     if (message.method === "ui/notifications/host-context-changed") applyContext(message.params);
@@ -175,6 +188,7 @@
     else if (body.resolution === "refused") view = refusalView(body);
     else view = answerView(body);
     if (state.request) view.prepend(controlsView());
+    view.append(reportArea());
     target.replaceChildren(view);
     reportSize();
   }
@@ -253,11 +267,74 @@
     state.request = next;
     state.current = result;
     state.busy = false;
+    state.calls.push({ name: "answer_card_query", arguments: { ...next, parent_receipt: parent }, receipt: receiptOf(result) });
     render(result);
     if (!result.isError) {
       tellModel(`In the Vecten answer card the person changed the answer to ${describeRequest(next)}. ` +
         `It now shows receipt ${receiptOf(result)}, changed from receipt ${parent}. Cite that receipt for the figures on the card.`);
     }
+  }
+
+  // --- Reporting a wrong answer: the person's report, with the calls behind the answer ----
+  function originalCall(input, result) {
+    if (!input) return [];
+    const name = typeof input.sql === "string" ? "sql-exec" : input.parent_receipt ? "answer_card_query" : "query_metrics";
+    return [{ name, arguments: input, receipt: receiptOf(result) }];
+  }
+
+  function reportedCalls() {
+    const calls = state.calls;
+    return calls.length <= CALL_CAP ? calls : [calls[0], ...calls.slice(-(CALL_CAP - 1))];
+  }
+
+  function returnedText(result) {
+    const first = (result.content || [])[0];
+    if (first && first.type === "text") return first.text;
+    return JSON.stringify(result.structuredContent || {});
+  }
+
+  function reportArea() {
+    const area = el("section", { id: "report-area" });
+    const open = el("button", { type: "button", id: "report-open" }, "Report a wrong answer");
+    open.addEventListener("click", () => { area.replaceChildren(reportForm(area)); reportSize(); });
+    area.append(open);
+    return area;
+  }
+
+  function reportForm(area) {
+    const category = el("select", { id: "report-category", required: "" }, el("option", { value: "" }, "What is wrong?"));
+    for (const name of CATEGORIES) category.append(el("option", { value: name }, name));
+    const expected = el("textarea", { id: "report-expected", required: "", maxlength: "4096", placeholder: "What did you expect?" });
+    const send = el("button", { type: "submit", id: "report-send" }, "Send report");
+    const status = el("p", { id: "report-status", role: "status" });
+    const form = el("form", { id: "report" }, category, expected, el("div", {}, send));
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      send.disabled = true;
+      status.replaceChildren("Sending…");
+      const args = {
+        question: typeof (state.input || {}).question === "string" ? state.input.question : "",
+        expected: expected.value,
+        returned: returnedText(state.current),
+        tool_calls: reportedCalls(),
+        category: category.value,
+        raised_by: "user",
+      };
+      try {
+        const result = await request("tools/call", { name: "report_feedback", arguments: args });
+        const body = bodyOf(result);
+        if (result.isError || !body.id) throw new Error(display(body.error || "The report was not accepted."));
+        area.replaceChildren(el("p", { id: "report-status", role: "status" },
+          "Reported. Report id ", el("code", {}, display(body.id)), ". An admin sees it as a gap to fix."));
+      } catch (error) {
+        send.disabled = false;
+        status.replaceChildren(`The report was not sent: ${display((error && error.message) || error)}`);
+      }
+      reportSize();
+    });
+    const wrapper = document.createDocumentFragment();
+    wrapper.append(form, status);
+    return wrapper;
   }
 
   function showOriginal() {
