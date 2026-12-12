@@ -100,6 +100,40 @@ grain SHALL be an `answer_card_query` call.
 - **WHEN** the person changes the grouping from `country` to `region`
 - **THEN** the card calls `answer_card_query` and renders that response with its receipt, not a regrouping of the loaded rows
 
+### Requirement: The card charts only what it can place truthfully
+
+The card SHALL take the time column from the request's time dimension, matching a column by
+its full or unqualified name, and SHALL guess it from the values only when it has no request.
+It MUST NOT stack a `sum_across_non_time` metric unless the time column is known from the
+request and is the x axis. It SHALL leave out of the chart any value that is not a plain
+decimal and, on a time axis, any row without a date, and SHALL say in a note how many rows it
+left out. A line SHALL break where a series has no value for a period. The card SHALL draw no
+chart for a result cut by the row limit, or for more than six series, and SHALL say why. It
+SHALL keep the server's row order in the table and bars, ordering only a time axis by time.
+Bars and stacks SHALL start from a drawn zero line. A line chart whose scale does not start
+at 0 SHALL say so. At month grain the card MAY show a served date such as `2026-10-01` as
+`Oct 2026`.
+
+#### Scenario: Semi-additive metric without a known time column
+
+- **WHEN** the card shows a `semi_additive` metric and no request names its time dimension
+- **THEN** it offers no stacked view and says that it cannot tell which column is time
+
+#### Scenario: Missing values
+
+- **WHEN** one row's value is NULL and another's is `1,234.50`
+- **THEN** neither is drawn, the line breaks there, and a note says `2 values not charted: no number`
+
+#### Scenario: Result cut by the row limit
+
+- **WHEN** the rows returned reach the query's `LIMIT`
+- **THEN** the card shows the table and the limit notice, and says the chart is hidden because the result is cut
+
+#### Scenario: Ranked rows
+
+- **WHEN** the server returns countries ordered by revenue, highest first
+- **THEN** the table and the bars keep that order
+
 ### Requirement: The card shows provenance
 
 The answer card SHALL show the receipt id, the model commit, the definitions used and,
