@@ -7,6 +7,7 @@ from sqlglot import exp
 
 from vecten_shared.osi.expressions import DialectMissing, selected_expression
 from vecten_shared.osi.extensions import read_vecten_extension
+from vecten_shared.osi.refusal_messages import refusal_message
 from vecten_shared.osi.validate import DISPLAY_LENGTHS, GRAINS
 
 OPERATORS = {
@@ -152,6 +153,7 @@ class Compiler:
                 "resolution": "refused",
                 "reason": refusal.reason,
                 "context": refusal.context,
+                "message": refusal_message(refusal.reason, refusal.context),
                 "skeleton": skeleton,
                 "sql": None,
                 "parameters": [],

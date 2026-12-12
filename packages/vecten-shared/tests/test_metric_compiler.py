@@ -203,7 +203,7 @@ def test_golden_refusals(case):
     assert result["resolution"] == "refused", result
     assert result["sql"] is None and result["parameters"] == []
     assert result["reason"] == REASONS[case]
-    golden = {key: result[key] for key in ("reason", "context", "skeleton")}
+    golden = {key: result[key] for key in ("reason", "context", "skeleton", "message")}
     path = GOLDEN / "refusals" / f"{case}.json"
     if os.environ.get("VECTEN_UPDATE_GOLDEN"):
         path.parent.mkdir(exist_ok=True)
@@ -300,3 +300,37 @@ def test_column_info_withholds_an_extension_that_names_a_denied_column(tmp_path)
     assert model.compile(query)["column_info"]["net_revenue"]["unit"] == "EUR"
     hidden = model.compile(query, denied={"orders.customer_email"})
     assert hidden["column_info"] == {"net_revenue": {"kind": "metric"}}
+
+
+REFUSAL_REASONS = (
+    "join_required",
+    "unknown_metric",
+    "unknown_field",
+    "ambiguous_dataset",
+    "dialect_missing",
+    "rollup_not_allowed",
+)
+
+
+@pytest.mark.parametrize("reason", REFUSAL_REASONS)
+def test_every_refusal_reason_has_a_message_with_a_next_step(reason):
+    from vecten_shared.osi.refusal_messages import refusal_message
+
+    message = refusal_message(reason, {})
+    assert message and "Next step:" in message
+
+
+def test_a_reason_without_a_message_fails_loudly():
+    from vecten_shared.osi.refusal_messages import refusal_message
+
+    with pytest.raises(ValueError, match="no_such_reason"):
+        refusal_message("no_such_reason", {})
+
+
+def test_dialect_missing_message_names_the_definition_and_dialect():
+    from vecten_shared.osi.refusal_messages import refusal_message
+
+    message = refusal_message(
+        "dialect_missing", {"definition": "metric total_revenue", "dialect": "snowflake"}
+    )
+    assert "metric total_revenue" in message and "snowflake" in message

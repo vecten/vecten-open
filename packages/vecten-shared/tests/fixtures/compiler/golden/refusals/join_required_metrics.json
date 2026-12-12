@@ -16,6 +16,7 @@
       ]
     }
   },
+  "message": "This needs data from more than one dataset (customers, orders), and query_metrics reads one dataset per question. The model relates them through buyer, on customer_email = email. Next step: finish the SQL skeleton and run it with sql-exec.",
   "reason": "join_required",
   "skeleton": "SELECT /* complete the requested calculation */ * FROM marts.orders AS \"orders\" JOIN marts.customers AS \"customers\" ON \"orders\".\"customer_email\" = \"customers\".\"email\""
 }
