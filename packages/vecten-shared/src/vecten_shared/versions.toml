@@ -65,6 +65,9 @@ create_github_app_token = "actions/create-github-app-token@64ab729a6294000f5aa4a
 # its tag names the playwright version uv.lock resolves for the `browser` group.
 # Keeps images that CI tests would otherwise build from package archives between runs.
 cache_action = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
+# Carry each unit shard's coverage data to the job that combines it and enforces the floor.
+upload_artifact = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
+download_artifact = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"
 playwright_image = "mcr.microsoft.com/playwright/python:v1.64.1-noble@sha256:330d401ae23c905896a0c26c66c36fc971b621519e7b11b435a8328d7bf6e031"
 
 [dbt_packages]
