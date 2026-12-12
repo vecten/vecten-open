@@ -267,11 +267,17 @@
     let result;
     try {
       result = await request("tools/call", { name: "answer_card_query", arguments: { ...next, parent_receipt: parent } });
+      // A refused or failed change is not a new answer: the answer on show stays.
+      if (result && result.isError && bodyOf(result).resolution !== "refused") {
+        throw new Error(display(bodyOf(result).error || "the server did not answer"));
+      }
     } catch (error) {
       setBusy(false);
       const bar = document.getElementById("controls");
       const old = document.getElementById("update-error");
       if (old) old.remove();
+      const grain = document.getElementById("grain");
+      if (grain && state.request.time) grain.value = state.request.time.grain;
       bar.append(el("p", { class: "problem", id: "update-error" },
         `The answer could not be changed: ${display((error && error.message) || error)}`));
       reportSize();

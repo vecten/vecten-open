@@ -649,3 +649,21 @@ def test_axis_labels_show_dates_and_leave_out_what_every_bar_shares(host):
     card.locator("#views button[data-view='stacked']").click()
     ticks = svg_texts(card.locator("#chart svg[data-kind='stacked'] text"))
     assert "2026-10-01" in ticks and not any("T00" in tick for tick in ticks)
+
+
+def test_a_change_the_server_refuses_keeps_the_answer_and_says_why(host):
+    card = asked(host)
+    refused = {
+        "result": {
+            "content": [{"type": "text", "text": "Tool not available for this client."}],
+            "isError": True,
+        }
+    }
+    host.evaluate("r => window.replies.push(r)", refused)
+    card.locator("select#grain").select_option("quarter")
+    card.locator("#update-error").wait_for(timeout=5000)
+    assert "Tool not available for this client." in card.locator("#update-error").inner_text()
+    assert card.locator("[data-state]").first.get_attribute("data-state") == "answer"
+    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    assert card.locator("select#grain").input_value() == "month"
+    assert host.evaluate("window.contexts") == []
