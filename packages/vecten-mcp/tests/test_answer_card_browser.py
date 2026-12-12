@@ -808,3 +808,43 @@ def test_a_change_the_server_refuses_keeps_the_answer_and_says_why(host):
     assert RECEIPT["id"] in card.locator("#receipt").inner_text()
     assert card.locator("select#grain").input_value() == "month"
     assert host.evaluate("window.contexts") == []
+
+
+REFUSED_CHANGE: RefusalBody = {
+    "resolution": "refused",
+    "reason": "unknown_field",
+    "context": {"field": "sales_order.order_month"},
+    "sql": None,
+    "receipt": SECOND,
+}
+
+
+@pytest.mark.parametrize("is_error", [False, True], ids=["plain-result", "error-result"])
+def test_a_refused_change_keeps_the_answer_says_why_and_tells_the_model_nothing(host, is_error):
+    card = asked(host)
+    reply: Reply = {"result": result(REFUSED_CHANGE, is_error=is_error, receipt=SECOND)}
+    host.evaluate("r => window.replies.push(r)", reply)
+    card.locator("select#grain").select_option("quarter")
+    card.locator("#update-error").wait_for(timeout=5000)
+    said = card.locator("#update-error").inner_text()
+    assert "unknown_field" in said and "sales_order.order_month" in said
+    assert card.locator("[data-state]").first.get_attribute("data-state") == "answer"
+    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    assert SECOND["id"] not in card.locator("#receipt").inner_text()
+    assert card.locator("select#grain").input_value() == "month"
+    assert card.locator("button#original").count() == 0
+    assert host.evaluate("window.contexts") == []
+
+
+def test_after_a_refused_change_the_next_change_names_the_answer_on_show(host):
+    card = asked(host)
+    refused: Reply = {"result": result(REFUSED_CHANGE, receipt=SECOND)}
+    host.evaluate("r => window.replies.push(r)", refused)
+    card.locator("select#grain").select_option("quarter")
+    card.locator("#update-error").wait_for(timeout=5000)
+    host.evaluate("r => window.replies.push(r)", answered(THIRD))
+    card.locator("select#grain").select_option("year")
+    wait_receipt(card, THIRD)
+    _, second = host.evaluate("window.calls")
+    assert second["arguments"]["parent_receipt"] == RECEIPT["id"]
+    assert card.locator("#update-error").count() == 0

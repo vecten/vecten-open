@@ -271,6 +271,11 @@
     request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
   }
 
+  function refusalSummary(body) {
+    const context = Object.entries(body.context || {}).map(([key, value]) => `${display(key)}: ${display(value)}`);
+    return `the server refused it (${[display(body.reason), ...context].join("; ")})`;
+  }
+
   async function change(next) {
     if (state.busy) return;
     const parent = receiptOf(state.current);
@@ -278,10 +283,11 @@
     let result;
     try {
       result = await request("tools/call", { name: "answer_card_query", arguments: { ...next, parent_receipt: parent } });
-      // A refused or failed change is not a new answer: the answer on show stays.
-      if (result && result.isError && bodyOf(result).resolution !== "refused") {
-        throw new Error(display(bodyOf(result).error || "the server did not answer"));
-      }
+      // A refused or failed change is not a new answer: the answer on show stays, and the
+      // model is told nothing, since a refused receipt holds no figures.
+      const body = bodyOf(result);
+      if (body.resolution === "refused") throw new Error(refusalSummary(body));
+      if (result && result.isError) throw new Error(display(body.error || "the server did not answer"));
     } catch (error) {
       setBusy(false);
       const bar = document.getElementById("controls");

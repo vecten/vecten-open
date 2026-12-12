@@ -136,10 +136,17 @@ from them.
 
 ### Requirement: The card keeps the model informed
 
-After each `answer_card_query` that returns, the answer card SHALL update the model's
-context with one line naming the new request and its receipt id.
+After each `answer_card_query` that returns an answer, the answer card SHALL update the
+model's context with one line naming the new request and its receipt id. A change the server
+refuses or fails SHALL leave the answer on show, say why next to the controls, and leave the
+model's context unchanged, since a refused receipt holds no figures.
 
 #### Scenario: Re-query summary
 
 - **WHEN** the person changes the grain to `quarter` and the call returns
 - **THEN** the card sends `ui/update-model-context` naming the metric, dimensions, grain and new receipt id
+
+#### Scenario: Refused change
+
+- **WHEN** the person stops grouping by `order_month` and the server refuses the change with `unknown_field`
+- **THEN** the card keeps the answer and receipt on show, shows the reason and its context, and sends no `ui/update-model-context`
