@@ -87,7 +87,9 @@ Both query tools use these settings. A signed-in human admin can change them wit
 
 The executor prefixes SQL with `/* vecten <receipt id> */` and also sets Snowflake's query tag.
 Results contain rows, columns, the executed bound SQL, its parameterized template, parsed
-references and receipt. The audit records the SQL hash, tables, columns, row count and model
+references and receipt, plus `row_limit`, the most rows the statement could return once the
+row cap clamped its `LIMIT`, and `limit_reached`, true when that many came back: the result
+may continue past its last row. The audit records the SQL hash, tables, columns, row count and model
 revision. Timeout failures retain their receipt and use audit error class `timeout`; driver
 error messages are not returned. Cancellation waits for the bounded worker to finish so its
 query evidence is recorded before the invocation's audit is finalized.

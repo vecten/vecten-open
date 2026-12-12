@@ -5,6 +5,15 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Added
+
+- `query_metrics` answers say how to present them: `column_info` (each column's kind, and the
+  `label` and `unit` the model declares with the new Vecten extension keys), and with a time
+  grain, `time` naming the time column, its grain, the as-of instant and the periods the
+  answer does not cover whole, such as the running month. Refusals carry a plain-language
+  `message` with a next step. `query_metrics` and `sql-exec` answers carry `row_limit` and
+  `limit_reached`.
+
 ### Fixed
 
 - `query_metrics` sorting by a field or metric that exists but is not selected is still

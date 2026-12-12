@@ -163,6 +163,8 @@ One element carries at most one such entry. A wrong value is a model error namin
 | metric | `non_additive_over` | `time`, the dimension a semi-additive metric must not be summed across |
 | metric | `rollup` | `last` or `first`: which period's value stands for a coarser period |
 | metric | `verified` | any JSON value recording who checked the definition and when, such as `{"by": "ana@example.com", "on": "2026-10-01"}`; `query_metrics` returns it with every answer |
+| metric or field | `label` | a display name of 1 to 100 characters on one line, such as `"Net revenue"`; `query_metrics` returns it in `column_info` |
+| metric or field | `unit` | what the values are measured in, 1 to 32 characters on one line, such as `"EUR"`, `"%"` or `"orders"`; shown beside the figures and never used to scale or convert them |
 | dataset | `snapshot_derived` | `true` or `false`, written by the generator |
 | dataset | `grain` | `day`, `week`, `month`, `quarter` or `year`: one row per entity per this period. A request for a semi-additive metric needs both this key on its home dataset and a `time.grain` in the request; without either the server refuses with `rollup_not_allowed` |
 
