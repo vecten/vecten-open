@@ -116,12 +116,14 @@ rows. A result cut by the row cap SHALL say so.
 The answer card SHALL let the person send a report by choosing one of the five feedback
 categories and writing what they expected. It SHALL call `report_feedback` with
 `raised_by: "user"`, the question, the text of what was returned, and as `tool_calls` the
-original call and every `answer_card_query` call that followed it, at most 20.
+original call and every `answer_card_query` call that followed it, at most 20. Each field
+SHALL have a visible label, and the form SHALL say that the report includes the question, the
+answer shown and the calls behind it.
 
 #### Scenario: Report from the card
 
 - **WHEN** the person flags an answer as `wrong definition` and writes "Revenue excluding refunds"
-- **THEN** the card calls `report_feedback` with those values and `raised_by: "user"`, and shows the returned report id
+- **THEN** the card calls `report_feedback` with those values and `raised_by: "user"`, shows the returned report id, and offers to report another wrong answer
 
 ### Requirement: The card renders content as untrusted text
 
@@ -139,7 +141,11 @@ from them.
 After each `answer_card_query` that returns an answer, the answer card SHALL update the
 model's context with one line naming the new request and its receipt id. A change the server
 refuses or fails SHALL leave the answer on show, say why next to the controls, and leave the
-model's context unchanged, since a refused receipt holds no figures.
+model's context unchanged, since a refused receipt holds no figures. Under the question the
+card SHALL always say which answer is on show: the original or the changed request, with its
+receipt id. A call the host does not answer within 30 seconds SHALL count as failed. If the
+host does not accept the context update, the card SHALL tell the person to mention the
+receipt id on show.
 
 #### Scenario: Re-query summary
 
@@ -150,3 +156,13 @@ model's context unchanged, since a refused receipt holds no figures.
 
 - **WHEN** the person stops grouping by `order_month` and the server refuses the change with `unknown_field`
 - **THEN** the card keeps the answer and receipt on show, shows the reason and its context, and sends no `ui/update-model-context`
+
+#### Scenario: Host that never answers
+
+- **WHEN** the person changes the grain and the host sends no reply within 30 seconds
+- **THEN** the card keeps the answer on show, says the server did not answer, and enables the controls again
+
+#### Scenario: Context update refused
+
+- **WHEN** a change returns an answer and the host answers `ui/update-model-context` with an error
+- **THEN** the card says the chat was not told and names the receipt id on show
