@@ -28,6 +28,9 @@
   .muted { color: var(--muted); }
   #question { font-size: 15px; font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
   #showing { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
+  #showing:focus { outline: none; }
+  #showing:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   .problem { background: var(--bad-bg); color: var(--bad-ink); border-radius: 6px; padding: 10px 12px; }
   .problem dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
@@ -44,18 +47,26 @@
   #no-stack { font-size: 12px; margin: 0 0 6px; }
   #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 12px; }
   #controls label { color: var(--muted); }
-  #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+  #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-height: 28px; }
   #controls button { cursor: pointer; }
-  #controls .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--soft); border-radius: 999px; padding: 2px 4px 2px 10px; }
-  #controls .chip button { border: 0; background: transparent; padding: 0 6px; color: var(--muted); }
-  #controls[aria-busy="true"] { opacity: .6; }
+  /* WebKit ignores min-height on a styled select but honours height. */
+  #controls select, #report select { box-sizing: border-box; height: 28px; }
+  #controls .chip { display: inline-flex; align-items: center; gap: 2px; background: var(--soft); border-radius: 999px; padding: 2px 2px 2px 10px; }
+  #controls .chip button { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; border: 0; border-radius: 999px; background: transparent; padding: 0; font-size: 15px; line-height: 1; color: var(--muted); }
+  #controls[aria-busy="true"] select, #controls[aria-busy="true"] button { opacity: .6; }
+  #updating { color: var(--muted); }
   #update-error { flex-basis: 100%; margin: 0; }
+  #update-error:focus { outline: none; }
+  #update-error:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #model-notice { font-size: 12px; margin: -4px 0 8px; }
   #report-area { margin-top: 10px; font-size: 12px; }
-  #report-area > button, #report button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
-  #report { display: grid; gap: 6px; max-width: 520px; }
-  #report select, #report textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  #report-area > button, #report button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
+  #report { display: grid; gap: 4px; max-width: 520px; }
+  #report label { color: var(--muted); margin-top: 2px; }
+  #report select, #report textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-height: 28px; }
   #report textarea { min-height: 56px; resize: vertical; }
-  #report-status { margin: 6px 0 0; }
+  #report-includes { margin: 2px 0; }
+  #report-status { margin: 6px 0; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
   .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
@@ -77,9 +88,10 @@
 </style>
 </head>
 <body>
-<main id="card" aria-live="polite">
+<main id="card">
   <header><svg class="logo" aria-hidden="true" viewBox="0 0 1710 320" fill="currentColor"><path d="M156.48 88.6391V129.839L0 7.03906V115.519L82.48 180.239L0 223.199V319.999L156.48 238.319V197.199L312.96 319.999V211.519L230.56 146.799L312.96 103.759V7.03906L156.48 88.6391Z"/><path d="M496.959 267.599L425.359 59.3594H477.199L527.839 208.719H536.079L586.319 59.3594H638.559L566.559 267.599H497.039H496.959Z"/><path d="M757.041 271.759C737.281 271.759 719.361 267.119 703.121 257.759C686.961 248.399 674.241 235.519 665.041 219.119C655.841 202.639 651.281 184.159 651.281 163.599C651.281 143.039 655.841 124.479 665.041 108.079C674.241 91.5994 686.881 78.7194 703.121 69.3594C719.281 59.9994 737.281 55.3594 757.041 55.3594C776.801 55.3594 793.281 59.9194 808.881 68.9594C824.481 77.9994 836.801 90.3994 845.681 106.159C854.561 121.919 859.041 139.439 859.041 158.639C859.041 163.279 858.801 167.599 858.401 171.599C858.001 175.599 857.521 178.399 856.961 180.079H701.041C702.161 189.679 705.281 198.319 710.481 205.999C715.681 213.679 722.321 219.599 730.401 223.679C738.481 227.759 747.361 229.839 756.961 229.839C767.361 229.839 776.481 227.679 784.321 223.279C792.161 218.879 798.081 213.519 802.241 207.199H853.281C849.681 217.919 843.761 228.159 835.361 237.839C826.961 247.599 816.241 255.679 803.041 262.079C789.841 268.559 774.481 271.759 756.961 271.759H757.041ZM809.681 146.239C808.561 136.879 805.681 128.479 801.041 120.959C796.401 113.439 790.241 107.439 782.721 103.039C775.201 98.6394 766.561 96.4794 756.961 96.4794C746.801 96.4794 737.761 98.6394 729.841 103.039C721.921 107.439 715.441 113.359 710.481 120.959C705.521 128.479 702.401 136.959 701.041 146.239H809.681Z"/><path d="M995.28 271.759C975.52 271.759 957.599 267.119 941.359 257.759C925.199 248.399 912.48 235.519 903.28 219.119C894.08 202.639 889.52 184.159 889.52 163.599C889.52 143.039 894.08 124.479 903.28 108.079C912.48 91.6794 925.119 78.7194 941.359 69.3594C957.519 59.9994 975.52 55.3594 995.28 55.3594C1013.68 55.3594 1029.76 59.0394 1043.6 66.4794C1057.44 73.9194 1068.64 83.5994 1077.12 95.6794C1085.6 107.759 1091.28 120.959 1094 135.199H1043.84C1040.56 125.359 1034.88 117.279 1026.8 111.119C1018.72 104.959 1008.24 101.839 995.28 101.839C985.12 101.839 975.76 104.399 967.28 109.439C958.8 114.559 952.08 121.759 947.12 131.279C942.16 140.719 939.68 151.519 939.68 163.599C939.68 175.679 942.16 186.399 947.12 195.919C952.08 205.359 958.8 212.719 967.28 217.919C975.76 223.119 985.12 225.759 995.28 225.759C1008.16 225.759 1018.64 222.559 1026.8 216.079C1034.88 209.679 1040.56 201.199 1043.84 190.799H1094C1091.28 205.359 1085.6 218.799 1077.12 231.119C1068.64 243.439 1057.44 253.359 1043.6 260.719C1029.76 268.159 1013.6 271.839 995.28 271.839V271.759Z"/><path d="M1198.16 267.6C1181.44 267.6 1168.56 263.36 1159.68 254.88C1150.8 246.4 1146.32 234.48 1146.32 219.12V106.4H1113.36V59.52H1146.32V26L1196.08 0V59.36H1243.44V106.24H1196.08V208.72C1196.08 213.36 1197.2 216.8 1199.36 219.04C1201.52 221.2 1204.96 222.32 1209.68 222.32H1243.44V267.6H1198.16Z"/><path d="M1374.72 271.759C1354.96 271.759 1337.04 267.119 1320.8 257.759C1304.64 248.399 1291.92 235.519 1282.72 219.119C1273.52 202.639 1268.96 184.159 1268.96 163.599C1268.96 143.039 1273.52 124.479 1282.72 108.079C1291.92 91.6794 1304.56 78.7194 1320.8 69.3594C1336.96 59.9994 1354.96 55.3594 1374.72 55.3594C1394.48 55.3594 1410.96 59.9194 1426.56 68.9594C1442.16 77.9994 1454.48 90.3994 1463.36 106.159C1472.24 121.919 1476.72 139.439 1476.72 158.639C1476.72 163.279 1476.48 167.599 1476.08 171.599C1475.68 175.599 1475.2 178.399 1474.64 180.079H1318.72C1319.84 189.679 1322.96 198.319 1328.16 205.999C1333.36 213.679 1340 219.599 1348.08 223.679C1356.16 227.759 1365.04 229.839 1374.64 229.839C1385.04 229.839 1394.16 227.679 1402 223.279C1409.84 218.879 1415.76 213.519 1419.92 207.199H1470.96C1467.36 217.919 1461.44 228.159 1453.04 237.839C1444.64 247.599 1433.92 255.679 1420.72 262.079C1407.52 268.559 1392.16 271.759 1374.64 271.759H1374.72ZM1427.36 146.239C1426.24 136.879 1423.36 128.479 1418.72 120.959C1414.08 113.439 1407.92 107.439 1400.4 103.039C1392.88 98.6394 1384.24 96.4794 1374.64 96.4794C1364.48 96.4794 1355.44 98.6394 1347.52 103.039C1339.6 107.439 1333.12 113.359 1328.16 120.959C1323.2 128.479 1320.08 136.959 1318.72 146.239H1427.36Z"/><path d="M1518.32 267.603V59.3631H1561.52L1565.6 79.5231H1567.68C1572.64 73.2031 1580.32 67.6031 1590.72 62.6431C1601.12 57.6831 1613.36 55.2031 1627.36 55.2031C1643.28 55.2031 1657.44 58.8031 1669.92 66.0831C1682.4 73.3631 1692.16 83.6031 1699.12 96.9631C1706.16 110.243 1709.6 125.443 1709.6 142.403V267.523H1659.84V149.043C1659.84 140.003 1657.92 132.003 1654.08 124.963C1650.24 118.003 1644.88 112.483 1638 108.483C1631.12 104.483 1623.44 102.483 1614.96 102.483C1605.92 102.483 1597.84 104.563 1590.72 108.643C1583.6 112.723 1578 118.323 1574.08 125.283C1570.16 132.243 1568.08 140.163 1568.08 148.963V267.443H1518.32V267.603Z"/></svg><span class="badge">Answer</span></header>
   <div id="body"><p class="muted">Waiting for the answer…</p></div>
+  <p id="announce" class="visually-hidden" role="status"></p>
 </main>
 <script>
 "use strict";
@@ -96,6 +108,10 @@
   // report_feedback's categories and its cap on tool_calls; the server rejects anything else.
   const CATEGORIES = ["wrong value", "missing metric", "missing dataset", "wrong definition", "access denied"];
   const CALL_CAP = 20;
+  // A host that never answers would otherwise leave the controls disabled for good.
+  const REPLY_TIMEOUT_SECONDS = 30;
+  const TIMED_OUT = "TimeoutError";
+  const REFUSED = "RefusedError";
   // The request behind the answer on show, and the first answer the host delivered.
   const state = { input: null, request: null, original: null, originalRequest: null, current: null, busy: false, calls: [] };
 
@@ -106,17 +122,28 @@
   const notify = (method, params) => send({ method, params });
   const request = (method, params) => new Promise((resolve, reject) => {
     const id = nextId++;
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(named(TIMED_OUT, `The server did not answer in ${REPLY_TIMEOUT_SECONDS} s`));
+    }, REPLY_TIMEOUT_SECONDS * 1000);
+    pending.set(id, { resolve, reject, timer });
     send({ id, method, params });
   });
+
+  function named(name, message) {
+    const error = new Error(message);
+    error.name = name;
+    return error;
+  }
 
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const message = event.data;
     if (!message || message.jsonrpc !== "2.0") return;
     if (message.id !== undefined && pending.has(message.id) && !message.method) {
-      const { resolve, reject } = pending.get(message.id);
+      const { resolve, reject, timer } = pending.get(message.id);
       pending.delete(message.id);
+      clearTimeout(timer);
       if (message.error) reject(message.error); else resolve(message.result);
       return;
     }
@@ -197,10 +224,7 @@
     } catch (error) {
       view = errorView({ error: `The card could not show this answer: ${display((error && error.message) || error)}` });
     }
-    if (state.request) view.prepend(controlsView());
-    if (state.request && state.current !== state.original) {
-      view.prepend(el("p", { id: "showing" }, `Showing ${describeRequest(state.request)}`));
-    }
+    if (state.request) view.prepend(controlsView(), statusLine(result));
     const question = (state.input || {}).question;
     if (typeof question === "string" && question.trim()) view.prepend(el("p", { id: "question" }, question));
     view.append(reportArea());
@@ -217,6 +241,27 @@
   }
 
   const receiptOf = (result) => ((bodyOf(result).receipt || {}).id || null);
+
+  // Names the answer on show by its served receipt id, so the person can tell it apart.
+  function statusLine(result) {
+    const what = state.current === state.original ? "Original answer" : `Changed: ${describeRequest(state.request)}`;
+    return el("p", { id: "showing", tabindex: "-1" }, `${what} · ${receiptText(result)}`);
+  }
+
+  function receiptText(result) {
+    const receipt = receiptOf(result);
+    return receipt ? `receipt ${display(receipt)}` : "no receipt";
+  }
+
+  // The status line takes focus because the control the person used was replaced.
+  function focusStatus() {
+    const showing = document.getElementById("showing");
+    if (showing) showing.focus();
+  }
+
+  function announce(text) {
+    document.getElementById("announce").textContent = text;
+  }
 
   function describeRequest(request) {
     const dimensions = request.dimensions || [];
@@ -254,7 +299,7 @@
       bar.append(el("span", { class: "chip" }, dimension, drop));
     }
     if (state.current !== state.original) {
-      const back = el("button", { type: "button", id: "original" }, "Original answer");
+      const back = el("button", { type: "button", id: "original" }, "Back to original answer");
       back.addEventListener("click", showOriginal);
       bar.append(back);
     }
@@ -267,15 +312,38 @@
     if (!bar) return;
     bar.setAttribute("aria-busy", String(busy));
     for (const control of bar.querySelectorAll("select, button")) control.disabled = busy;
+    const updating = document.getElementById("updating");
+    if (busy && !updating) bar.append(el("span", { id: "updating" }, "Updating…"));
+    if (!busy && updating) updating.remove();
   }
 
-  function tellModel(text) {
-    request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
+  // Unless the model hears of a change it goes on citing the receipt it last heard of, so the
+  // person is told to name the receipt on show.
+  function tellModel(text, shown) {
+    request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {
+      const showing = document.getElementById("showing");
+      if (state.current !== shown || !showing || document.getElementById("model-notice")) return;
+      showing.after(el("p", { class: "notice", id: "model-notice", role: "alert" },
+        `The chat was not told about this change; mention ${receiptText(shown)} if you ask about it.`));
+      reportSize();
+    });
   }
 
-  function refusalSummary(body) {
-    const context = Object.entries(body.context || {}).map(([key, value]) => `${display(key)}: ${display(value)}`);
-    return `the server refused it (${[display(body.reason), ...context].join("; ")})`;
+  function refusalDetail(body) {
+    const context = Object.values(body.context || {}).map(display);
+    return context.length ? `${display(body.reason)}: ${context.join(", ")}` : display(body.reason);
+  }
+
+  function changeFailure(error) {
+    const reason = display((error && error.message) || error);
+    if (error && error.name === TIMED_OUT) return `${reason}; the answer on show is unchanged.`;
+    const lead = error && error.name === REFUSED
+      ? `The server could not make this change (${reason}).`
+      : `The answer could not be changed: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`;
+    const next = state.current === state.original
+      ? "try another change or ask in the chat"
+      : "go back to the original answer or ask in the chat";
+    return `${lead} The answer on show is unchanged; ${next}.`;
   }
 
   async function change(next) {
@@ -288,7 +356,7 @@
       // A refused or failed change is not a new answer: the answer on show stays, and the
       // model is told nothing, since a refused receipt holds no figures.
       const body = bodyOf(result);
-      if (body.resolution === "refused") throw new Error(refusalSummary(body));
+      if (body.resolution === "refused") throw named(REFUSED, refusalDetail(body));
       if (result && result.isError) throw new Error(display(body.error || "the server did not answer"));
     } catch (error) {
       setBusy(false);
@@ -297,8 +365,9 @@
       if (old) old.remove();
       const grain = document.getElementById("grain");
       if (grain && state.request.time) grain.value = state.request.time.grain;
-      bar.append(el("p", { class: "problem", id: "update-error" },
-        `The answer could not be changed: ${display((error && error.message) || error)}`));
+      const problem = el("p", { class: "problem", id: "update-error", role: "alert", tabindex: "-1" }, changeFailure(error));
+      bar.append(problem);
+      problem.focus();
       reportSize();
       return;
     }
@@ -307,9 +376,11 @@
     state.busy = false;
     state.calls.push({ name: "answer_card_query", arguments: { ...next, parent_receipt: parent }, receipt: receiptOf(result) });
     render(result);
+    focusStatus();
+    announce(`Now showing ${describeRequest(next)} · ${receiptText(result)}`);
     if (!result.isError) {
       tellModel(`In the Vecten answer card the person changed the answer to ${describeRequest(next)}. ` +
-        `It now shows receipt ${receiptOf(result)}, changed from receipt ${parent}. Cite that receipt for the figures on the card.`);
+        `It now shows receipt ${receiptOf(result)}, changed from receipt ${parent}. Cite that receipt for the figures on the card.`, result);
     }
   }
 
@@ -333,19 +404,32 @@
 
   function reportArea() {
     const area = el("section", { id: "report-area" });
-    const open = el("button", { type: "button", id: "report-open" }, "Report a wrong answer");
-    open.addEventListener("click", () => { area.replaceChildren(reportForm(area)); reportSize(); });
-    area.append(open);
+    area.append(reportOpener(area, "Report a wrong answer"));
     return area;
   }
 
+  function reportOpener(area, label) {
+    const open = el("button", { type: "button", id: "report-open" }, label);
+    open.addEventListener("click", () => {
+      area.replaceChildren(reportForm(area));
+      document.getElementById("report-category").focus();
+      reportSize();
+    });
+    return open;
+  }
+
   function reportForm(area) {
-    const category = el("select", { id: "report-category", required: "" }, el("option", { value: "" }, "What is wrong?"));
+    const category = el("select", { id: "report-category", required: "" }, el("option", { value: "" }, "Choose…"));
     for (const name of CATEGORIES) category.append(el("option", { value: name }, name));
-    const expected = el("textarea", { id: "report-expected", required: "", maxlength: "4096", placeholder: "What did you expect?" });
+    const expected = el("textarea", { id: "report-expected", required: "", maxlength: "4096" });
     const send = el("button", { type: "submit", id: "report-send" }, "Send report");
     const status = el("p", { id: "report-status", role: "status" });
-    const form = el("form", { id: "report" }, category, expected, el("div", {}, send));
+    const form = el("form", { id: "report" },
+      el("label", { for: "report-category" }, "What is wrong?"), category,
+      el("label", { for: "report-expected" }, "What did you expect?"), expected,
+      el("p", { id: "report-includes", class: "muted" },
+        "The report includes the question, the answer shown and the calls behind it."),
+      el("div", {}, send));
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       send.disabled = true;
@@ -362,8 +446,10 @@
         const result = await request("tools/call", { name: "report_feedback", arguments: args });
         const body = bodyOf(result);
         if (result.isError || !body.id) throw new Error(display(body.error || "The report was not accepted."));
-        area.replaceChildren(el("p", { id: "report-status", role: "status" },
-          "Reported. Report id ", el("code", {}, display(body.id)), ". An admin sees it as a gap to fix."));
+        const sent = el("p", { id: "report-status", role: "status", tabindex: "-1" },
+          "Report sent · id ", el("code", {}, display(body.id)), ". An admin sees it as a gap to fix.");
+        area.replaceChildren(sent, reportOpener(area, "Report another wrong answer"));
+        sent.focus();
       } catch (error) {
         send.disabled = false;
         status.replaceChildren(`The report was not sent: ${display((error && error.message) || error)}`);
@@ -379,7 +465,9 @@
     state.request = state.originalRequest;
     state.current = state.original;
     render(state.original);
-    tellModel(`In the Vecten answer card the person went back to the original answer, receipt ${receiptOf(state.original)}.`);
+    focusStatus();
+    announce(`Back to the original answer · ${receiptText(state.original)}`);
+    tellModel(`In the Vecten answer card the person went back to the original answer, receipt ${receiptOf(state.original)}.`, state.original);
   }
 
   function errorView(body) {

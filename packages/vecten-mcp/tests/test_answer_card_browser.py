@@ -779,7 +779,7 @@ def test_a_midnight_utc_time_shows_as_its_date_and_keeps_the_full_value(host):
 
 def test_after_a_change_the_card_says_what_it_now_shows(host):
     card = asked(host)
-    assert card.locator("#showing").count() == 0
+    assert card.locator("#showing").inner_text().startswith("Original answer")
     host.evaluate("r => window.replies.push(r)", answered(SECOND))
     card.locator("select#grain").select_option("quarter")
     wait_receipt(card, SECOND)
