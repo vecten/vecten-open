@@ -212,14 +212,31 @@ def browser(request):
             browser.close()
 
 
-@pytest.fixture
-def host(browser):
+WIDE = 900
+NARROW = 420
+
+
+def opened(browser, width: int):
     page = browser.new_page()
-    page.set_content(HOST)
+    page.set_content(HOST.replace("width:900px", f"width:{width}px"))
     page.evaluate("html => { document.getElementById('card').srcdoc = html; }", CARD)
     page.wait_for_function(
         "window.sent.some(m => m.method === 'ui/notifications/initialized')", timeout=5000
     )
+    return page
+
+
+@pytest.fixture
+def host(browser):
+    page = opened(browser, WIDE)
+    yield page
+    page.close()
+
+
+@pytest.fixture
+def narrow_host(browser):
+    """A host whose chat column is phone-narrow."""
+    page = opened(browser, NARROW)
     yield page
     page.close()
 
@@ -885,3 +902,9 @@ def test_with_two_metrics_the_chart_draws_one_and_offers_the_other(host):
     assert views(card) == []
     assert "order_count" in card.locator("#no-stack").inner_text()
     assert card.locator("table tbody tr").count() == len(COUNTRIES) * len(MONTHS)
+
+
+def test_the_narrow_host_really_is_narrow(narrow_host):
+    card = show(narrow_host, ANSWER)
+    width = card.locator("body").evaluate("b => b.ownerDocument.documentElement.clientWidth")
+    assert width <= NARROW
