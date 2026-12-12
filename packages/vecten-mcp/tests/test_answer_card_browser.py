@@ -848,3 +848,40 @@ def test_after_a_refused_change_the_next_change_names_the_answer_on_show(host):
     _, second = host.evaluate("window.calls")
     assert second["arguments"]["parent_receipt"] == RECEIPT["id"]
     assert card.locator("#update-error").count() == 0
+
+
+def two_metrics() -> AnswerBody:
+    body = classed("additive")
+    body["operations"]["order_count"] = {
+        "additivity": "non_additive",
+        "rows_may": ["filter", "sort"],
+    }
+    body["columns"] = ["country", "order_month", "net_revenue", "order_count"]
+    body["rows"] = [
+        [country, month, f"{1000 + i * 10 + j}.50", str(70 + i * 3 + j)]
+        for i, country in enumerate(COUNTRIES)
+        for j, month in enumerate(MONTHS)
+    ]
+    return body
+
+
+def test_the_chart_names_the_metric_it_draws(host):
+    card = show(host, ANSWER)
+    assert "net_revenue" in card.locator("#chart-metric").inner_text()
+    assert card.locator("#chart-metric select").count() == 0
+
+
+def test_with_two_metrics_the_chart_draws_one_and_offers_the_other(host):
+    card = show(host, two_metrics())
+    picker = card.locator("#chart-metric select")
+    assert picker.input_value() == "net_revenue"
+    options = picker.locator("option").evaluate_all("os => os.map(o => o.value)")
+    assert options == ["net_revenue", "order_count"]
+    assert "1032.50" in " ".join(svg_texts(card.locator("#chart svg text")))
+    assert views(card) == ["lines", "stacked"]
+    picker.select_option("order_count")
+    labels = " ".join(svg_texts(card.locator("#chart svg text")))
+    assert "81" in labels and "1032.50" not in labels
+    assert views(card) == []
+    assert "order_count" in card.locator("#no-stack").inner_text()
+    assert card.locator("table tbody tr").count() == len(COUNTRIES) * len(MONTHS)

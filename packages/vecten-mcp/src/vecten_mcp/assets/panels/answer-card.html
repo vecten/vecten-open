@@ -39,6 +39,8 @@
   #views { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 0 0 6px; }
   #views button { font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
   #views button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
+  #chart-metric { font-size: 12px; margin: 0 0 6px; }
+  #chart-metric select { font: inherit; margin-left: 4px; }
   #no-stack { font-size: 12px; margin: 0 0 6px; }
   #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 12px; }
   #controls label { color: var(--muted); }
@@ -495,8 +497,8 @@
   }
 
   // --- Charts: positions are scaled, but every printed figure is a served value ----------
-  function chartLayout(columns, rows, measures) {
-    const measureIndex = columns.findIndex((column) => measures.has(column));
+  function chartLayout(columns, rows, measures, metric) {
+    const measureIndex = columns.indexOf(metric);
     if (measureIndex < 0 || !rows.length) return null;
     const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
     const timeIndex = dimensions.find((index) => rows.every((row) => typeof row[index] === "string" && ISO_DATE.test(row[index])));
@@ -523,10 +525,34 @@
     return { allowed: false, reason: `${metric} does not add up across ${across} (${display(operations.additivity)}), so its rows are not stacked.` };
   }
 
+  // The chart draws one metric at a time; with several, the person picks which, and the chart
+  // is redrawn from the rows already served.
   function chartArea(body, columns, rows, measures) {
     const area = el("div", { id: "chart" });
-    const layout = chartLayout(columns, rows, measures);
-    if (!layout) return area;
+    const metrics = columns.filter((column) => measures.has(column));
+    if (!metrics.length || !rows.length) return area;
+    const plot = el("div", {});
+    const label = el("p", { id: "chart-metric", class: "muted" }, "Chart of ");
+    if (metrics.length > 1) {
+      const picker = el("select", { "aria-label": "Metric in the chart" });
+      for (const metric of metrics) picker.append(el("option", { value: metric }, metric));
+      picker.addEventListener("change", () => {
+        plot.replaceChildren(...metricChart(body, columns, rows, measures, picker.value));
+        reportSize();
+      });
+      label.append(picker);
+    } else {
+      label.append(metrics[0]);
+    }
+    plot.append(...metricChart(body, columns, rows, measures, metrics[0]));
+    area.append(label, plot);
+    return area;
+  }
+
+  function metricChart(body, columns, rows, measures, metric) {
+    const parts = [];
+    const layout = chartLayout(columns, rows, measures, metric);
+    if (!layout) return parts;
     const rule = stackRule(body, columns, layout);
     const overTime = layout.timeIndex !== undefined && new Set(rows.map((row) => row[layout.timeIndex])).size > 1;
     const plain = overTime ? "lines" : "bars";
@@ -547,13 +573,13 @@
         });
         switcher.append(button);
       }
-      area.append(switcher);
+      parts.push(switcher);
     } else if (rule.reason) {
-      area.append(el("p", { id: "no-stack", class: "muted" }, rule.reason));
+      parts.push(el("p", { id: "no-stack", class: "muted" }, rule.reason));
     }
     canvas.append(draw(plain));
-    area.append(canvas);
-    return area;
+    parts.push(canvas);
+    return parts;
   }
 
   // Bars measure from zero, so their scale includes it; a line only compares, so its scale
