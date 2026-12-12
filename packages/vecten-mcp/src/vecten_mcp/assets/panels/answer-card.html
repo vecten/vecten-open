@@ -38,6 +38,14 @@
   #views button { font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
   #views button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
   #no-stack { font-size: 12px; margin: 0 0 6px; }
+  #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 12px; }
+  #controls label { color: var(--muted); }
+  #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+  #controls button { cursor: pointer; }
+  #controls .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--soft); border-radius: 999px; padding: 2px 4px 2px 10px; }
+  #controls .chip button { border: 0; background: transparent; padding: 0 6px; color: var(--muted); }
+  #controls[aria-busy="true"] { opacity: .6; }
+  #update-error { flex-basis: 100%; margin: 0; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
   .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
@@ -72,6 +80,9 @@
   const ROW_LIMIT = /\bLIMIT\s+(\d+)\s*;?\s*$/i;
   const SERIES_COLOURS = 6;
   const CHART = { width: 640, height: 240, left: 64, right: 12, top: 10, bottom: 28 };
+  const GRAINS = ["day", "week", "month", "quarter", "year"];
+  // The request behind the answer on show, and the first answer the host delivered.
+  const state = { request: null, original: null, originalRequest: null, current: null, busy: false };
 
   // --- JSON-RPC with the host over postMessage -----------------------------------------
   let nextId = 1;
@@ -94,7 +105,12 @@
       if (message.error) reject(message.error); else resolve(message.result);
       return;
     }
-    if (message.method === "ui/notifications/tool-result") render(message.params || {});
+    if (message.method === "ui/notifications/tool-input") state.request = metricRequest((message.params || {}).arguments);
+    if (message.method === "ui/notifications/tool-result") {
+      state.original = state.current = message.params || {};
+      state.originalRequest = state.request;
+      render(state.current);
+    }
     if (message.method === "ui/notifications/host-context-changed") applyContext(message.params);
   });
 
@@ -158,8 +174,97 @@
     if (typeof body.error === "string" || (result.isError && body.resolution !== "refused")) view = errorView(body);
     else if (body.resolution === "refused") view = refusalView(body);
     else view = answerView(body);
+    if (state.request) view.prepend(controlsView());
     target.replaceChildren(view);
     reportSize();
+  }
+
+  // --- Changing the answer: every change is a new server answer with its own receipt -----
+  function metricRequest(args) {
+    if (!args || !Array.isArray(args.metrics) || !args.metrics.length) return null;
+    const request = { ...args };
+    delete request.parent_receipt;
+    return request;
+  }
+
+  const receiptOf = (result) => ((bodyOf(result).receipt || {}).id || null);
+
+  function describeRequest(request) {
+    const dimensions = request.dimensions || [];
+    const grain = request.time && request.time.grain ? `, ${request.time.grain} grain` : "";
+    return `${request.metrics.join(", ")} by ${dimensions.length ? dimensions.join(", ") : "no grouping"}${grain}`;
+  }
+
+  function controlsView() {
+    const request = state.request;
+    const bar = el("div", { id: "controls" });
+    if (request.time && request.time.grain) {
+      const select = el("select", { id: "grain", "aria-label": "Time grain" });
+      for (const grain of GRAINS) {
+        const option = el("option", { value: grain }, grain);
+        if (grain === request.time.grain) option.selected = true;
+        select.append(option);
+      }
+      select.addEventListener("change", () => change({ ...request, time: { ...request.time, grain: select.value } }));
+      bar.append(el("label", {}, "Grain ", select));
+    }
+    for (const dimension of request.dimensions || []) {
+      const drop = el("button", { type: "button", "data-drop": dimension, "aria-label": `Stop grouping by ${dimension}` }, "×");
+      drop.addEventListener("click", () => change({ ...request, dimensions: request.dimensions.filter((d) => d !== dimension) }));
+      bar.append(el("span", { class: "chip" }, dimension, drop));
+    }
+    if (state.current !== state.original) {
+      const back = el("button", { type: "button", id: "original" }, "Original answer");
+      back.addEventListener("click", showOriginal);
+      bar.append(back);
+    }
+    return bar;
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    const bar = document.getElementById("controls");
+    if (!bar) return;
+    bar.setAttribute("aria-busy", String(busy));
+    for (const control of bar.querySelectorAll("select, button")) control.disabled = busy;
+  }
+
+  function tellModel(text) {
+    request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
+  }
+
+  async function change(next) {
+    if (state.busy) return;
+    const parent = receiptOf(state.current);
+    setBusy(true);
+    let result;
+    try {
+      result = await request("tools/call", { name: "answer_card_query", arguments: { ...next, parent_receipt: parent } });
+    } catch (error) {
+      setBusy(false);
+      const bar = document.getElementById("controls");
+      const old = document.getElementById("update-error");
+      if (old) old.remove();
+      bar.append(el("p", { class: "problem", id: "update-error" },
+        `The answer could not be changed: ${display((error && error.message) || error)}`));
+      reportSize();
+      return;
+    }
+    state.request = next;
+    state.current = result;
+    state.busy = false;
+    render(result);
+    if (!result.isError) {
+      tellModel(`In the Vecten answer card the person changed the answer to ${describeRequest(next)}. ` +
+        `It now shows receipt ${receiptOf(result)}, changed from receipt ${parent}. Cite that receipt for the figures on the card.`);
+    }
+  }
+
+  function showOriginal() {
+    state.request = state.originalRequest;
+    state.current = state.original;
+    render(state.original);
+    tellModel(`In the Vecten answer card the person went back to the original answer, receipt ${receiptOf(state.original)}.`);
   }
 
   function errorView(body) {
@@ -312,10 +417,17 @@
     return area;
   }
 
-  function valueScale(values) {
+  // Bars measure from zero, so their scale includes it; a line only compares, so its scale
+  // spans the values themselves.
+  function valueScale(values, fromZero = true) {
     const numbers = values.map(Number);
-    const low = Math.min(0, ...numbers);
-    const high = Math.max(0, ...numbers);
+    let low = Math.min(...numbers, ...(fromZero ? [0] : []));
+    let high = Math.max(...numbers, ...(fromZero ? [0] : []));
+    if (!fromZero) {
+      const pad = (high - low) * 0.08 || Math.abs(high) * 0.05 || 1;
+      low -= pad;
+      high += pad;
+    }
     const span = high - low || 1;
     const top = CHART.top, bottom = CHART.height - CHART.bottom;
     return { y: (value) => bottom - ((Number(value) - low) / span) * (bottom - top), zero: bottom - ((0 - low) / span) * (bottom - top) };
@@ -343,13 +455,14 @@
   function labelExtremes(svg, rows, measureIndex, scale) {
     const { lowest, highest } = extremes(rows, measureIndex);
     svg.append(svgText(CHART.left - 6, scale.y(highest) + 4, display(highest), "end"));
-    if (Number(lowest) !== Number(highest)) svg.append(svgText(CHART.left - 6, scale.y(lowest) + 4, display(lowest), "end"));
+    const apart = Math.abs(scale.y(lowest) - scale.y(highest)) >= 14;
+    if (Number(lowest) !== Number(highest) && apart) svg.append(svgText(CHART.left - 6, scale.y(lowest) + 4, display(lowest), "end"));
   }
 
   function lineChart(columns, rows, measureIndex, timeIndex, seriesIndexes) {
     const svg = frame("line", columns, measureIndex);
     const times = [...new Set(rows.map((row) => row[timeIndex]))].sort();
-    const scale = valueScale(rows.map((row) => row[measureIndex]));
+    const scale = valueScale(rows.map((row) => row[measureIndex]), false);
     const plot = CHART.width - CHART.left - CHART.right;
     const x = (time) => CHART.left + (times.length === 1 ? plot / 2 : (times.indexOf(time) / (times.length - 1)) * plot);
     const series = new Map();

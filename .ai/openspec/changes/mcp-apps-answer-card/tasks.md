@@ -19,7 +19,7 @@ Each task starts with a failing test.
 
 - [x] 2.1 Single-file HTML under `vecten_mcp/assets/panels/answer-card.html`: table, inline-SVG line and bar charts, receipt, definitions, SQL disclosure, refusal and row-cap states
 - [x] 2.2 Views offered per additivity class; no client-side aggregates
-- [ ] 2.3 Regroup and regrain controls calling `answer_card_query`; `ui/update-model-context` after each
+- [x] 2.3 Regroup and regrain controls calling `answer_card_query`; `ui/update-model-context` after each
 - [ ] 2.4 Wrong-answer form calling `report_feedback` with the original call and follow-ups
 - [ ] 2.5 Text-only rendering of every server value
 

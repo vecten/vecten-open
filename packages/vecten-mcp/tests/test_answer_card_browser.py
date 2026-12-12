@@ -33,6 +33,24 @@ HOST = """<!DOCTYPE html><html><body><iframe id="card" style="width:900px;height
   });
   window.deliver = (result) => frame.contentWindow.postMessage(
     {jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result}, "*");
+  window.input = (args) => frame.contentWindow.postMessage(
+    {jsonrpc: "2.0", method: "ui/notifications/tool-input", params: {arguments: args}}, "*");
+  window.calls = []; window.contexts = []; window.replies = [];
+  window.addEventListener("message", (event) => {
+    if (event.source !== frame.contentWindow) return;
+    const message = event.data;
+    if (message.method === "tools/call") {
+      window.calls.push(message.params);
+      const reply = window.replies.shift();
+      frame.contentWindow.postMessage(reply.error
+        ? {jsonrpc: "2.0", id: message.id, error: reply.error}
+        : {jsonrpc: "2.0", id: message.id, result: reply.result}, "*");
+    }
+    if (message.method === "ui/update-model-context") {
+      window.contexts.push(message.params);
+      frame.contentWindow.postMessage({jsonrpc: "2.0", id: message.id, result: {}}, "*");
+    }
+  });
 </script></body></html>"""
 
 RECEIPT = {"id": "01JF3Q8M2ZK4ABCDEFGHJKMNPQ", "issued_at": 1796000000.0, "model": "local:abc123"}
@@ -275,3 +293,96 @@ def test_the_table_never_gains_a_total_row(host, additivity):
     assert card.locator("table tbody tr").count() == len(ANSWER["rows"])
     assert card.locator("tfoot").count() == 0
     assert "total" not in card.locator("table").inner_text().lower()
+
+
+REQUEST = {
+    "metrics": ["net_revenue"],
+    "dimensions": ["sales_order.country"],
+    "time": {"dimension": "sales_order.order_month", "grain": "month"},
+    "question": "Net revenue by country by month?",
+}
+SECOND = {**RECEIPT, "id": "01JF4A1K9MZDSECONDRECEIPT0"}
+THIRD = {**RECEIPT, "id": "01JF4A3R2QWETHIRDRECEIPT00"}
+
+
+def answered(receipt):
+    body = copy.deepcopy(ANSWER)
+    body["receipt"] = receipt
+    return {"result": result(body)}
+
+
+def asked(host, request=REQUEST, body=ANSWER):
+    host.evaluate("args => window.input(args)", request)
+    return show(host, body)
+
+
+def wait_receipt(card, receipt):
+    card.locator("#receipt", has_text=receipt["id"]).wait_for(timeout=5000)
+
+
+def test_changing_the_grain_asks_the_server_and_tells_the_model(host):
+    card = asked(host)
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("select#grain").select_option("quarter")
+    wait_receipt(card, SECOND)
+    [sent] = host.evaluate("window.calls")
+    assert sent["name"] == "answer_card_query"
+    assert sent["arguments"] == {
+        **REQUEST,
+        "time": {"dimension": "sales_order.order_month", "grain": "quarter"},
+        "parent_receipt": RECEIPT["id"],
+    }
+    host.wait_for_function("window.contexts.length === 1", timeout=5000)
+    [update] = host.evaluate("window.contexts")
+    told = update["content"][0]["text"]
+    assert SECOND["id"] in told and "quarter" in told
+    assert not any(ch.isdigit() for ch in told.replace(SECOND["id"], "").replace(RECEIPT["id"], ""))
+
+
+def test_each_change_names_the_answer_it_changes_as_its_parent(host):
+    card = asked(host)
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("select#grain").select_option("year")
+    wait_receipt(card, SECOND)
+    host.evaluate("r => window.replies.push(r)", answered(THIRD))
+    card.locator("button[data-drop='sales_order.country']").click()
+    wait_receipt(card, THIRD)
+    first, second = host.evaluate("window.calls")
+    assert first["arguments"]["parent_receipt"] == RECEIPT["id"]
+    assert second["arguments"]["parent_receipt"] == SECOND["id"]
+    assert second["arguments"]["dimensions"] == []
+    assert second["arguments"]["time"]["grain"] == "year"
+
+
+def test_the_original_answer_comes_back_without_a_query(host):
+    card = asked(host)
+    host.evaluate("r => window.replies.push(r)", answered(SECOND))
+    card.locator("button[data-drop='sales_order.country']").click()
+    wait_receipt(card, SECOND)
+    card.locator("button#original").click()
+    wait_receipt(card, RECEIPT)
+    assert len(host.evaluate("window.calls")) == 1
+    host.wait_for_function("window.contexts.length === 2", timeout=5000)
+    assert RECEIPT["id"] in host.evaluate("window.contexts")[1]["content"][0]["text"]
+    assert card.locator("button#original").count() == 0
+
+
+def test_a_failed_change_keeps_the_answer_and_does_not_tell_the_model(host):
+    card = asked(host)
+    host.evaluate(
+        "r => window.replies.push(r)", {"error": {"code": -32603, "message": "host refused"}}
+    )
+    card.locator("select#grain").select_option("week")
+    card.locator("#update-error").wait_for(timeout=5000)
+    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    assert host.evaluate("window.contexts") == []
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [None, {"sql": "SELECT 1", "question": "q"}],
+    ids=["no-input", "sql-exec"],
+)
+def test_no_controls_without_a_metric_request(host, request_):
+    card = asked(host, request_) if request_ else show(host, ANSWER)
+    assert card.locator("#controls").count() == 0
