@@ -57,9 +57,10 @@ every authenticated principal who can call a tool that points at it (`query_metr
 `answer_card_query` SHALL accept a `query_metrics` request plus `parent_receipt`, and SHALL
 compile and run it exactly as `query_metrics` does: same identity, row cap, timeout, deny
 policy, refusals and receipt. Its `_meta.ui.visibility` SHALL be `["app"]`. The server SHALL
-list it, and answer a call to it, only while `mcp_apps` is on and only for a request whose
-client declares `io.modelcontextprotocol/ui`; to any other request it is a tool that is not
-available.
+list it, and answer a call to it, only while `mcp_apps` is on and only for an app client: a
+request that declares `io.modelcontextprotocol/ui` in its own capabilities, or one from a
+signed-in session whose `initialize` declared it. To any other request it is a tool that is not
+available, and a call says that answer panels are not available to the client.
 
 #### Scenario: Change of grain
 
@@ -75,6 +76,11 @@ available.
 
 - **WHEN** a client that did not declare the extension lists tools
 - **THEN** `answer_card_query` is absent
+
+#### Scenario: Client that declared the extension at initialize
+
+- **WHEN** a client's `initialize` declares `io.modelcontextprotocol/ui` and its later requests in the same signed-in session carry no capabilities
+- **THEN** those requests list `answer_card_query` and get structured content, while another session of the same person that did not declare it does not
 
 ### Requirement: The card shows only server-produced figures
 

@@ -8,6 +8,7 @@ from mcp.server.mcpserver.resources import TextResource
 from mcp.types import CallToolResult, ClientCapabilities, TextContent, Tool
 
 from vecten_mcp.admin_service import SETTINGS
+from vecten_mcp.auth.service import SESSION_SECONDS
 
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 STRUCTURED_TOOLS = frozenset({"query_metrics", "sql-exec"})
@@ -22,6 +23,8 @@ NO_ORIGINS_CSP = {
 }
 PANEL_FILES: Mapping[str, str] = {ANSWER_CARD_URI: "assets/panels/answer-card.html"}
 TOOL_PANELS: Mapping[str, str] = {"query_metrics": ANSWER_CARD_URI, "sql-exec": ANSWER_CARD_URI}
+# Declarations a client made at initialize, by signed-in session (principal, client, session).
+UI_SESSIONS = "ui_sessions"
 # Tools only a panel calls; a client that cannot render panels would show them to the model.
 APP_ONLY_TOOLS = frozenset({"answer_card_query"})
 
@@ -100,3 +103,27 @@ def with_panel(tool: Tool) -> Tool:
     meta = dict(tool.meta or {})
     meta["ui"] = {**meta.get("ui", {}), **ui}
     return tool.model_copy(update={"meta": meta})
+
+
+def initialize_declares_ui(params: Mapping[str, object] | None) -> bool:
+    """Whether an `initialize` request's capabilities declare the MCP Apps extension."""
+    capabilities = (params or {}).get("capabilities")
+    extensions = capabilities.get("extensions") if isinstance(capabilities, dict) else None
+    return isinstance(extensions, dict) and UI_EXTENSION in extensions
+
+
+def session_key(resolved) -> str:
+    return json.dumps([resolved.principal["id"], resolved.client_id, resolved.session_id])
+
+
+def remember_declaration(state, resolved, declared: bool, now: float) -> None:
+    """Record what a session declared at initialize; a later initialize replaces it."""
+    state.put(
+        UI_SESSIONS, session_key(resolved), {"declared": declared}, expires_at=now + SESSION_SECONDS
+    )
+
+
+def session_declared_ui(state, resolved, now: float) -> bool:
+    """Whether the caller's signed-in session declared the MCP Apps extension at initialize."""
+    row = state.get(UI_SESSIONS, session_key(resolved), now=now)
+    return bool(row) and row.get("declared") is True

@@ -3,10 +3,103 @@
 import copy
 import json
 from importlib.resources import files
+from typing import NotRequired, TypedDict
 
 import pytest
 
 pytestmark = pytest.mark.browser
+
+
+class Receipt(TypedDict):
+    id: str
+    model: str
+    issued_at: NotRequired[float]
+
+
+class Metric(TypedDict):
+    expression: str
+    verified: str | None
+
+
+class Definitions(TypedDict):
+    source: str
+    fields: dict[str, dict[str, str]]
+    metrics: dict[str, Metric]
+
+
+class Operation(TypedDict):
+    additivity: str
+    rows_may: list[str]
+
+
+class AnswerBody(TypedDict):
+    """A compiled query_metrics response, as the card receives it."""
+
+    resolution: str
+    datasets: list[str]
+    definitions: Definitions
+    operations: NotRequired[dict[str, Operation]]
+    columns: list[str]
+    rows: list[list[str]]
+    sql: str
+    sql_template: str
+    receipt: Receipt
+
+
+class RefusalBody(TypedDict):
+    resolution: str
+    reason: str
+    context: dict[str, str]
+    skeleton: NotRequired[str]
+    sql: NotRequired[None]
+    receipt: Receipt
+
+
+class ErrorBody(TypedDict):
+    error: str
+
+
+class MalformedBody(TypedDict):
+    resolution: str
+    columns: list[str]
+    rows: str
+
+
+type Body = AnswerBody | RefusalBody | ErrorBody | MalformedBody
+
+
+class TextBlock(TypedDict):
+    type: str
+    text: str
+
+
+class ToolResult(TypedDict):
+    content: list[TextBlock]
+    structuredContent: Body
+    isError: bool
+    _meta: dict[str, Receipt]
+
+
+class Reply(TypedDict):
+    result: ToolResult
+
+
+class TimeRequest(TypedDict):
+    dimension: str
+    grain: str
+
+
+class MetricRequest(TypedDict):
+    metrics: list[str]
+    dimensions: list[str]
+    time: TimeRequest
+    question: str
+
+
+class SqlRequest(TypedDict):
+    sql: str
+    question: str
+
 
 CARD = files("vecten_mcp").joinpath("assets/panels/answer-card.html").read_text(encoding="utf-8")
 
@@ -53,11 +146,15 @@ HOST = """<!DOCTYPE html><html><body><iframe id="card" style="width:900px;height
   });
 </script></body></html>"""
 
-RECEIPT = {"id": "01JF3Q8M2ZK4ABCDEFGHJKMNPQ", "issued_at": 1796000000.0, "model": "local:abc123"}
+RECEIPT: Receipt = {
+    "id": "01JF3Q8M2ZK4ABCDEFGHJKMNPQ",
+    "issued_at": 1796000000.0,
+    "model": "local:abc123",
+}
 MONTHS = ["2026-10-01", "2026-11-01", "2026-12-01"]
 COUNTRIES = ["DE", "FR", "NL", "PL"]
 SQL = 'SELECT country AS "country", order_month AS "order_month", SUM(...)'
-ANSWER = {
+ANSWER: AnswerBody = {
     "resolution": "compiled",
     "datasets": ["sales_order"],
     "definitions": {
@@ -88,12 +185,12 @@ ANSWER = {
 }
 
 
-def result(body, *, is_error=False):
+def result(body: Body, *, is_error: bool = False, receipt: Receipt = RECEIPT) -> ToolResult:
     return {
         "content": [{"type": "text", "text": json.dumps(body, indent=2)}],
         "structuredContent": body,
         "isError": is_error,
-        "_meta": {"vecten/receipt": body.get("receipt", RECEIPT)},
+        "_meta": {"vecten/receipt": receipt},
     }
 
 
@@ -126,8 +223,8 @@ def svg_texts(locator):
     return locator.evaluate_all("ts => ts.map(t => t.textContent)")
 
 
-def show(host, body, **kwargs):
-    host.evaluate("result => window.deliver(result)", result(body, **kwargs))
+def show(host, body: Body, *, is_error: bool = False):
+    host.evaluate("result => window.deliver(result)", result(body, is_error=is_error))
     card = host.frame_locator("#card")
     card.locator("[data-state]").first.wait_for(timeout=5000)
     return card
@@ -201,7 +298,7 @@ def test_hitting_the_row_limit_says_so(host, returned, noticed):
 
 
 def test_a_refusal_shows_its_reason_and_context_and_no_figures(host):
-    refusal = {
+    refusal: RefusalBody = {
         "resolution": "refused",
         "reason": "unknown_field",
         "context": {"field": "sales_order.nope"},
@@ -236,7 +333,7 @@ def test_markup_in_a_value_is_shown_as_text_and_never_runs(host):
     assert host.evaluate("window.pwned") is None
 
 
-def classed(additivity, *, operations=True):
+def classed(additivity: str, *, operations: bool = True) -> AnswerBody:
     body = copy.deepcopy(ANSWER)
     rows_may = {
         "additive": ["filter", "sort", "sum_across_dimensions"],
@@ -300,23 +397,23 @@ def test_the_table_never_gains_a_total_row(host, additivity):
     assert "total" not in card.locator("table").inner_text().lower()
 
 
-REQUEST = {
+REQUEST: MetricRequest = {
     "metrics": ["net_revenue"],
     "dimensions": ["sales_order.country"],
     "time": {"dimension": "sales_order.order_month", "grain": "month"},
     "question": "Net revenue by country by month?",
 }
-SECOND = {**RECEIPT, "id": "01JF4A1K9MZDSECONDRECEIPT0"}
-THIRD = {**RECEIPT, "id": "01JF4A3R2QWETHIRDRECEIPT00"}
+SECOND: Receipt = {**RECEIPT, "id": "01JF4A1K9MZDSECONDRECEIPT0"}
+THIRD: Receipt = {**RECEIPT, "id": "01JF4A3R2QWETHIRDRECEIPT00"}
 
 
-def answered(receipt):
+def answered(receipt: Receipt) -> Reply:
     body = copy.deepcopy(ANSWER)
     body["receipt"] = receipt
-    return {"result": result(body)}
+    return {"result": result(body, receipt=receipt)}
 
 
-def asked(host, request=REQUEST, body=ANSWER):
+def asked(host, request: MetricRequest | SqlRequest = REQUEST, body: Body = ANSWER):
     host.evaluate("args => window.input(args)", request)
     return show(host, body)
 
@@ -440,7 +537,7 @@ def test_the_report_keeps_the_original_call_and_the_latest_changes_within_twenty
     card = asked(host)
     grains = ["quarter", "year"] * 11
     for index, grain in enumerate(grains):
-        receipt = {**RECEIPT, "id": f"01JF6CHANGE{index:015d}"}
+        receipt: Receipt = {**RECEIPT, "id": f"01JF6CHANGE{index:015d}"}
         host.evaluate("r => window.replies.push(r)", answered(receipt))
         card.locator("select#grain").select_option(grain)
         wait_receipt(card, receipt)
@@ -490,7 +587,7 @@ HOSTILE = (
 )
 
 
-def planted(place):
+def planted(place: str) -> tuple[MetricRequest, Body, str]:
     """A request, a body and where the hostile value must show up as text."""
     request, body = copy.deepcopy(REQUEST), copy.deepcopy(ANSWER)
     if place == "question":
@@ -516,12 +613,16 @@ def planted(place):
         request["dimensions"] = [HOSTILE]
         return request, body, "#controls"
     if place in ("refusal-reason", "refusal-context"):
-        refusal = {"resolution": "refused", "reason": "unknown_field", "context": {"field": "x"}}
+        refusal: RefusalBody = {
+            "resolution": "refused",
+            "reason": "unknown_field",
+            "context": {"field": "x"},
+            "receipt": RECEIPT,
+        }
         if place == "refusal-reason":
             refusal["reason"] = HOSTILE
         else:
             refusal["context"] = {HOSTILE: HOSTILE}
-        refusal["receipt"] = RECEIPT
         return request, refusal, "#refusal"
     raise AssertionError(place)
 
@@ -572,7 +673,7 @@ def test_a_hosts_error_text_is_shown_as_text_and_runs_nothing(host, failure):
 STAMP = "2026-10-01T00:00:00+00:00"
 
 
-def quarter(rows):
+def quarter(rows: list[list[str]]) -> AnswerBody:
     body = classed("additive")
     body["columns"] = ["country", "order_date", "net_revenue"]
     body["rows"] = rows

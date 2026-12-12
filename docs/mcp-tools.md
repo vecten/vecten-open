@@ -131,9 +131,10 @@ receipt of the answer being changed, and runs exactly as `query_metrics` does, w
 receipt. It refuses with `invalid_parent_receipt`, before any warehouse connection, unless
 `parent_receipt` is an answer (`query_metrics` or `answer_card_query`) of the caller's own that
 the audit still keeps; admins get no exemption. It is listed, as app-only
-(`_meta.ui.visibility: ["app"]`), only while the `mcp_apps` setting is on and only to a client
-whose request declares the `io.modelcontextprotocol/ui` extension; any other call is answered
-as a tool that is not available.
+(`_meta.ui.visibility: ["app"]`), only while the `mcp_apps` setting is on and only to an app
+client: one whose request declares the `io.modelcontextprotocol/ui` extension, or, for a client
+on the older handshake, whose signed-in session declared it at `initialize`. Any other call is
+refused with a message that answer panels are not available to the client.
 
 ## Verify a receipt
 

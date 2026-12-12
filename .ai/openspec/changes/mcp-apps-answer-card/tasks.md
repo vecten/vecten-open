@@ -14,6 +14,7 @@ Each task starts with a failing test.
 - [x] 1.4 Resource registry: `ui://vecten/answer-card` from the wheel, CSP metadata, group filtering, listed only while `mcp_apps` is on, startup check that every declared URI resolves
 - [x] 1.5 `answer_card_query`: parent receipt ownership check, same compile path as `query_metrics`, `["app"]` visibility, listed only while `mcp_apps` is on and for clients whose request declares the extension
 - [x] 1.6 Audit: card queries inherit the parent's request chain id
+- [x] 1.7 App clients on the older handshake: remember a session's declared extension from `initialize`; a refused app-only tool says panels are unavailable to the client
 
 ## 2. Answer card
 

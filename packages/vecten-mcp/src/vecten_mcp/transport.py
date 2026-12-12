@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from contextvars import ContextVar
 from urllib.parse import urlparse
 
@@ -25,7 +26,10 @@ from vecten_mcp.answer_panels import (
     apps_enabled,
     check_declared_panels,
     declares_ui,
+    initialize_declares_ui,
     panel_resources,
+    remember_declaration,
+    session_declared_ui,
     visible_panels,
     with_panel,
     with_structured_body,
@@ -69,6 +73,7 @@ class AuthorizedMCP(MCPServer):
         self.runtime = runtime
         super().__init__(
             "Vecten",
+            middleware=[self.remember_initialize],
             version=__version__,
             token_verifier=Verifier(runtime),
             auth=AuthSettings(
@@ -124,15 +129,33 @@ class AuthorizedMCP(MCPServer):
         finally:
             listing_capabilities.reset(token)
 
+    async def remember_initialize(self, ctx, call_next):
+        # The server is stateless, so a client on the older handshake declares its
+        # capabilities once, here, and never again; its session keeps the declaration.
+        if ctx.method == "initialize":
+            access = get_access_token()
+            if access is not None:
+                resolved = self.runtime.oauth.resolve(access.token)
+                declared = initialize_declares_ui(ctx.params)
+                await asyncio.to_thread(
+                    remember_declaration, self.runtime.state, resolved, declared, time.time()
+                )
+        return await call_next(ctx)
+
     async def app_client(self, capabilities):
-        return declares_ui(capabilities) and await asyncio.to_thread(
-            apps_enabled, self.runtime.state
+        if not await asyncio.to_thread(apps_enabled, self.runtime.state):
+            return False
+        if declares_ui(capabilities):
+            return True
+        resolved = self.resolved()
+        return await asyncio.to_thread(
+            session_declared_ui, self.runtime.state, resolved, time.time()
         )
 
     async def list_tools(self):
         resolved = self.resolved()
         apps_on = await asyncio.to_thread(apps_enabled, self.runtime.state)
-        app_client = apps_on and declares_ui(listing_capabilities.get())
+        app_client = await self.app_client(listing_capabilities.get())
         allowed = self.allowed_tools(resolved, app_client=app_client)
         tools = [tool for tool in await super().list_tools() if tool.name in allowed]
         if apps_on:
@@ -175,15 +198,18 @@ class AuthorizedMCP(MCPServer):
             if name not in self.allowed_tools(resolved, app_client=app_client):
                 if call:
                     call.refuse("tool_not_available")
+                panel_only = name in APP_ONLY_TOOLS and name in self.allowed_tools(
+                    resolved, app_client=True
+                )
+                text = (
+                    f"{name} is for answer panels, and answer panels are not available to this "
+                    "client: it has not declared MCP Apps support, or mcp_apps is off."
+                    if panel_only
+                    else "Tool not available for your groups. "
+                    "Use vecten user and vecten grant for administration."
+                )
                 result = CallToolResult(
-                    content=[
-                        TextContent(
-                            type="text",
-                            text="Tool not available for your groups. "
-                            "Use vecten user and vecten grant for administration.",
-                        )
-                    ],
-                    is_error=True,
+                    content=[TextContent(type="text", text=text)], is_error=True
                 )
             else:
                 result = await super().call_tool(name, arguments, context)

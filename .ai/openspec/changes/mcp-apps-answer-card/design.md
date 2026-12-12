@@ -108,10 +108,15 @@ otherwise forbids; that exception is part of what the spike decides.
   a `mime_type` on resources, `structured_content` on results and `extensions` in the client's
   capabilities. No SDK change is needed.
 - **Capabilities in stateless mode.** The server runs streamable HTTP with `stateless_http=True`,
-  so it keeps nothing from `initialize`. On protocol `2026-07-28` and later every request
-  declares the client's capabilities in its envelope, and `session.client_capabilities` reads
-  them; on an older protocol it is `None`. A client that declares nothing on the request gets
-  the text answer and no app-only tool, which is the fallback the hosts table already promises.
+  so the SDK keeps nothing from `initialize`. On protocol `2026-07-28` and later every request
+  declares the client's capabilities in its envelope. A client on the older handshake declares
+  them once, at `initialize`, and sends none afterwards: the MCP Apps reference host
+  (`basic-host`) does this, and saw the card but could not change it. The server therefore
+  records, at an authenticated `initialize`, whether it declared the extension, keyed by
+  principal, OAuth client and session and kept for the longest session lifetime; a request is
+  from an app client when it declares the extension itself or its session recorded it. The
+  record is written through the SDK's server middleware, which the SDK marks provisional; a test
+  covers the handshake path so an SDK change fails it.
 
 - **A parent not yet in the audit.** Audit rows are written from a queue, so for a few
   milliseconds after an answer returns, its row may not be stored. A card query in that window

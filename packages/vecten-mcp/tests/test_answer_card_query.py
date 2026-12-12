@@ -229,3 +229,108 @@ def test_the_server_accepts_the_report_the_card_builds(builtins, warehouse):
     assert [(c["name"], c["receipt"]) for c in kept] == [
         (c["name"], c["receipt"]) for c in report["tool_calls"]
     ]
+
+
+HANDSHAKE_PROTOCOL = "2025-11-25"
+
+
+def legacy(builtins, method, params=None, token=None):
+    """A client on the older handshake: capabilities at initialize only, none per request."""
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": HANDSHAKE_PROTOCOL,
+        "Authorization": "Bearer " + (token or builtins.token),
+    }
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+    reply = builtins.http.post("/mcp", headers=headers, json=message).json()
+    assert "error" not in reply, reply
+    return reply["result"]
+
+
+def handshake(builtins, *, ui, token=None):
+    capabilities = {"extensions": UI_CLIENT["extensions"]} if ui else {}
+    legacy(
+        builtins,
+        "initialize",
+        {
+            "protocolVersion": HANDSHAKE_PROTOCOL,
+            "capabilities": capabilities,
+            "clientInfo": {"name": "handshake-client", "version": "1"},
+        },
+        token,
+    )
+
+
+def legacy_tools(builtins, token=None):
+    return {t["name"]: t for t in legacy(builtins, "tools/list", {}, token)["tools"]}
+
+
+def second_session(builtins):
+    oauth = builtins.runtime.oauth
+    credentials = oauth.service_credentials(builtins.principal["id"])
+    return oauth.client_credentials(
+        credentials["client_id"], credentials["client_secret"], oauth.resource
+    )["access_token"]
+
+
+def test_a_session_that_declared_the_extension_at_initialize_is_an_app_client(builtins, warehouse):
+    apps(builtins, True)
+    handshake(builtins, ui=True)
+    tool = legacy_tools(builtins)["answer_card_query"]
+    assert tool["_meta"]["ui"]["visibility"] == ["app"]
+    answer = legacy(
+        builtins, "tools/call", {"name": "query_metrics", "arguments": {"metrics": ["revenue"]}}
+    )
+    assert answer["structuredContent"] == json.loads(answer["content"][0]["text"])
+    builtins.runtime.audit.flush()
+    changed = legacy(
+        builtins,
+        "tools/call",
+        {
+            "name": "answer_card_query",
+            "arguments": {
+                "metrics": ["revenue"],
+                "parent_receipt": answer["_meta"]["vecten/receipt"]["id"],
+            },
+        },
+    )
+    assert not changed.get("isError"), changed
+
+
+def test_a_session_that_did_not_declare_it_gets_no_app_only_tool_and_is_told_why(
+    builtins, warehouse
+):
+    apps(builtins, True)
+    handshake(builtins, ui=False)
+    assert "answer_card_query" not in legacy_tools(builtins)
+    answer = legacy(
+        builtins, "tools/call", {"name": "query_metrics", "arguments": {"metrics": ["revenue"]}}
+    )
+    assert "structuredContent" not in answer
+    refused = legacy(
+        builtins,
+        "tools/call",
+        {"name": "answer_card_query", "arguments": {"metrics": ["revenue"], "parent_receipt": "x"}},
+    )
+    assert refused["isError"]
+    assert "answer panels are not available to this client" in refused["content"][0]["text"]
+    assert "groups" not in refused["content"][0]["text"]
+
+
+def test_the_declaration_belongs_to_one_session_and_a_later_handshake_replaces_it(
+    builtins, warehouse
+):
+    apps(builtins, True)
+    handshake(builtins, ui=True)
+    other = second_session(builtins)
+    assert "answer_card_query" not in legacy_tools(builtins, other)
+    handshake(builtins, ui=False)
+    assert "answer_card_query" not in legacy_tools(builtins)
+
+
+def test_with_apps_off_a_declared_session_gets_nothing(builtins, warehouse):
+    apps(builtins, False)
+    handshake(builtins, ui=True)
+    tools = legacy_tools(builtins)
+    assert "answer_card_query" not in tools
+    assert "ui" not in (tools["query_metrics"].get("_meta") or {})
