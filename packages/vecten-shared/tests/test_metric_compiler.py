@@ -252,3 +252,51 @@ def test_metric_referencing_a_metric_on_another_dataset_needs_a_join():
     assert result["context"]["datasets"] == ["orders", "customers"]
     assert result["context"]["references"] == "customer_count"
     assert "JOIN marts.customers" in result["skeleton"]
+
+
+def test_time_names_the_output_column_and_grain_only_with_a_grain():
+    model = load_fixture()
+    grained = model.compile({"metrics": ["total_revenue"], "time": {"grain": "month"}})
+    assert grained["time"] == {"column": "order_date", "grain": "month"}
+    ranged = model.compile({"metrics": ["total_revenue"], "time": {"start": "2026-01-01"}})
+    assert "time" not in ranged
+    assert "time" not in model.compile({"metrics": ["total_revenue"]})
+
+
+def test_semi_additive_rollup_names_its_time_column():
+    result = load_fixture().compile(
+        {"metrics": ["account_balance_last"], "dimensions": ["region"], "time": {"grain": "year"}}
+    )
+    assert result["resolution"] == "compiled", result
+    assert result["time"] == {"column": "balance_month", "grain": "year"}
+
+
+def test_column_info_has_every_output_column_with_declared_label_and_unit_only():
+    result = load_fixture().compile(
+        {
+            "metrics": ["net_revenue", "order_count"],
+            "dimensions": ["orders.country"],
+            "time": {"grain": "month"},
+        }
+    )
+    assert result["column_info"] == {
+        "country": {"kind": "dimension"},
+        "order_date": {"kind": "time_dimension", "label": "Order date"},
+        "net_revenue": {"kind": "metric", "label": "Net revenue", "unit": "EUR"},
+        "order_count": {"kind": "metric"},
+    }
+
+
+def test_column_info_withholds_an_extension_that_names_a_denied_column(tmp_path):
+    import shutil
+
+    from vecten_shared.osi.semantic import SemanticModel
+
+    shutil.copytree(FIXTURE / "osi", tmp_path / "osi")
+    path = tmp_path / "osi" / "sales.json"
+    path.write_text(path.read_text().replace("Net revenue", "Net revenue by customer_email"))
+    model = SemanticModel.load(tmp_path / "osi", kind="postgres", commit="fixture")
+    query = {"metrics": ["net_revenue"]}
+    assert model.compile(query)["column_info"]["net_revenue"]["unit"] == "EUR"
+    hidden = model.compile(query, denied={"orders.customer_email"})
+    assert hidden["column_info"] == {"net_revenue": {"kind": "metric"}}

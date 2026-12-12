@@ -7,7 +7,7 @@ from sqlglot import exp
 
 from vecten_shared.osi.expressions import DialectMissing, selected_expression
 from vecten_shared.osi.extensions import read_vecten_extension
-from vecten_shared.osi.validate import GRAINS
+from vecten_shared.osi.validate import DISPLAY_LENGTHS, GRAINS
 
 OPERATORS = {
     "=": "=",
@@ -86,6 +86,16 @@ def time_bound(time, key):
     except ValueError:
         raise ValueError(message) from None
     return value
+
+
+def declared_display(element, blocked):
+    """The label and unit an element's Vecten extension declares, under `describe`'s rule:
+    an extension that names a column the caller may not see is withheld whole."""
+    from vecten_shared.osi.semantic import SemanticModel
+
+    visible = SemanticModel.visible_metadata(element, blocked)
+    extension = read_vecten_extension(visible) or {}
+    return {key: extension[key] for key in DISPLAY_LENGTHS if key in extension}
 
 
 def quoted(name):
@@ -413,7 +423,27 @@ class Compiler:
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
         sql += " LIMIT " + str(min(limit, self.row_cap))
+        _, metadata_names = self.model.visibility(self.requested_denied)
+        blocked = metadata_names[self.home]
+        fields = self.model.fields(self.home)
+        column_info = {
+            name: {
+                "kind": "time_dimension" if name == time_name else fields[name]["classification"],
+                **declared_display(fields[name], blocked),
+            }
+            for name, _ in groups
+        }
+        column_info.update(
+            {
+                n: {"kind": "metric", **declared_display(self.model.metrics[n], blocked)}
+                for n in names
+            }
+        )
+        presentation = {"column_info": column_info}
+        if grain:
+            presentation["time"] = {"column": time_name, "grain": grain}
         return {
+            **presentation,
             "resolution": "compiled",
             "sql": sql,
             "parameters": self.parameters,

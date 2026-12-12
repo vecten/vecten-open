@@ -8,8 +8,8 @@ Each task starts with a failing test.
 
 ## 2. Compiler
 
-- [ ] 2.1 `time` with `column` and `grain` on a compiled answer whose request sets a grain
-- [ ] 2.2 `column_info` per output column: `kind`, and `label` and `unit` when declared and visible
+- [x] 2.1 `time` with `column` and `grain` on a compiled answer whose request sets a grain
+- [x] 2.2 `column_info` per output column: `kind`, and `label` and `unit` when declared and visible
 - [ ] 2.3 `message` on every refusal, with a template for every reason; refusal goldens updated
 
 ## 3. Server
