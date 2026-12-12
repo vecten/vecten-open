@@ -1,8 +1,12 @@
 {
   "context": {
-    "field": "country"
+    "field": "country",
+    "output": [
+      "total_revenue"
+    ],
+    "selected": false
   },
-  "message": "Field country is not one this request can use on the metric's dataset: it does not exist there, is a fact rather than a dimension, or is ordered by without being in the result. Next step: correct the request; describe lists the fields.",
+  "message": "The request sorts by country, which is not in the result (its columns are total_revenue). Next step: add it as a dimension, or drop the sort.",
   "reason": "unknown_field",
   "skeleton": "SELECT /* complete the requested calculation */ * FROM marts.orders"
 }

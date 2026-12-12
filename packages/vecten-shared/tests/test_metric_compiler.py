@@ -334,3 +334,35 @@ def test_dialect_missing_message_names_the_definition_and_dialect():
         "dialect_missing", {"definition": "metric total_revenue", "dialect": "snowflake"}
     )
     assert "metric total_revenue" in message and "snowflake" in message
+
+
+@pytest.mark.parametrize(
+    ("sort", "denied", "context"),
+    [
+        (
+            "country",
+            set(),
+            {"field": "country", "selected": False, "output": ["status", "total_revenue"]},
+        ),
+        (
+            "orders.country",
+            set(),
+            {"field": "orders.country", "selected": False, "output": ["status", "total_revenue"]},
+        ),
+        (
+            "order_count",
+            set(),
+            {"field": "order_count", "selected": False, "output": ["status", "total_revenue"]},
+        ),
+        ("colour", set(), {"field": "colour"}),
+        ("country", {"orders.country"}, {"field": "country"}),
+    ],
+)
+def test_sort_on_an_unselected_field_says_it_is_not_in_the_output(sort, denied, context):
+    result = load_fixture().compile(
+        {"metrics": ["total_revenue"], "dimensions": ["status"], "order_by": [{"field": sort}]},
+        denied=denied,
+    )
+    assert (result["reason"], result["context"]) == ("unknown_field", context)
+    if context.get("selected") is False:
+        assert "not in the result" in result["message"] and "Next step:" in result["message"]

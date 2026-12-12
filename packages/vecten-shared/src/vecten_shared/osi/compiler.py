@@ -205,6 +205,24 @@ class Compiler:
         self.used_fields[home + "." + name] = {"expression": tree.sql(dialect=self.model.kind)}
         return name, tree
 
+    def visible_name(self, value):
+        """Whether a name as written is a metric or a field of the model the caller may see."""
+        if not isinstance(value, str):
+            return False
+        if value in self.model.metrics:
+            return not self.model.metric_columns(value) & self.denied
+        parts = value.split(".")
+        if len(parts) > 2:
+            return False
+        datasets = [parts[0]] if len(parts) == 2 else list(self.model.datasets)
+        name = parts[-1].casefold()
+        return any(
+            name in {key.casefold() for key in self.model.fields(dataset)}
+            and (dataset + "." + name).casefold() not in self.denied
+            for dataset in datasets
+            if dataset in self.model.datasets
+        )
+
     def parameter(self, value):
         if not isinstance(value, (str, int, float, bool, type(None))):
             raise ValueError("filter values must be scalar")
@@ -408,13 +426,13 @@ class Compiler:
         for item in order:
             if isinstance(item, dict):
                 only_keys(item, ORDER_KEYS, "order_by")
-            if not isinstance(item, dict) or item.get("field") not in names + [
-                n for n, _ in groups
-            ]:
-                raise Refusal(
-                    "unknown_field",
-                    {"field": item.get("field") if isinstance(item, dict) else None},
-                )
+            output = [n for n, _ in groups] + names
+            if not isinstance(item, dict) or item.get("field") not in output:
+                sort = item.get("field") if isinstance(item, dict) else None
+                context = {"field": sort}
+                if self.visible_name(sort):
+                    context.update(selected=False, output=output)
+                raise Refusal("unknown_field", context)
             direction = item.get("dir", "asc")
             if not isinstance(direction, str) or direction not in {"asc", "desc"}:
                 raise ValueError("order direction must be asc or desc")

@@ -46,6 +46,12 @@ def unknown_field(context: RefusalContext) -> str:
             f"Metric {named(context['metric'])} reads a field you are not allowed to see. "
             "Next step: ask an admin for access, or choose another metric."
         )
+    if context.get("selected") is False:
+        return (
+            f"The request sorts by {named(context.get('field'))}, which is not in the result "
+            f"(its columns are {named(context.get('output'))}). Next step: add it as a "
+            "dimension, or drop the sort."
+        )
     if context.get("field") == "time.dimension":
         candidates = context.get("candidates")
         if candidates:
