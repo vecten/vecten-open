@@ -67,6 +67,19 @@ The other tiers are selected by marker and each needs something:
 | `browser` | Playwright's Chromium and WebKit (`uv run --group browser playwright install --with-deps chromium webkit`) | yes |
 | `snowflake_live` | a real Snowflake account and the maintainers' secrets | maintainers only |
 
+The unit suite runs in a random order (pytest-randomly) so a test that depends on another's
+leftovers fails; the seed is printed at the top of the run, and `-p randomly
+--randomly-seed=<seed>` replays that order. CI gives all six unit shards the run's seed, so
+they split one order between them. The other tiers keep the collected order (`-p no:randomly`),
+and the `docker` and `network` tier reruns a failed test once, listing every rerun in the
+summary. A test that still fails intermittently is quarantined with
+`@pytest.mark.xfail(strict=False, reason="quarantine: #<issue>")`: it keeps running and
+reporting while the issue tracks the fix, and the fix removes the mark.
+
+Unit line coverage may not fall below the floor in `pyproject.toml` (`[tool.coverage.report]`):
+`make test` enforces it on the whole suite, and CI combines the six shards' data in the
+`coverage` job.
+
 No pull request may require a real cloud account to review or merge. Terraform changes are
 checked with `terraform fmt`, `terraform validate` and the `terraform test` suites under each
 module's `tests/`; real deploys happen on the maintainers' sandboxes before a release.
