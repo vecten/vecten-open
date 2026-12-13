@@ -5,34 +5,52 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vecten answer</title>
 <style>
+  /* The panel and its text follow the host's style variables where it sends them. */
   :root {
-    --ink: #10233c; --muted: #5b6b80; --line: #dfe4ea; --panel: #ffffff; --soft: #f4f6f9;
-    --accent: #f9aa0b; --warn-bg: #fff4dc; --warn-ink: #6b4a00; --bad-bg: #fde8e8; --bad-ink: #8a1c1c;
-    --series-0: #2f6fb3; --series-1: #d9822b; --series-2: #2e9e6e; --series-3: #8e5ac7;
-    --series-4: #c2477a; --series-5: #5f7f8f;
+    --panel: var(--color-background-primary, #ffffff); --ink: var(--color-text-primary, #1f1f1f);
+    --muted: var(--color-text-secondary, #5e5e5e);
+    --soft: color-mix(in srgb, var(--ink) 6%, var(--panel)); --zebra: color-mix(in srgb, var(--ink) 4%, var(--panel));
+    --line: #e3e3e3; --line-strong: #858585; --accent: #f9aa0b;
+    --warn-bg: #fff4dc; --warn-ink: #6b4a00; --bad-bg: #fde8e8; --bad-ink: #8a1c1c;
+    --info-bg: #eef3f8; --info-ink: #1d3b5c; --info-edge: #5b84ad;
+    --series-0: #00507d; --series-1: #7f5700; --series-2: #008e68; --series-3: #d96e1a;
+    --series-4: #c2739f; --series-5: #4d4d4d;
     color-scheme: light;
-    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --panel: var(--color-background-primary, #1e1e1e); --ink: var(--color-text-primary, #ececec);
+      --muted: var(--color-text-secondary, #a6a6a6); --line: #333333; --line-strong: #767676;
+      --warn-bg: #3d3110; --warn-ink: #ffd98a; --bad-bg: #4a1d1d; --bad-ink: #ffb4b4;
+      --info-bg: #1f2a36; --info-ink: #c9dcf0; --info-edge: #5b84ad;
+      --series-0: #59a3cd; --series-1: #ac7700; --series-2: #008662; --series-3: #e8a673;
+      --series-4: #e3b5cf; --series-5: #999999;
+      color-scheme: dark;
+    }
   }
   :root[data-theme="dark"] {
-    --ink: #e8edf3; --muted: #9aa8ba; --line: #2b3a4f; --panel: #10233c; --soft: #17304f;
+    --panel: var(--color-background-primary, #1e1e1e); --ink: var(--color-text-primary, #ececec);
+    --muted: var(--color-text-secondary, #a6a6a6); --line: #333333; --line-strong: #767676;
     --warn-bg: #3d3110; --warn-ink: #ffd98a; --bad-bg: #4a1d1d; --bad-ink: #ffb4b4;
-    --series-0: #6ea8e6; --series-1: #f0a560; --series-2: #5cc99a; --series-3: #b48ce6;
-    --series-4: #e07aa5; --series-5: #9bb4c0;
+    --info-bg: #1f2a36; --info-ink: #c9dcf0; --info-edge: #5b84ad;
+    --series-0: #59a3cd; --series-1: #ac7700; --series-2: #008662; --series-3: #e8a673;
+    --series-4: #e3b5cf; --series-5: #999999;
     color-scheme: dark;
   }
   body { margin: 0; background: var(--panel); color: var(--ink); }
   main { padding: 12px 14px 14px; }
-  header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .logo { height: 14px; width: auto; color: var(--ink); }
-  .badge { font-size: 12px; color: var(--muted); }
   .muted { color: var(--muted); }
-  #question { font-size: 15px; font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
+  #question { font-size: 17px; font-weight: 600; line-height: 1.3; margin: 0 0 10px; overflow-wrap: anywhere; }
   #showing { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
   .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   .problem { background: var(--bad-bg); color: var(--bad-ink); border-radius: 6px; padding: 10px 12px; }
-  .problem dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
-  .problem dt { font-weight: 600; }
-  .problem dd { margin: 0; }
+  .refusal { background: var(--info-bg); color: var(--info-ink); border-left: 3px solid var(--info-edge); border-radius: 6px; padding: 10px 12px; }
+  .problem dl, .refusal dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
+  .problem dt, .refusal dt { font-weight: 600; }
+  .refusal dt::first-letter { text-transform: uppercase; }
+  .problem dd, .refusal dd { margin: 0; overflow-wrap: anywhere; }
+  .badge-warn { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px; }
   #chart svg { width: 100%; height: auto; display: block; margin: 4px 0 10px; }
   #chart .axis { stroke: var(--line); }
   #chart text { fill: var(--muted); font-size: 11px; }
@@ -58,31 +76,47 @@
   #report-status { margin: 6px 0 0; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
-  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
-  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; }
   th, td { padding: 5px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-  th { background: var(--soft); font-weight: 600; position: sticky; top: 0; }
-  td.number, th.number { text-align: right; }
+  th { background: var(--soft); border-bottom-color: var(--line-strong); font-weight: 600; position: sticky; top: 0; }
+  td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:nth-child(even) td { background: var(--zebra); }
   tbody tr:last-child td { border-bottom: 0; }
   section { margin-top: 12px; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
   #definitions dl { margin: 0; }
   #definitions dt { font-weight: 600; }
-  #definitions dd { margin: 0 0 6px; }
+  #definitions dd { margin: 0 0 6px; overflow-wrap: anywhere; }
   code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
   pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0 0; }
   details summary { cursor: pointer; color: var(--muted); }
-  footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  footer .logo { height: 10px; width: auto; flex: none; color: var(--muted); }
   footer code { color: var(--ink); }
 </style>
 </head>
 <body>
+<template id="logo-mark"><svg class="logo" role="img" aria-label="Vecten" viewBox="0 0 1710 320" fill="currentColor"><path d="M156.48 88.6391V129.839L0 7.03906V115.519L82.48 180.239L0 223.199V319.999L156.48 238.319V197.199L312.96 319.999V211.519L230.56 146.799L312.96 103.759V7.03906L156.48 88.6391Z"/><path d="M496.959 267.599L425.359 59.3594H477.199L527.839 208.719H536.079L586.319 59.3594H638.559L566.559 267.599H497.039H496.959Z"/><path d="M757.041 271.759C737.281 271.759 719.361 267.119 703.121 257.759C686.961 248.399 674.241 235.519 665.041 219.119C655.841 202.639 651.281 184.159 651.281 163.599C651.281 143.039 655.841 124.479 665.041 108.079C674.241 91.5994 686.881 78.7194 703.121 69.3594C719.281 59.9994 737.281 55.3594 757.041 55.3594C776.801 55.3594 793.281 59.9194 808.881 68.9594C824.481 77.9994 836.801 90.3994 845.681 106.159C854.561 121.919 859.041 139.439 859.041 158.639C859.041 163.279 858.801 167.599 858.401 171.599C858.001 175.599 857.521 178.399 856.961 180.079H701.041C702.161 189.679 705.281 198.319 710.481 205.999C715.681 213.679 722.321 219.599 730.401 223.679C738.481 227.759 747.361 229.839 756.961 229.839C767.361 229.839 776.481 227.679 784.321 223.279C792.161 218.879 798.081 213.519 802.241 207.199H853.281C849.681 217.919 843.761 228.159 835.361 237.839C826.961 247.599 816.241 255.679 803.041 262.079C789.841 268.559 774.481 271.759 756.961 271.759H757.041ZM809.681 146.239C808.561 136.879 805.681 128.479 801.041 120.959C796.401 113.439 790.241 107.439 782.721 103.039C775.201 98.6394 766.561 96.4794 756.961 96.4794C746.801 96.4794 737.761 98.6394 729.841 103.039C721.921 107.439 715.441 113.359 710.481 120.959C705.521 128.479 702.401 136.959 701.041 146.239H809.681Z"/><path d="M995.28 271.759C975.52 271.759 957.599 267.119 941.359 257.759C925.199 248.399 912.48 235.519 903.28 219.119C894.08 202.639 889.52 184.159 889.52 163.599C889.52 143.039 894.08 124.479 903.28 108.079C912.48 91.6794 925.119 78.7194 941.359 69.3594C957.519 59.9994 975.52 55.3594 995.28 55.3594C1013.68 55.3594 1029.76 59.0394 1043.6 66.4794C1057.44 73.9194 1068.64 83.5994 1077.12 95.6794C1085.6 107.759 1091.28 120.959 1094 135.199H1043.84C1040.56 125.359 1034.88 117.279 1026.8 111.119C1018.72 104.959 1008.24 101.839 995.28 101.839C985.12 101.839 975.76 104.399 967.28 109.439C958.8 114.559 952.08 121.759 947.12 131.279C942.16 140.719 939.68 151.519 939.68 163.599C939.68 175.679 942.16 186.399 947.12 195.919C952.08 205.359 958.8 212.719 967.28 217.919C975.76 223.119 985.12 225.759 995.28 225.759C1008.16 225.759 1018.64 222.559 1026.8 216.079C1034.88 209.679 1040.56 201.199 1043.84 190.799H1094C1091.28 205.359 1085.6 218.799 1077.12 231.119C1068.64 243.439 1057.44 253.359 1043.6 260.719C1029.76 268.159 1013.6 271.839 995.28 271.839V271.759Z"/><path d="M1198.16 267.6C1181.44 267.6 1168.56 263.36 1159.68 254.88C1150.8 246.4 1146.32 234.48 1146.32 219.12V106.4H1113.36V59.52H1146.32V26L1196.08 0V59.36H1243.44V106.24H1196.08V208.72C1196.08 213.36 1197.2 216.8 1199.36 219.04C1201.52 221.2 1204.96 222.32 1209.68 222.32H1243.44V267.6H1198.16Z"/><path d="M1374.72 271.759C1354.96 271.759 1337.04 267.119 1320.8 257.759C1304.64 248.399 1291.92 235.519 1282.72 219.119C1273.52 202.639 1268.96 184.159 1268.96 163.599C1268.96 143.039 1273.52 124.479 1282.72 108.079C1291.92 91.6794 1304.56 78.7194 1320.8 69.3594C1336.96 59.9994 1354.96 55.3594 1374.72 55.3594C1394.48 55.3594 1410.96 59.9194 1426.56 68.9594C1442.16 77.9994 1454.48 90.3994 1463.36 106.159C1472.24 121.919 1476.72 139.439 1476.72 158.639C1476.72 163.279 1476.48 167.599 1476.08 171.599C1475.68 175.599 1475.2 178.399 1474.64 180.079H1318.72C1319.84 189.679 1322.96 198.319 1328.16 205.999C1333.36 213.679 1340 219.599 1348.08 223.679C1356.16 227.759 1365.04 229.839 1374.64 229.839C1385.04 229.839 1394.16 227.679 1402 223.279C1409.84 218.879 1415.76 213.519 1419.92 207.199H1470.96C1467.36 217.919 1461.44 228.159 1453.04 237.839C1444.64 247.599 1433.92 255.679 1420.72 262.079C1407.52 268.559 1392.16 271.759 1374.64 271.759H1374.72ZM1427.36 146.239C1426.24 136.879 1423.36 128.479 1418.72 120.959C1414.08 113.439 1407.92 107.439 1400.4 103.039C1392.88 98.6394 1384.24 96.4794 1374.64 96.4794C1364.48 96.4794 1355.44 98.6394 1347.52 103.039C1339.6 107.439 1333.12 113.359 1328.16 120.959C1323.2 128.479 1320.08 136.959 1318.72 146.239H1427.36Z"/><path d="M1518.32 267.603V59.3631H1561.52L1565.6 79.5231H1567.68C1572.64 73.2031 1580.32 67.6031 1590.72 62.6431C1601.12 57.6831 1613.36 55.2031 1627.36 55.2031C1643.28 55.2031 1657.44 58.8031 1669.92 66.0831C1682.4 73.3631 1692.16 83.6031 1699.12 96.9631C1706.16 110.243 1709.6 125.443 1709.6 142.403V267.523H1659.84V149.043C1659.84 140.003 1657.92 132.003 1654.08 124.963C1650.24 118.003 1644.88 112.483 1638 108.483C1631.12 104.483 1623.44 102.483 1614.96 102.483C1605.92 102.483 1597.84 104.563 1590.72 108.643C1583.6 112.723 1578 118.323 1574.08 125.283C1570.16 132.243 1568.08 140.163 1568.08 148.963V267.443H1518.32V267.603Z"/></svg></template>
 <main id="card" aria-live="polite">
-  <header><svg class="logo" aria-hidden="true" viewBox="0 0 1710 320" fill="currentColor"><path d="M156.48 88.6391V129.839L0 7.03906V115.519L82.48 180.239L0 223.199V319.999L156.48 238.319V197.199L312.96 319.999V211.519L230.56 146.799L312.96 103.759V7.03906L156.48 88.6391Z"/><path d="M496.959 267.599L425.359 59.3594H477.199L527.839 208.719H536.079L586.319 59.3594H638.559L566.559 267.599H497.039H496.959Z"/><path d="M757.041 271.759C737.281 271.759 719.361 267.119 703.121 257.759C686.961 248.399 674.241 235.519 665.041 219.119C655.841 202.639 651.281 184.159 651.281 163.599C651.281 143.039 655.841 124.479 665.041 108.079C674.241 91.5994 686.881 78.7194 703.121 69.3594C719.281 59.9994 737.281 55.3594 757.041 55.3594C776.801 55.3594 793.281 59.9194 808.881 68.9594C824.481 77.9994 836.801 90.3994 845.681 106.159C854.561 121.919 859.041 139.439 859.041 158.639C859.041 163.279 858.801 167.599 858.401 171.599C858.001 175.599 857.521 178.399 856.961 180.079H701.041C702.161 189.679 705.281 198.319 710.481 205.999C715.681 213.679 722.321 219.599 730.401 223.679C738.481 227.759 747.361 229.839 756.961 229.839C767.361 229.839 776.481 227.679 784.321 223.279C792.161 218.879 798.081 213.519 802.241 207.199H853.281C849.681 217.919 843.761 228.159 835.361 237.839C826.961 247.599 816.241 255.679 803.041 262.079C789.841 268.559 774.481 271.759 756.961 271.759H757.041ZM809.681 146.239C808.561 136.879 805.681 128.479 801.041 120.959C796.401 113.439 790.241 107.439 782.721 103.039C775.201 98.6394 766.561 96.4794 756.961 96.4794C746.801 96.4794 737.761 98.6394 729.841 103.039C721.921 107.439 715.441 113.359 710.481 120.959C705.521 128.479 702.401 136.959 701.041 146.239H809.681Z"/><path d="M995.28 271.759C975.52 271.759 957.599 267.119 941.359 257.759C925.199 248.399 912.48 235.519 903.28 219.119C894.08 202.639 889.52 184.159 889.52 163.599C889.52 143.039 894.08 124.479 903.28 108.079C912.48 91.6794 925.119 78.7194 941.359 69.3594C957.519 59.9994 975.52 55.3594 995.28 55.3594C1013.68 55.3594 1029.76 59.0394 1043.6 66.4794C1057.44 73.9194 1068.64 83.5994 1077.12 95.6794C1085.6 107.759 1091.28 120.959 1094 135.199H1043.84C1040.56 125.359 1034.88 117.279 1026.8 111.119C1018.72 104.959 1008.24 101.839 995.28 101.839C985.12 101.839 975.76 104.399 967.28 109.439C958.8 114.559 952.08 121.759 947.12 131.279C942.16 140.719 939.68 151.519 939.68 163.599C939.68 175.679 942.16 186.399 947.12 195.919C952.08 205.359 958.8 212.719 967.28 217.919C975.76 223.119 985.12 225.759 995.28 225.759C1008.16 225.759 1018.64 222.559 1026.8 216.079C1034.88 209.679 1040.56 201.199 1043.84 190.799H1094C1091.28 205.359 1085.6 218.799 1077.12 231.119C1068.64 243.439 1057.44 253.359 1043.6 260.719C1029.76 268.159 1013.6 271.839 995.28 271.839V271.759Z"/><path d="M1198.16 267.6C1181.44 267.6 1168.56 263.36 1159.68 254.88C1150.8 246.4 1146.32 234.48 1146.32 219.12V106.4H1113.36V59.52H1146.32V26L1196.08 0V59.36H1243.44V106.24H1196.08V208.72C1196.08 213.36 1197.2 216.8 1199.36 219.04C1201.52 221.2 1204.96 222.32 1209.68 222.32H1243.44V267.6H1198.16Z"/><path d="M1374.72 271.759C1354.96 271.759 1337.04 267.119 1320.8 257.759C1304.64 248.399 1291.92 235.519 1282.72 219.119C1273.52 202.639 1268.96 184.159 1268.96 163.599C1268.96 143.039 1273.52 124.479 1282.72 108.079C1291.92 91.6794 1304.56 78.7194 1320.8 69.3594C1336.96 59.9994 1354.96 55.3594 1374.72 55.3594C1394.48 55.3594 1410.96 59.9194 1426.56 68.9594C1442.16 77.9994 1454.48 90.3994 1463.36 106.159C1472.24 121.919 1476.72 139.439 1476.72 158.639C1476.72 163.279 1476.48 167.599 1476.08 171.599C1475.68 175.599 1475.2 178.399 1474.64 180.079H1318.72C1319.84 189.679 1322.96 198.319 1328.16 205.999C1333.36 213.679 1340 219.599 1348.08 223.679C1356.16 227.759 1365.04 229.839 1374.64 229.839C1385.04 229.839 1394.16 227.679 1402 223.279C1409.84 218.879 1415.76 213.519 1419.92 207.199H1470.96C1467.36 217.919 1461.44 228.159 1453.04 237.839C1444.64 247.599 1433.92 255.679 1420.72 262.079C1407.52 268.559 1392.16 271.759 1374.64 271.759H1374.72ZM1427.36 146.239C1426.24 136.879 1423.36 128.479 1418.72 120.959C1414.08 113.439 1407.92 107.439 1400.4 103.039C1392.88 98.6394 1384.24 96.4794 1374.64 96.4794C1364.48 96.4794 1355.44 98.6394 1347.52 103.039C1339.6 107.439 1333.12 113.359 1328.16 120.959C1323.2 128.479 1320.08 136.959 1318.72 146.239H1427.36Z"/><path d="M1518.32 267.603V59.3631H1561.52L1565.6 79.5231H1567.68C1572.64 73.2031 1580.32 67.6031 1590.72 62.6431C1601.12 57.6831 1613.36 55.2031 1627.36 55.2031C1643.28 55.2031 1657.44 58.8031 1669.92 66.0831C1682.4 73.3631 1692.16 83.6031 1699.12 96.9631C1706.16 110.243 1709.6 125.443 1709.6 142.403V267.523H1659.84V149.043C1659.84 140.003 1657.92 132.003 1654.08 124.963C1650.24 118.003 1644.88 112.483 1638 108.483C1631.12 104.483 1623.44 102.483 1614.96 102.483C1605.92 102.483 1597.84 104.563 1590.72 108.643C1583.6 112.723 1578 118.323 1574.08 125.283C1570.16 132.243 1568.08 140.163 1568.08 148.963V267.443H1518.32V267.603Z"/></svg><span class="badge">Answer</span></header>
   <div id="body"><p class="muted">Waiting for the answer…</p></div>
 </main>
 <script>
 "use strict";
+// Grouping is formatting only: it inserts a separator between the served string's own integer
+// digits and never adds, drops or changes a digit, so the figure stays exactly what was served.
+// U+202F (narrow no-break space) is the SI separator: unlike "," or "." it cannot be read as a
+// decimal mark in any locale, and it never breaks a figure across lines.
+const PLAIN_DECIMAL = /^(-?)(\d+)(\.\d+)?$/;
+const DIGIT_GROUP_SEPARATOR = "\u202f";
+
+function groupDigits(text) {
+  const match = typeof text === "string" ? text.match(PLAIN_DECIMAL) : null;
+  if (!match) return text;
+  const [, sign, integer, fraction = ""] = match;
+  return sign + integer.replace(/\B(?=(\d{3})+$)/g, DIGIT_GROUP_SEPARATOR) + fraction;
+}
+
 (() => {
   const PROTOCOL_VERSION = "2026-01-26";
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -96,6 +130,11 @@
   // report_feedback's categories and its cap on tool_calls; the server rejects anything else.
   const CATEGORIES = ["wrong value", "missing metric", "missing dataset", "wrong definition", "access denied"];
   const CALL_CAP = 20;
+  // The host style variables the card takes; each is a colour or a font list, so a value that
+  // could fetch a resource or end the declaration is refused.
+  const HOST_STYLE_VARIABLES = ["--color-background-primary", "--color-text-primary", "--color-text-secondary", "--font-sans"];
+  const UNSAFE_STYLE_VALUE = /url|image|src\(|[;{}<>\\@]/i;
+  const STYLE_VALUE_LIMIT = 300;
   // The request behind the answer on show, and the first answer the host delivered.
   const state = { input: null, request: null, original: null, originalRequest: null, current: null, busy: false, calls: [] };
 
@@ -134,9 +173,18 @@
   });
 
   function applyContext(context) {
-    if (context && (context.theme === "dark" || context.theme === "light")) {
-      document.documentElement.dataset.theme = context.theme;
+    if (!context) return;
+    const root = document.documentElement;
+    const variables = context.styles && context.styles.variables;
+    if (variables && typeof variables === "object") {
+      for (const name of HOST_STYLE_VARIABLES) {
+        const value = variables[name];
+        if (typeof value === "string" && value.length <= STYLE_VALUE_LIMIT && !UNSAFE_STYLE_VALUE.test(value)) {
+          root.style.setProperty(name, value);
+        }
+      }
     }
+    if (context.theme === "dark" || context.theme === "light") root.dataset.theme = context.theme;
   }
 
   function reportSize() {
@@ -394,7 +442,7 @@
       details.append(el("dt", {}, key), el("dd", {}, display(value)));
     }
     const view = el("div", { "data-state": "refused" },
-      el("div", { class: "problem", id: "refusal" },
+      el("div", { class: "refusal", id: "refusal" },
         "The semantic model cannot answer this exactly, so no figures are shown.", details));
     if (body.skeleton) view.append(sqlSection(body.skeleton, "SQL starting point"));
     view.append(receiptFooter(body.receipt));
@@ -460,9 +508,12 @@
       const line = el("tr");
       row.forEach((cell, index) => {
         const { text, title } = cellText(cell);
-        const attributes = measures.has(columns[index]) ? { class: "number" } : {};
-        if (title) attributes.title = title;
-        line.append(el("td", attributes, text));
+        const measure = measures.has(columns[index]);
+        const shown = measure ? groupDigits(text) : text;
+        const attributes = measure ? { class: "number" } : {};
+        const full = title || (shown !== text ? text : null);
+        if (full) attributes.title = full;
+        line.append(el("td", attributes, shown));
       });
       tbody.append(line);
     }
@@ -472,9 +523,10 @@
   function definitionsView(definitions) {
     const list = el("dl");
     for (const [name, metric] of Object.entries(definitions.metrics)) {
-      list.append(el("dt", {}, name));
-      list.append(el("dd", {}, el("code", {}, display(metric.expression)), " · ",
-        metric.verified ? "verified" : "not verified"));
+      const term = el("dt", {}, name);
+      if (!metric.verified) term.append(el("span", { class: "badge-warn" }, "Not verified"));
+      list.append(term, el("dd", {}, el("code", {}, display(metric.expression)),
+        metric.verified ? el("span", { class: "muted" }, " · verified") : null));
     }
     const section = el("section", { id: "definitions" }, el("h2", {}, "Definitions"), list);
     if (definitions.source) section.append(el("p", { class: "muted" }, "From ", el("code", {}, display(definitions.source))));
@@ -486,14 +538,15 @@
   }
 
   function receiptFooter(receipt) {
-    const footer = el("footer", { id: "receipt" });
+    const provenance = el("span");
     if (receipt && receipt.id) {
-      footer.append("Receipt ", el("code", {}, display(receipt.id)));
-      if (receipt.model) footer.append(" · model ", el("code", {}, display(receipt.model)));
+      provenance.append("Receipt ", el("code", {}, display(receipt.id)));
+      if (receipt.model) provenance.append(" · model ", el("code", {}, display(receipt.model)));
     } else {
-      footer.append("No receipt was returned.");
+      provenance.append("No receipt was returned.");
     }
-    return footer;
+    const mark = document.getElementById("logo-mark").content.firstElementChild.cloneNode(true);
+    return el("footer", { id: "receipt" }, provenance, mark);
   }
 
   // --- Charts: positions are scaled, but every printed figure is a served value ----------

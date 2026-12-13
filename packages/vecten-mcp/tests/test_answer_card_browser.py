@@ -267,12 +267,12 @@ def test_a_compiled_answer_shows_its_table_receipt_definitions_and_closed_sql(ho
     assert card.locator("table tbody tr").first.locator("td").all_inner_texts() == [
         "DE",
         "2026-10-01",
-        "1000.50",
+        "1\u202f000.50",
     ]
     assert RECEIPT["id"] in card.locator("#receipt").inner_text()
     definitions = card.locator("#definitions").inner_text()
     assert "net_revenue" in definitions and "status = 'paid'" in definitions
-    assert "not verified" in definitions
+    assert "Not verified" in definitions
     sql = card.locator("details#sql")
     assert sql.get_attribute("open") is None
     assert "SELECT country" in sql.locator("pre").text_content()
