@@ -188,3 +188,18 @@ def test_chart_figures_are_grouped_like_the_table(host):
     labels = svg_texts(card.locator("#chart svg text"))
     assert f"64{GROUPED}236.50" in labels
     assert "64236.50" not in labels
+
+
+def test_a_time_dimension_grouped_without_a_grain_is_still_the_time_axis(host):
+    info: dict[str, ColumnInfo] = {
+        "country": {"kind": "dimension"},
+        "order_month": {"kind": "time_dimension"},
+        "net_revenue": {"kind": "metric"},
+    }
+    host.evaluate(
+        "args => window.input(args)",
+        {**REQUEST, "time": None, "dimensions": ["country", "order_month"]},
+    )
+    card = deliver(host, presented(column_info=info))
+    assert card.locator("#chart svg[data-kind='line']").count() == 1
+    assert card.locator("#chart svg[data-kind='bar']").count() == 0

@@ -703,6 +703,9 @@ function groupDigits(text) {
       if (index < 0 || !dimensions.includes(index)) return unknown;
       return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null };
     }
+    // Grouped by its time dimension without a grain, the answer still says which column it is.
+    const declared = dimensions.filter((index) => (((body.column_info || {})[columns[index]]) || {}).kind === "time_dimension");
+    if (declared.length === 1) return { index: declared[0], certain: true, grain: null };
     if (state.request) {
       const time = state.request.time;
       if (!time || typeof time.dimension !== "string") return unknown;
