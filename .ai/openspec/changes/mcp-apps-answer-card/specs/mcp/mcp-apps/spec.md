@@ -134,6 +134,26 @@ at 0 SHALL say so. At month grain the card MAY show a served date such as `2026-
 - **WHEN** the server returns countries ordered by revenue, highest first
 - **THEN** the table and the bars keep that order
 
+### Requirement: The card presents the answer as the server describes it
+
+When the answer carries them, the answer card SHALL take the time column and grain from
+`time`, column headings from `column_info` labels with the unit in brackets (the column name
+otherwise, and as the heading's title), whether the result was cut from `limit_reached` and
+`row_limit`, and a refusal's explanation from `message`. It SHALL name the periods in
+`time.partial_periods` with `time.as_of` and mark their rows. It SHALL fall back to its own
+reading only for an answer without these keys, and it SHALL group a printed figure's digits
+without changing any digit.
+
+#### Scenario: Partial month
+
+- **WHEN** the answer's `time.partial_periods` holds `2026-12-01` at month grain with `as_of` `2026-12-12T09:30:00+00:00`
+- **THEN** the card says Dec 2026 is not over yet as of 2026-12-12 09:30 UTC and marks its rows
+
+#### Scenario: Labelled metric
+
+- **WHEN** `column_info` labels `net_revenue` "Net revenue" with unit `EUR`
+- **THEN** the table heading and the chart heading read "Net revenue (EUR)"
+
 ### Requirement: The card shows provenance
 
 The answer card SHALL show the receipt id, the model commit, the definitions used and,

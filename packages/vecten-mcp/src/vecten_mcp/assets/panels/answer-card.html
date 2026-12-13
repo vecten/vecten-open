@@ -55,12 +55,14 @@
   .problem dd, .refusal dd { margin: 0; overflow-wrap: anywhere; }
   .badge-warn { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px; }
   #chart svg { width: 100%; height: auto; display: block; margin: 4px 0 10px; }
-  #chart .axis { stroke: var(--line); }
+  #chart .axis { stroke: var(--line-strong); }
+  tbody tr.partial td { font-style: italic; }
+  #refusal-message { margin: 6px 0; }
   #chart text { fill: var(--muted); font-size: 11px; }
   #chart text.value { fill: var(--ink); }
   #chart .zero { stroke: var(--muted); }
   #chart .chart-note { font-size: 12px; margin: -4px 0 8px; }
-  #views { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 0 0 6px; }
+  #views { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; margin: 0 0 6px; }
   #views button { font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
   #views button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
   #chart-metric { font-size: 12px; margin: 0 0 6px; }
@@ -68,7 +70,7 @@
   #no-stack { font-size: 12px; margin: 0 0 6px; }
   #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 12px; }
   #controls label { color: var(--muted); }
-  #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-height: 28px; }
+  #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; min-height: 28px; }
   #controls button { cursor: pointer; }
   /* WebKit ignores min-height on a styled select but honours height. */
   #controls select, #report select { box-sizing: border-box; height: 28px; }
@@ -81,10 +83,10 @@
   #update-error:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #model-notice { font-size: 12px; margin: -4px 0 8px; }
   #report-area { margin-top: 10px; font-size: 12px; }
-  #report-area > button, #report button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
+  #report-area > button, #report button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
   #report { display: grid; gap: 4px; max-width: 520px; }
   #report label { color: var(--muted); margin-top: 2px; }
-  #report select, #report textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-height: 28px; }
+  #report select, #report textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 6px; min-height: 28px; }
   #report textarea { min-height: 56px; resize: vertical; }
   #report-includes { margin: 2px 0; }
   #report-status { margin: 6px 0; }
@@ -139,6 +141,7 @@ function groupDigits(text) {
   // A period start at midnight UTC says no more than its date.
   const MIDNIGHT_UTC = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/;
   const ROW_LIMIT = /\bLIMIT\s+(\d+)\s*;?\s*$/i;
+  const UTC_INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|\+00:00)$/;
   const DECIMAL = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
   const MONTH_START = /^(\d{4})-(\d{2})-01$/;
   const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -390,6 +393,7 @@ function groupDigits(text) {
   }
 
   function refusalDetail(body) {
+    if (typeof body.message === "string" && body.message.trim()) return body.message.trim();
     const context = Object.values(body.context || {}).map(display);
     return context.length ? `${display(body.reason)}: ${context.join(", ")}` : display(body.reason);
   }
@@ -398,7 +402,7 @@ function groupDigits(text) {
     const reason = display((error && error.message) || error);
     if (error && error.name === TIMED_OUT) return `${reason}; the answer on show is unchanged.`;
     const lead = error && error.name === REFUSED
-      ? `The server could not make this change (${reason}).`
+      ? (error.explained ? `The server could not make this change: ${reason}` : `The server could not make this change (${reason}).`)
       : `The answer could not be changed: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`;
     const next = state.current === state.original
       ? "try another change or ask in the chat"
@@ -416,7 +420,11 @@ function groupDigits(text) {
       // A refused or failed change is not a new answer: the answer on show stays, and the
       // model is told nothing, since a refused receipt holds no figures.
       const body = bodyOf(result);
-      if (body.resolution === "refused") throw named(REFUSED, refusalDetail(body));
+      if (body.resolution === "refused") {
+        const refusal = named(REFUSED, refusalDetail(body));
+        refusal.explained = typeof body.message === "string" && body.message.trim() !== "";
+        throw refusal;
+      }
       if (result && result.isError) throw new Error(display(body.error || "the server did not answer"));
     } catch (error) {
       setBusy(false);
@@ -543,7 +551,9 @@ function groupDigits(text) {
     }
     const view = el("div", { "data-state": "refused" },
       el("div", { class: "refusal", id: "refusal" },
-        "The semantic model cannot answer this exactly, so no figures are shown.", details));
+        "The semantic model cannot answer this exactly, so no figures are shown.",
+        typeof body.message === "string" && body.message.trim() ? el("p", { id: "refusal-message" }, body.message) : "",
+        details));
     if (body.skeleton) view.append(sqlSection(body.skeleton, "SQL starting point"));
     view.append(receiptFooter(body.receipt));
     return view;
@@ -552,19 +562,47 @@ function groupDigits(text) {
   function answerView(body) {
     const columns = (body.columns || []).map(display);
     const view = el("div", { "data-state": "answer" });
-    const limit = rowLimit(body.sql_template, (body.rows || []).length);
+    const limit = typeof body.limit_reached === "boolean"
+      ? (body.limit_reached ? display(body.row_limit) : null)
+      : rowLimit(body.sql_template, (body.rows || []).length);
     if (limit !== null) {
       view.append(el("p", { class: "notice", id: "limit" },
         `Showing the first ${limit} rows: the query was limited to ${limit} rows. Ask for a coarser grain or a filter to see the rest.`));
     }
+    const partial = partialNote(body);
+    if (partial) view.append(partial);
     const rows = body.rows || [];
     const measures = measureColumns(body, columns, rows);
     view.append(chartArea(body, columns, rows, measures, limit !== null));
-    view.append(tableView(columns, rows, measures));
+    view.append(tableView(body, columns, rows, measures));
     if (body.definitions && body.definitions.metrics) view.append(definitionsView(body.definitions));
     if (body.sql) view.append(sqlSection(body.sql, "SQL"));
     view.append(receiptFooter(body.receipt));
     return view;
+  }
+
+  // The server's label and unit for a column; without them the column's own name is shown.
+  function columnHeading(body, column) {
+    const info = ((body && body.column_info) || {})[column] || {};
+    const label = typeof info.label === "string" && info.label ? info.label : column;
+    return typeof info.unit === "string" && info.unit ? `${label} (${info.unit})` : label;
+  }
+
+  // A served instant in UTC reads as its date and minute; any other text is shown as served.
+  function instantText(value) {
+    const match = typeof value === "string" ? value.match(UTC_INSTANT) : null;
+    return match ? `${match[1]} ${match[2]} UTC` : display(value);
+  }
+
+  function partialNote(body) {
+    const time = body.time || {};
+    const periods = Array.isArray(time.partial_periods) ? time.partial_periods : [];
+    if (!periods.length) return null;
+    const names = periods.map((period) => axisText(period, time.grain)).join(", ");
+    const asOf = time.as_of ? ` as of ${instantText(time.as_of)}` : "";
+    const verb = periods.length > 1 ? "are" : "is";
+    return el("p", { class: "notice", id: "partial" },
+      `${names} ${verb} not over yet${asOf}: its figures cover only part of the period (rows in italics).`);
   }
 
   function cellText(value) {
@@ -588,12 +626,20 @@ function groupDigits(text) {
       && rows.every((row) => !present(row[index]) || numeric(row[index]))));
   }
 
-  function tableView(columns, rows, measures) {
+  function tableView(body, columns, rows, measures) {
     const head = el("tr");
-    columns.forEach((column) => head.append(el("th", measures.has(column) ? { class: "number" } : {}, column)));
+    columns.forEach((column) => {
+      const heading = columnHeading(body, column);
+      const attributes = measures.has(column) ? { class: "number" } : {};
+      if (heading !== column) attributes.title = column;
+      head.append(el("th", attributes, heading));
+    });
+    const time = body.time || {};
+    const timeIndex = columns.indexOf(time.column);
+    const partial = new Set(Array.isArray(time.partial_periods) ? time.partial_periods.map(display) : []);
     const tbody = el("tbody");
     for (const row of rows) {
-      const line = el("tr");
+      const line = el("tr", timeIndex >= 0 && partial.has(display(row[timeIndex])) ? { class: "partial" } : {});
       row.forEach((cell, index) => {
         const { text, title } = cellText(cell);
         const measure = measures.has(columns[index]);
@@ -648,9 +694,15 @@ function groupDigits(text) {
   // The request names the time dimension, and a column is it when it carries that name,
   // qualified or not. Only without a request does the card guess from the values, and a guess
   // is never certain enough to stack a metric that may not be summed across time.
-  function timeAxis(columns, rows, measures) {
+  function timeAxis(body, columns, rows, measures) {
     const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
     const unknown = { index: undefined, certain: false, grain: null };
+    const served = body.time;
+    if (served && typeof served.column === "string") {
+      const index = columns.indexOf(served.column);
+      if (index < 0 || !dimensions.includes(index)) return unknown;
+      return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null };
+    }
     if (state.request) {
       const time = state.request.time;
       if (!time || typeof time.dimension !== "string") return unknown;
@@ -709,19 +761,19 @@ function groupDigits(text) {
       area.append(chartNote("chart-cut", "The chart is hidden because the result is cut at the row limit, so its last values may be incomplete. The table shows the rows served."));
       return area;
     }
-    const time = timeAxis(columns, rows, measures);
+    const time = timeAxis(body, columns, rows, measures);
     const plot = el("div", {});
     const label = el("p", { id: "chart-metric", class: "muted" }, "Chart of ");
     if (metrics.length > 1) {
       const picker = el("select", { "aria-label": "Metric in the chart" });
-      for (const metric of metrics) picker.append(el("option", { value: metric }, metric));
+      for (const metric of metrics) picker.append(el("option", { value: metric }, columnHeading(body, metric)));
       picker.addEventListener("change", () => {
         plot.replaceChildren(...metricChart(body, columns, rows, measures, picker.value, time));
         reportSize();
       });
       label.append(picker);
     } else {
-      label.append(metrics[0]);
+      label.append(columnHeading(body, metrics[0]));
     }
     plot.append(...metricChart(body, columns, rows, measures, metrics[0], time));
     area.append(label, plot);
@@ -935,7 +987,7 @@ function groupDigits(text) {
     const named = seriesIndexes.length > 0;
     const values = rows.filter((row) => present(row[timeIndex]) && plottable(row[measureIndex])).map((row) => row[measureIndex]);
     const { lowest, highest } = extremes(values);
-    const left = Math.max(CHART.left, ...[lowest, highest].map((value) => textWidth(display(value)) + 10));
+    const left = Math.max(CHART.left, ...[lowest, highest].map((value) => textWidth(groupDigits(display(value))) + 10));
     const ends = named ? Math.min(CHART.endLabel, Math.max(...groups.map((group) => textWidth(group.name))) + CHART.gap) : 0;
     const area = plotArea(width, left, CHART.right + ends, CHART.bottom);
     const svg = frame("line", columns, measureIndex, area);
@@ -990,7 +1042,7 @@ function groupDigits(text) {
     for (const value of [highest, lowest]) {
       const y = scale.y(Number(value));
       if (taken.some((other) => Math.abs(other - y) < 14)) continue;
-      svg.append(svgText(area.left - 6, (y + 4).toFixed(1), display(value), "end"));
+      svg.append(svgText(area.left - 6, (y + 4).toFixed(1), groupDigits(display(value)), "end"));
       taken.push(y);
     }
     const parts = document.createDocumentFragment();
@@ -1031,7 +1083,7 @@ function groupDigits(text) {
       tip.textContent = `${label}: ${display(row[measureIndex])}`;
       bar.append(tip);
       svg.append(bar);
-      marks.push({ x: centre, y: value < 0 ? top + height + CHART.lineGap : top - 4, full: display(row[measureIndex]), anchor: "middle" });
+      marks.push({ x: centre, y: value < 0 ? top + height + CHART.lineGap : top - 4, full: groupDigits(display(row[measureIndex])), anchor: "middle" });
       ticks.push({ x: centre, y: CHART.height - 10, full: label, anchor: "middle" });
     });
     placeLabels(svg, marks, "value", null);

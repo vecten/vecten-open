@@ -305,7 +305,8 @@ def test_the_chart_shows_no_value_the_server_did_not_return(host):
     shown = svg_texts(card.locator("#chart svg text"))
     served = {str(cell) for row in ANSWER["rows"] for cell in row}
     numbers = [t for t in shown if t and t[0].isdigit() and t not in MONTHS]
-    assert all(t in served for t in numbers), numbers
+    # Grouping inserts a separator between served digits and changes none of them.
+    assert all(t.replace("\u202f", "") in served for t in numbers), numbers
 
 
 @pytest.mark.parametrize(("returned", "noticed"), [(3, True), (2, False)])
@@ -894,11 +895,11 @@ def test_with_two_metrics_the_chart_draws_one_and_offers_the_other(host):
     assert picker.input_value() == "net_revenue"
     options = picker.locator("option").evaluate_all("os => os.map(o => o.value)")
     assert options == ["net_revenue", "order_count"]
-    assert "1032.50" in " ".join(svg_texts(card.locator("#chart svg text")))
+    assert "1\u202f032.50" in " ".join(svg_texts(card.locator("#chart svg text")))
     assert views(card) == ["lines", "stacked"]
     picker.select_option("order_count")
     labels = " ".join(svg_texts(card.locator("#chart svg text")))
-    assert "81" in labels and "1032.50" not in labels
+    assert "81" in labels and "1\u202f032.50" not in labels
     assert views(card) == []
     assert "order_count" in card.locator("#no-stack").inner_text()
     assert card.locator("table tbody tr").count() == len(COUNTRIES) * len(MONTHS)
