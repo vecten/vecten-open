@@ -21,4 +21,4 @@ Each task starts with a failing test.
 ## 4. Docs and consumers
 
 - [x] 4.1 Docs: response fields and refusal messages in `docs/query-metrics.md`, the extension keys in `docs/semantic-model.md`, the sql-exec fields, the changelog
-- [ ] 4.2 The answer card reads `time`, `column_info`, `row_limit`, `limit_reached` and `message` instead of inferring them (owned by the answer card's change)
+- [x] 4.2 The answer card reads `time`, `column_info`, `row_limit`, `limit_reached` and `message` instead of inferring them (owned by the answer card's change)
