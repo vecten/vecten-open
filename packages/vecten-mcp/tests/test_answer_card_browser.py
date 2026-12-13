@@ -267,12 +267,12 @@ def test_a_compiled_answer_shows_its_table_receipt_definitions_and_closed_sql(ho
     assert card.locator("table tbody tr").first.locator("td").all_inner_texts() == [
         "DE",
         "2026-10-01",
-        "1000.50",
+        "1\u202f000.50",
     ]
     assert RECEIPT["id"] in card.locator("#receipt").inner_text()
     definitions = card.locator("#definitions").inner_text()
     assert "net_revenue" in definitions and "status = 'paid'" in definitions
-    assert "not verified" in definitions
+    assert "Not verified" in definitions
     sql = card.locator("details#sql")
     assert sql.get_attribute("open") is None
     assert "SELECT country" in sql.locator("pre").text_content()
@@ -749,7 +749,9 @@ def test_rows_keep_the_order_the_server_returned(host):
     body["rows"] = [body["rows"][i] for i in (7, 2, 11, 0, 5, 9, 1, 4, 10, 3, 6, 8)]
     card = show(host, body)
     shown = [r.locator("td").all_inner_texts() for r in card.locator("table tbody tr").all()]
-    assert shown == body["rows"]
+    served = card.locator("table tbody td.number").evaluate_all("cs => cs.map(c => c.title)")
+    assert [row[:2] for row in shown] == [row[:2] for row in body["rows"]]
+    assert served == [row[2] for row in body["rows"]]
 
 
 def test_series_keep_their_colour_whatever_order_rows_arrive_in(host):
