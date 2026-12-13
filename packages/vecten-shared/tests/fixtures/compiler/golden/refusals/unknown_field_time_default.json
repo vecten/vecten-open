@@ -6,6 +6,7 @@
     ],
     "field": "time.dimension"
   },
+  "message": "The dataset has several time dimensions: created_at, processed_at. Next step: name one of them in time.dimension.",
   "reason": "unknown_field",
   "skeleton": "SELECT /* complete the requested calculation */ * FROM marts.events"
 }

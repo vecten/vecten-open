@@ -1,6 +1,7 @@
 """Built-in descriptors loaded through the same entry points as project tools."""
 
 import asyncio
+import datetime
 from typing import Annotated
 
 from mcp.types import CallToolResult, TextContent
@@ -12,6 +13,7 @@ from vecten_mcp.auth.limits import RateLimit
 from vecten_mcp.failures import ModelNotReady
 from vecten_mcp.tool_service import FeedbackCategory, RaisedBy
 from vecten_mcp.transport import current_request
+from vecten_shared.osi.periods import partial_periods
 from vecten_shared.osi.sql_policy import read_statement
 
 
@@ -170,9 +172,39 @@ async def query_metrics(
         result = runtime.queries.execute(
             caller, compiled["sql"], compiled["parameters"], call.receipt
         )
-        return {**compiled, **result}
+        answer = {**compiled, **result}
+        if "time" in compiled:
+            answer["time"] = answer_time(
+                compiled["time"], result, time or {}, result["receipt"]["issued_at"]
+            )
+        return answer
 
     return await offload(run)
+
+
+def answer_time(compiled_time, result, requested, issued_at):
+    """The compiled answer's `time` with the instant it is as of, the receipt's issue time,
+    and the periods in its rows that it does not cover whole."""
+    column = compiled_time["column"]
+    if column not in result["columns"]:
+        raise ValueError(f"the time column {column} is not among the result's columns")
+    index = result["columns"].index(column)
+    values = [row[index] for row in result["rows"]]
+    if not all(value is None or isinstance(value, str) for value in values):
+        raise ValueError(f"the time column {column} holds a value that is not an ISO instant")
+    # Whole seconds keep the instant readable; rounding down can only mark more periods partial.
+    as_of = datetime.datetime.fromtimestamp(issued_at, datetime.UTC).replace(microsecond=0)
+    return {
+        **compiled_time,
+        "as_of": as_of.isoformat(),
+        "partial_periods": partial_periods(
+            values,
+            compiled_time["grain"],
+            as_of=as_of,
+            start=requested.get("start"),
+            end=requested.get("end"),
+        ),
+    }
 
 
 query_metrics_tool = {"handler": query_metrics, "groups": ["*"]}

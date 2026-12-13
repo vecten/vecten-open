@@ -33,6 +33,8 @@ SEMI_ADDITIVE = {"additivity": "semi_additive", "non_additive_over": "time", "ro
 ADDITIVITY = ("additive", "non_additive", "semi_additive")
 ROLLUPS = ("last", "first")
 GRAINS = ("day", "week", "month", "quarter", "year")
+# Display strings a client shows as a column header and beside a figure.
+DISPLAY_LENGTHS = {"label": 100, "unit": 32}
 
 
 @dataclass
@@ -135,8 +137,27 @@ def _load(osi_dir: Path, report: Report) -> list[Document]:
     return documents
 
 
+def _display_problems(data: dict) -> list[str]:
+    problems = []
+    for key, longest in DISPLAY_LENGTHS.items():
+        if key not in data:
+            continue
+        value = data[key]
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= longest
+            or any(char in value for char in "\r\n")
+        ):
+            problems.append(f"{key} must be text of 1 to {longest} characters on one line")
+    return problems
+
+
 def _extension_problems(kind: str, data: dict) -> list[str]:
     problems = []
+    if kind in {"metric", "field"}:
+        problems += _display_problems(data)
+    if kind == "field":
+        return problems
     if kind == "metric":
         if "dataset" in data and not isinstance(data["dataset"], str):
             problems.append("dataset must be a dataset name")
@@ -171,6 +192,7 @@ def _check_fields(model: Model, report: Report) -> None:
         seen: set[str] = set()
         for f in dataset.get("fields") or []:
             name = str(f.get("name", "")).lower()
+            _extension(f, "field", f"field {ds_name}.{name}", path.as_posix(), report)
             if name in seen:
                 report.errors.append(
                     Issue(

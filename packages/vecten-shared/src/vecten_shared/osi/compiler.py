@@ -7,7 +7,8 @@ from sqlglot import exp
 
 from vecten_shared.osi.expressions import DialectMissing, selected_expression
 from vecten_shared.osi.extensions import read_vecten_extension
-from vecten_shared.osi.validate import GRAINS
+from vecten_shared.osi.refusal_messages import refusal_message
+from vecten_shared.osi.validate import DISPLAY_LENGTHS, GRAINS
 
 OPERATORS = {
     "=": "=",
@@ -88,6 +89,16 @@ def time_bound(time, key):
     return value
 
 
+def declared_display(element, blocked):
+    """The label and unit an element's Vecten extension declares, under `describe`'s rule:
+    an extension that names a column the caller may not see is withheld whole."""
+    from vecten_shared.osi.semantic import SemanticModel
+
+    visible = SemanticModel.visible_metadata(element, blocked)
+    extension = read_vecten_extension(visible) or {}
+    return {key: extension[key] for key in DISPLAY_LENGTHS if key in extension}
+
+
 def quoted(name):
     return '"' + name.replace('"', '""') + '"'
 
@@ -142,6 +153,7 @@ class Compiler:
                 "resolution": "refused",
                 "reason": refusal.reason,
                 "context": refusal.context,
+                "message": refusal_message(refusal.reason, refusal.context),
                 "skeleton": skeleton,
                 "sql": None,
                 "parameters": [],
@@ -192,6 +204,24 @@ class Compiler:
         tree = selected_expression(field, self.model.kind)
         self.used_fields[home + "." + name] = {"expression": tree.sql(dialect=self.model.kind)}
         return name, tree
+
+    def visible_name(self, value):
+        """Whether a name as written is a metric or a field of the model the caller may see."""
+        if not isinstance(value, str):
+            return False
+        if value in self.model.metrics:
+            return not self.model.metric_columns(value) & self.denied
+        parts = value.split(".")
+        if len(parts) > 2:
+            return False
+        datasets = [parts[0]] if len(parts) == 2 else list(self.model.datasets)
+        name = parts[-1].casefold()
+        return any(
+            name in {key.casefold() for key in self.model.fields(dataset)}
+            and (dataset + "." + name).casefold() not in self.denied
+            for dataset in datasets
+            if dataset in self.model.datasets
+        )
 
     def parameter(self, value):
         if not isinstance(value, (str, int, float, bool, type(None))):
@@ -396,13 +426,13 @@ class Compiler:
         for item in order:
             if isinstance(item, dict):
                 only_keys(item, ORDER_KEYS, "order_by")
-            if not isinstance(item, dict) or item.get("field") not in names + [
-                n for n, _ in groups
-            ]:
-                raise Refusal(
-                    "unknown_field",
-                    {"field": item.get("field") if isinstance(item, dict) else None},
-                )
+            output = [n for n, _ in groups] + names
+            if not isinstance(item, dict) or item.get("field") not in output:
+                sort = item.get("field") if isinstance(item, dict) else None
+                context = {"field": sort}
+                if self.visible_name(sort):
+                    context.update(selected=False, output=output)
+                raise Refusal("unknown_field", context)
             direction = item.get("dir", "asc")
             if not isinstance(direction, str) or direction not in {"asc", "desc"}:
                 raise ValueError("order direction must be asc or desc")
@@ -413,7 +443,27 @@ class Compiler:
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
         sql += " LIMIT " + str(min(limit, self.row_cap))
+        _, metadata_names = self.model.visibility(self.requested_denied)
+        blocked = metadata_names[self.home]
+        fields = self.model.fields(self.home)
+        column_info = {
+            name: {
+                "kind": "time_dimension" if name == time_name else fields[name]["classification"],
+                **declared_display(fields[name], blocked),
+            }
+            for name, _ in groups
+        }
+        column_info.update(
+            {
+                n: {"kind": "metric", **declared_display(self.model.metrics[n], blocked)}
+                for n in names
+            }
+        )
+        presentation = {"column_info": column_info}
+        if grain:
+            presentation["time"] = {"column": time_name, "grain": grain}
         return {
+            **presentation,
             "resolution": "compiled",
             "sql": sql,
             "parameters": self.parameters,

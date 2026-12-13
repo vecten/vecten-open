@@ -37,7 +37,8 @@
             {
               "name": "order_date",
               "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "order_date"}]},
-              "dimension": {"is_time": true}
+              "dimension": {"is_time": true},
+              "custom_extensions": [{"vendor_name": "COMMON", "data": "{\"vecten\": {\"label\": \"Order date\"}}"}]
             }
           ]
         },
@@ -111,7 +112,11 @@
           "name": "discount_share",
           "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(orders.discount) / SUM(orders.amount)"}]}
         },
-        {"name": "net_revenue", "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(orders.net_amount)"}]}},
+        {
+          "name": "net_revenue",
+          "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(orders.net_amount)"}]},
+          "custom_extensions": [{"vendor_name": "COMMON", "data": "{\"vecten\": {\"label\": \"Net revenue\", \"unit\": \"EUR\"}}"}]
+        },
         {"name": "cents", "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "SUM(orders.amount % 100)"}]}},
         {"name": "customer_count", "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "COUNT(customers.email)"}]}},
         {"name": "return_count", "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": "COUNT(returns.return_id)"}]}},

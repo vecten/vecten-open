@@ -184,15 +184,16 @@ REASONS = {
     [
         ("turnovr", set(), "total_revenue", None),
         ("gross sale", set(), "total_revenue", None),
-        ("markets", set(), "country", None),
-        ("markets", {"orders.country"}, None, "country"),
+        ("net revenu", {"orders.discount"}, None, "net_revenue"),
     ],
 )
 def test_unknown_metric_suggests_through_synonyms(asked, denied, suggested, hidden):
-    result = load_fixture().compile({"metrics": [asked]}, denied=denied)
+    model = load_fixture()
+    result = model.compile({"metrics": [asked]}, denied=denied)
     assert result["reason"] == "unknown_metric"
     suggestions = result["context"]["suggestions"]
     assert suggested is None or suggestions[0] == suggested
+    assert set(suggestions) <= set(model.metrics)
     assert hidden not in suggestions
     assert len(suggestions) == len(set(suggestions))
 
@@ -203,7 +204,7 @@ def test_golden_refusals(case):
     assert result["resolution"] == "refused", result
     assert result["sql"] is None and result["parameters"] == []
     assert result["reason"] == REASONS[case]
-    golden = {key: result[key] for key in ("reason", "context", "skeleton")}
+    golden = {key: result[key] for key in ("reason", "context", "skeleton", "message")}
     path = GOLDEN / "refusals" / f"{case}.json"
     if os.environ.get("VECTEN_UPDATE_GOLDEN"):
         path.parent.mkdir(exist_ok=True)
@@ -252,3 +253,123 @@ def test_metric_referencing_a_metric_on_another_dataset_needs_a_join():
     assert result["context"]["datasets"] == ["orders", "customers"]
     assert result["context"]["references"] == "customer_count"
     assert "JOIN marts.customers" in result["skeleton"]
+
+
+def test_time_names_the_output_column_and_grain_only_with_a_grain():
+    model = load_fixture()
+    grained = model.compile({"metrics": ["total_revenue"], "time": {"grain": "month"}})
+    assert grained["time"] == {"column": "order_date", "grain": "month"}
+    ranged = model.compile({"metrics": ["total_revenue"], "time": {"start": "2026-01-01"}})
+    assert "time" not in ranged
+    assert "time" not in model.compile({"metrics": ["total_revenue"]})
+
+
+def test_semi_additive_rollup_names_its_time_column():
+    result = load_fixture().compile(
+        {"metrics": ["account_balance_last"], "dimensions": ["region"], "time": {"grain": "year"}}
+    )
+    assert result["resolution"] == "compiled", result
+    assert result["time"] == {"column": "balance_month", "grain": "year"}
+
+
+def test_column_info_has_every_output_column_with_declared_label_and_unit_only():
+    result = load_fixture().compile(
+        {
+            "metrics": ["net_revenue", "order_count"],
+            "dimensions": ["orders.country"],
+            "time": {"grain": "month"},
+        }
+    )
+    assert result["column_info"] == {
+        "country": {"kind": "dimension"},
+        "order_date": {"kind": "time_dimension", "label": "Order date"},
+        "net_revenue": {"kind": "metric", "label": "Net revenue", "unit": "EUR"},
+        "order_count": {"kind": "metric"},
+    }
+
+
+def test_column_info_withholds_an_extension_that_names_a_denied_column(tmp_path):
+    import shutil
+
+    from vecten_shared.osi.semantic import SemanticModel
+
+    shutil.copytree(FIXTURE / "osi", tmp_path / "osi")
+    path = tmp_path / "osi" / "sales.json"
+    path.write_text(path.read_text().replace("Net revenue", "Net revenue by customer_email"))
+    model = SemanticModel.load(tmp_path / "osi", kind="postgres", commit="fixture")
+    query = {"metrics": ["net_revenue"]}
+    assert model.compile(query)["column_info"]["net_revenue"]["unit"] == "EUR"
+    hidden = model.compile(query, denied={"orders.customer_email"})
+    assert hidden["column_info"] == {"net_revenue": {"kind": "metric"}}
+
+
+REFUSAL_REASONS = (
+    "join_required",
+    "unknown_metric",
+    "unknown_field",
+    "ambiguous_dataset",
+    "dialect_missing",
+    "rollup_not_allowed",
+)
+
+
+@pytest.mark.parametrize("reason", REFUSAL_REASONS)
+def test_every_refusal_reason_has_a_message_with_a_next_step(reason):
+    from vecten_shared.osi.refusal_messages import refusal_message
+
+    message = refusal_message(reason, {})
+    assert message and "Next step:" in message
+
+
+def test_a_reason_without_a_message_fails_loudly():
+    from vecten_shared.osi.refusal_messages import refusal_message
+
+    with pytest.raises(ValueError, match="no_such_reason"):
+        refusal_message("no_such_reason", {})
+
+
+def test_dialect_missing_message_names_the_definition_and_dialect():
+    from vecten_shared.osi.refusal_messages import refusal_message
+
+    message = refusal_message(
+        "dialect_missing", {"definition": "metric total_revenue", "dialect": "snowflake"}
+    )
+    assert "metric total_revenue" in message and "snowflake" in message
+
+
+@pytest.mark.parametrize(
+    ("sort", "denied", "context"),
+    [
+        (
+            "country",
+            set(),
+            {"field": "country", "selected": False, "output": ["status", "total_revenue"]},
+        ),
+        (
+            "orders.country",
+            set(),
+            {"field": "orders.country", "selected": False, "output": ["status", "total_revenue"]},
+        ),
+        (
+            "order_count",
+            set(),
+            {"field": "order_count", "selected": False, "output": ["status", "total_revenue"]},
+        ),
+        ("colour", set(), {"field": "colour"}),
+        ("country", {"orders.country"}, {"field": "country"}),
+    ],
+)
+def test_sort_on_an_unselected_field_says_it_is_not_in_the_output(sort, denied, context):
+    result = load_fixture().compile(
+        {"metrics": ["total_revenue"], "dimensions": ["status"], "order_by": [{"field": sort}]},
+        denied=denied,
+    )
+    assert (result["reason"], result["context"]) == ("unknown_field", context)
+    if context.get("selected") is False:
+        assert "not in the result" in result["message"] and "Next step:" in result["message"]
+
+
+def test_unknown_metric_never_suggests_a_field():
+    result = load_fixture().compile({"metrics": ["markets"]})
+    assert result["reason"] == "unknown_metric"
+    assert result["context"]["suggestions"] == []

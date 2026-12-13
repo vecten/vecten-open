@@ -7,6 +7,7 @@
     "field": "segment",
     "home": "orders"
   },
+  "message": "Field segment is not on orders but on several other datasets: customers, returns. Next step: write it as dataset.field to pick one; a field from another dataset then needs a join.",
   "reason": "ambiguous_dataset",
   "skeleton": "SELECT /* complete the requested calculation */ * FROM marts.orders"
 }
