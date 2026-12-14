@@ -156,13 +156,13 @@ without changing any digit.
 
 ### Requirement: The card offers the answer as a chart or a table
 
-The answer card SHALL offer one switch above the chart's title with the views it can show
-truthfully: Lines over a time axis or Bars otherwise, Stacked only where stacking is allowed,
+The answer card SHALL offer one switch in the chart's title row, right of the title (wrapping
+below it where the row is too narrow), with the views it can show truthfully: Lines over a time axis or Bars otherwise, Stacked only where stacking is allowed,
 and Table, which shows every served row. The chart view SHALL be on at first when the card can
 draw a chart, the Table view otherwise; then the switch SHALL say why there is no chart. The
 switch SHALL be a labelled group of buttons that say which view is on. The chart's title SHALL
-name the charted metric and the dimensions it is split by with the server's labels, centred
-above the chart, with the time column and grain beneath it when known; with several metrics,
+name the charted metric and the dimensions it is split by with the server's labels, above the
+chart, with the time column, the periods served and the grain beneath it when known; with several metrics,
 the metric picker SHALL sit in the title.
 
 #### Scenario: Chart first
