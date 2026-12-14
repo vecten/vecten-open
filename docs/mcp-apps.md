@@ -26,7 +26,8 @@ for that signed-in session).
 
 | Client | Panels |
 |---|---|
-| Claude Desktop | Yes. Desktop declares the extension at `initialize`. |
+| Claude Desktop, Chat tab | Yes. Desktop declares the extension at `initialize`. |
+| Claude Desktop, Code tab | Not reliably. It declares the extension and lists the panel, but it showed the panel in some sessions and not in others; use the Chat tab for panels. |
 | claude.ai custom connectors | Expected, for a server reachable from the internet; not yet checked. |
 | Claude Code (CLI, IDE extensions) | No. It gets the text answer, unchanged. |
 | The MCP Apps reference host (`basic-host`) | Yes, once its client declares the extension. |
