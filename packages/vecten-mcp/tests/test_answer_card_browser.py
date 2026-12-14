@@ -269,6 +269,7 @@ def test_a_compiled_answer_shows_its_table_receipt_definitions_and_closed_sql(ho
         "2026-10-01",
         "1\u202f000.50",
     ]
+    open_provenance(card)
     assert RECEIPT["id"] in card.locator("#receipt").inner_text()
     definitions = card.locator("#definitions").inner_text()
     assert "net_revenue" in definitions and "status = 'paid'" in definitions
@@ -371,7 +372,15 @@ def classed(additivity: str, *, operations: bool = True) -> AnswerBody:
 
 
 def views(card):
-    return card.locator("#views button").evaluate_all("bs => bs.map(b => b.dataset.view)")
+    """The chart views on offer; the switch always offers the table besides."""
+    return card.locator("#views button:not([data-view='table'])").evaluate_all(
+        "bs => bs.map(b => b.dataset.view)"
+    )
+
+
+def open_provenance(card):
+    """Opens "How this was answered": closed, it renders none of its text."""
+    card.locator("#provenance:not([open]) > summary").click()
 
 
 @pytest.mark.parametrize("additivity", ["additive", "semi_additive"])
@@ -407,15 +416,15 @@ def test_a_single_series_offers_nothing_to_stack(host):
     body["columns"] = ["order_month", "net_revenue"]
     body["rows"] = [[month, f"{100 + i}.00"] for i, month in enumerate(MONTHS)]
     card = show(host, body)
-    assert views(card) == []
+    assert views(card) == ["lines"]
     assert card.locator("#no-stack").count() == 0
 
 
 @pytest.mark.parametrize("additivity", ["additive", "semi_additive", "non_additive"])
 def test_the_table_never_gains_a_total_row(host, additivity):
     card = show(host, classed(additivity))
-    if views(card):
-        card.locator("#views button").last.click()
+    card.locator("#views button[data-view='table']").click()
+    assert card.locator("table").is_visible()
     assert card.locator("table tbody tr").count() == len(ANSWER["rows"])
     assert card.locator("tfoot").count() == 0
     assert "total" not in card.locator("table").inner_text().lower()
@@ -443,7 +452,8 @@ def asked(host, request: MetricRequest | SqlRequest = REQUEST, body: Body = ANSW
 
 
 def wait_receipt(card, receipt):
-    card.locator("#receipt", has_text=receipt["id"]).wait_for(timeout=5000)
+    # The receipt sits in the closed provenance disclosure, so it is attached, not visible.
+    card.locator("#receipt", has_text=receipt["id"]).wait_for(state="attached", timeout=5000)
 
 
 def test_changing_the_grain_asks_the_server_and_tells_the_model(host):
@@ -534,7 +544,7 @@ def test_a_failed_change_keeps_the_answer_and_does_not_tell_the_model(host):
     )
     card.locator("select#grain").select_option("week")
     card.locator("#update-error").wait_for(timeout=5000)
-    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    assert RECEIPT["id"] in card.locator("#receipt").text_content()
     assert host.evaluate("window.contexts") == []
 
 
@@ -686,6 +696,8 @@ def planted(place: str) -> tuple[MetricRequest, Body, str]:
 
 
 def assert_inert(host, card, where):
+    if card.locator(f"#provenance {where}").count():
+        open_provenance(card)
     assert HOSTILE in card.locator(where).first.inner_text()
     for tag in ("img", "script", "a", "iframe"):
         assert card.locator(f"#body {tag}").count() == 0, tag
@@ -823,7 +835,7 @@ def test_a_change_the_server_refuses_keeps_the_answer_and_says_why(host):
     card.locator("#update-error").wait_for(timeout=5000)
     assert "Tool not available for this client." in card.locator("#update-error").inner_text()
     assert card.locator("[data-state]").first.get_attribute("data-state") == "answer"
-    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    assert RECEIPT["id"] in card.locator("#receipt").text_content()
     assert card.locator("select#grain").input_value() == "month"
     assert host.evaluate("window.contexts") == []
 
@@ -847,8 +859,8 @@ def test_a_refused_change_keeps_the_answer_says_why_and_tells_the_model_nothing(
     said = card.locator("#update-error").inner_text()
     assert "unknown_field" in said and "sales_order.order_month" in said
     assert card.locator("[data-state]").first.get_attribute("data-state") == "answer"
-    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
-    assert SECOND["id"] not in card.locator("#receipt").inner_text()
+    assert RECEIPT["id"] in card.locator("#receipt").text_content()
+    assert SECOND["id"] not in card.locator("#receipt").text_content()
     assert card.locator("select#grain").input_value() == "month"
     assert card.locator("button#original").count() == 0
     assert host.evaluate("window.contexts") == []
@@ -900,7 +912,7 @@ def test_with_two_metrics_the_chart_draws_one_and_offers_the_other(host):
     picker.select_option("order_count")
     labels = " ".join(svg_texts(card.locator("#chart svg text")))
     assert "81" in labels and "1\u202f032.50" not in labels
-    assert views(card) == []
+    assert views(card) == ["lines"]
     assert "order_count" in card.locator("#no-stack").inner_text()
     assert card.locator("table tbody tr").count() == len(COUNTRIES) * len(MONTHS)
 

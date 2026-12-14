@@ -141,12 +141,12 @@ def test_only_a_one_line_status_is_announced_after_a_change(host):
 
 def test_the_status_line_always_says_which_answer_is_on_show(host):
     card = asked(host)
-    assert card.locator("#showing").inner_text() == f"Original answer · receipt {RECEIPT['id']}"
+    assert card.locator("#showing").inner_text() == "Original answer"
     host.evaluate("r => window.replies.push(r)", answered(SECOND))
     card.locator("select#grain").select_option("quarter")
     wait_receipt(card, SECOND)
     assert card.locator("#showing").inner_text() == (
-        f"Changed: net_revenue by sales_order.country, quarter grain · receipt {SECOND['id']}"
+        "Changed: net_revenue by sales_order.country, quarter grain"
     )
 
 
@@ -170,7 +170,7 @@ def test_a_change_the_server_never_answers_times_out_and_frees_the_controls(cloc
     )
     assert card.locator("#updating").count() == 0
     assert card.locator("select#grain").is_enabled()
-    assert RECEIPT["id"] in card.locator("#receipt").inner_text()
+    assert RECEIPT["id"] in card.locator("#receipt").text_content()
     clocked_host.evaluate("r => window.replies.push(r)", answered(THIRD))
     card.locator("select#grain").select_option("year")
     wait_receipt(card, THIRD)

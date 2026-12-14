@@ -62,12 +62,22 @@
   #chart text.value { fill: var(--ink); }
   #chart .zero { stroke: var(--muted); }
   #chart .chart-note { font-size: 12px; margin: -4px 0 8px; }
-  #views { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; margin: 0 0 6px; }
-  #views button { font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+  /* Title left, switch right; when the row is too narrow for both, the switch wraps below. */
+  .chart-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; margin: 4px 0 0; }
+  .chart-heading { flex: 1 1 240px; min-width: 0; }
+  .view-notes:empty { display: none; }
+  .view-notes { margin: 4px 0 8px; }
+  .view-notes .chart-note, #no-stack { font-size: 12px; margin: 0; }
+  #views { display: inline-flex; flex: none; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  #views button { font: inherit; font-size: 12px; min-height: 28px; min-width: 24px; padding: 3px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+  #views button + button { border-left: 1px solid var(--line); }
   #views button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
-  #chart-metric { font-size: 12px; margin: 0 0 6px; }
-  #chart-metric select { font: inherit; margin-left: 4px; }
-  #no-stack { font-size: 12px; margin: 0 0 6px; }
+  #views button:disabled { cursor: not-allowed; text-decoration: line-through; }
+  #views button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #chart-title { font-size: 16px; font-weight: 600; line-height: 1.35; text-align: left; text-transform: none; letter-spacing: normal; color: var(--ink); margin: 0; overflow-wrap: anywhere; }
+  #chart-title select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 4px; box-sizing: border-box; height: 30px; max-width: 100%; }
+  #chart-subtitle { font-size: 12px; margin: 2px 0 0; }
+  #chart-canvas { margin-top: 6px; }
   #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 12px; }
   #controls label { color: var(--muted); }
   #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; min-height: 28px; }
@@ -107,6 +117,14 @@
   code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
   pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0 0; }
   details summary { cursor: pointer; color: var(--muted); }
+  #provenance { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 6px; }
+  #provenance > summary { display: flex; align-items: center; min-height: 28px; font-size: 13px; }
+  #provenance > summary::before { content: "\25B8"; width: 1.1em; flex: none; font-size: 15px; line-height: 1; }
+  #provenance[open] > summary::before { content: "\25BE"; }
+  #provenance > summary::-webkit-details-marker { display: none; }
+  #provenance > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #provenance > section:first-of-type { margin-top: 6px; }
+  .query-kind { display: inline-block; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; font: 600 11px/16px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); margin-top: 6px; }
   footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
   footer .logo { height: 10px; width: auto; flex: none; color: var(--muted); }
   footer code { color: var(--ink); }
@@ -287,7 +305,7 @@ function groupDigits(text) {
     } catch (error) {
       view = errorView({ error: `The card could not show this answer: ${display((error && error.message) || error)}` });
     }
-    if (state.request) view.prepend(controlsView(), statusLine(result));
+    if (state.request) view.prepend(controlsView(), statusLine());
     const question = (state.input || {}).question;
     if (typeof question === "string" && question.trim()) view.prepend(el("p", { id: "question" }, question));
     view.append(reportArea());
@@ -305,10 +323,11 @@ function groupDigits(text) {
 
   const receiptOf = (result) => ((bodyOf(result).receipt || {}).id || null);
 
-  // Names the answer on show by its served receipt id, so the person can tell it apart.
-  function statusLine(result) {
+  // The receipt id stays out of this line: it sits with the provenance, and the announcement of
+  // a change names it.
+  function statusLine() {
     const what = state.current === state.original ? "Original answer" : `Changed: ${describeRequest(state.request)}`;
-    return el("p", { id: "showing", tabindex: "-1" }, `${what} · ${receiptText(result)}`);
+    return el("p", { id: "showing", tabindex: "-1" }, what);
   }
 
   function receiptText(result) {
@@ -574,11 +593,18 @@ function groupDigits(text) {
     const rows = body.rows || [];
     const measures = measureColumns(body, columns, rows);
     view.append(chartArea(body, columns, rows, measures, limit !== null));
-    view.append(tableView(body, columns, rows, measures));
-    if (body.definitions && body.definitions.metrics) view.append(definitionsView(body.definitions));
-    if (body.sql) view.append(sqlSection(body.sql, "SQL"));
-    view.append(receiptFooter(body.receipt));
+    view.append(provenanceView(body));
     return view;
+  }
+
+  // Definitions, the query and the receipt stay closed at first, so they never push the chart
+  // down; the receipt is still the answer's citation, one click away.
+  function provenanceView(body) {
+    const disclosure = el("details", { id: "provenance" }, el("summary", {}, "How this was answered"));
+    if (body.definitions && body.definitions.metrics) disclosure.append(definitionsView(body.definitions));
+    if (body.sql) disclosure.append(sqlSection(body.sql, "Used query"));
+    disclosure.append(receiptFooter(body.receipt));
+    return disclosure;
   }
 
   // The server's label and unit for a column; without them the column's own name is shown.
@@ -651,7 +677,7 @@ function groupDigits(text) {
       });
       tbody.append(line);
     }
-    return el("div", { class: "scroll" }, el("table", {}, el("thead", {}, head), tbody));
+    return el("div", { class: "scroll", id: "table-view" }, el("table", {}, el("thead", {}, head), tbody));
   }
 
   function definitionsView(definitions) {
@@ -668,7 +694,8 @@ function groupDigits(text) {
   }
 
   function sqlSection(sql, label) {
-    return el("section", {}, el("details", { id: "sql" }, el("summary", {}, label), el("pre", {}, display(sql))));
+    return el("section", {}, el("details", { id: "sql" }, el("summary", {}, label),
+      el("span", { class: "query-kind", title: "Query language" }, "SQL"), el("pre", {}, display(sql))));
   }
 
   function receiptFooter(receipt) {
@@ -752,82 +779,57 @@ function groupDigits(text) {
   }
 
   const chartNote = (id, text) => el("p", { id, class: "muted chart-note" }, text);
+  const CUT_NOTE = "The chart is hidden because the result is cut at the row limit, so its last values may be incomplete. The table shows the rows served.";
 
-  // The chart draws one metric at a time; with several, the person picks which, and the chart
-  // is redrawn from the rows already served. A cut result's last period is incomplete, so it
-  // is not charted at all.
+  // One switch, in the title's row, picks the view: the chart views the answer allows, and the table of every served
+  // row. The chart draws one metric at a time; with several, the person picks which in the
+  // title, and the chart is redrawn from the rows already served. A cut result's last period is
+  // incomplete, so it is not charted at all.
   function chartArea(body, columns, rows, measures, cut) {
     const area = el("div", { id: "chart" });
+    const table = tableView(body, columns, rows, measures);
     const metrics = columns.filter((column) => measures.has(column));
-    if (!metrics.length || !rows.length) return area;
-    if (cut) {
-      area.append(chartNote("chart-cut", "The chart is hidden because the result is cut at the row limit, so its last values may be incomplete. The table shows the rows served."));
+    if (!metrics.length || !rows.length) {
+      area.append(table);
       return area;
     }
     const time = timeAxis(body, columns, rows, measures);
-    const plot = el("div", {});
-    const label = el("p", { id: "chart-metric", class: "muted" }, "Chart of ");
-    if (metrics.length > 1) {
-      const picker = el("select", { "aria-label": "Metric in the chart" });
-      for (const metric of metrics) picker.append(el("option", { value: metric }, columnHeading(body, metric)));
+    const switchSlot = el("div", { class: "view-switch" });
+    const notes = el("div", { class: "view-notes" });
+    const title = el("h2", { id: "chart-title" });
+    const subtitle = chartSubtitle(body, columns, rows, time);
+    const canvas = el("div", { id: "chart-canvas" });
+    const picker = metrics.length > 1 ? metricPicker(body, metrics) : null;
+    let metric = metrics[0];
+    let plan = null;
+    let shown = null;
+    let drawnWidth = chartWidth();
+    const paint = () => {
+      if (plan.draw && shown !== "table") canvas.replaceChildren(plan.draw(shown, drawnWidth));
+    };
+    const showView = (view) => {
+      shown = view;
+      for (const button of switchSlot.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      table.hidden = view !== "table";
+      canvas.hidden = view === "table";
+      if (view === "table") canvas.replaceChildren(); else paint();
+      title.replaceChildren(...chartTitle(body, columns, measures, time, view === "table" ? metrics : [metric], picker));
+    };
+    const choose = () => {
+      plan = cut ? { draw: null, why: chartNote("chart-cut", CUT_NOTE) } : chartPlan(body, columns, rows, measures, metric, time);
+      const next = !plan.draw || shown === "table" ? "table"
+        : shown === "stacked" && plan.rule.allowed ? "stacked" : plan.plain;
+      const why = plan.why || (plan.rule && plan.rule.reason ? el("p", { id: "no-stack", class: "muted" }, plan.rule.reason) : null);
+      switchSlot.replaceChildren(...[viewSwitch(plan, (view) => { showView(view); reportSize(); })].filter(Boolean));
+      notes.replaceChildren(...[why].filter(Boolean));
+      showView(next);
+    };
+    if (picker) {
       picker.addEventListener("change", () => {
-        plot.replaceChildren(...metricChart(body, columns, rows, measures, picker.value, time));
+        metric = picker.value;
+        choose();
         reportSize();
       });
-      label.append(picker);
-    } else {
-      label.append(columnHeading(body, metrics[0]));
-    }
-    plot.append(...metricChart(body, columns, rows, measures, metrics[0], time));
-    area.append(label, plot);
-    return area;
-  }
-
-  function chartWidth() {
-    const body = document.getElementById("body");
-    const width = body ? Math.round(body.clientWidth) : 0;
-    return width > 0 ? Math.max(width, CHART.minWidth) : CHART.fallbackWidth;
-  }
-
-  function metricChart(body, columns, rows, measures, metric, time) {
-    const layout = chartLayout(columns, rows, measures, metric, time);
-    if (!layout) return [];
-    if (!rows.some((row) => plottable(row[layout.measureIndex]))) {
-      return [chartNote("chart-gaps", "Some values are not charted: none of them is a number.")];
-    }
-    const overTime = layout.timeIndex !== undefined && timesOf(rows, layout.timeIndex).length > 1;
-    // One colour token per series: past that, two series would share a colour.
-    const crowded = seriesOf(rows, layout.series, metric).length > MAX_SERIES;
-    if (crowded && overTime) {
-      return [chartNote("chart-crowded", "Too many series to chart (more than six); the table has them all.")];
-    }
-    const rule = crowded
-      ? { allowed: false, reason: "Too many series to stack (more than six); the table has them all." }
-      : stackRule(body, columns, layout);
-    const plain = overTime ? "lines" : "bars";
-    const draw = (view, width) => (view === "stacked"
-      ? stackedChart(columns, rows, layout, width)
-      : overTime ? lineChart(columns, rows, layout, width) : barChart(columns, rows, layout, width));
-    const parts = [];
-    const canvas = el("div", {});
-    let shown = plain;
-    let drawnWidth = chartWidth();
-    const paint = () => canvas.replaceChildren(draw(shown, drawnWidth));
-    if (rule.allowed) {
-      const switcher = el("div", { id: "views", role: "group", "aria-label": "Chart view" });
-      for (const [view, label] of [[plain, plain === "lines" ? "Lines" : "Bars"], ["stacked", "Stacked"]]) {
-        const button = el("button", { type: "button", "data-view": view, "aria-pressed": String(view === plain) }, label);
-        button.addEventListener("click", () => {
-          for (const other of switcher.querySelectorAll("button")) other.setAttribute("aria-pressed", String(other === button));
-          shown = view;
-          paint();
-          reportSize();
-        });
-        switcher.append(button);
-      }
-      parts.push(switcher);
-    } else if (rule.reason) {
-      parts.push(el("p", { id: "no-stack", class: "muted" }, rule.reason));
     }
     // The SVG's units are the container's pixels, so its text renders at its CSS size; a new
     // width redraws the chart instead of scaling the text with it.
@@ -843,9 +845,86 @@ function groupDigits(text) {
       });
       observer.observe(canvas);
     }
-    paint();
-    parts.push(canvas);
-    return parts;
+    choose();
+    const heading = el("div", { class: "chart-heading" }, title, subtitle);
+    area.append(el("div", { class: "chart-header" }, heading, switchSlot), notes, canvas, table);
+    return area;
+  }
+
+  // Without a chart to draw, the switch still says why: its chart button is disabled and
+  // described by the note that explains it.
+  function viewSwitch(plan, pick) {
+    if (!plan.draw && !plan.why) return null;
+    const options = plan.draw
+      ? [[plan.plain, plan.plain === "lines" ? "Lines" : "Bars"], ...(plan.rule.allowed ? [["stacked", "Stacked"]] : []), ["table", "Table"]]
+      : [["chart", "Chart"], ["table", "Table"]];
+    const group = el("div", { id: "views", role: "group", "aria-label": "View" });
+    for (const [view, label] of options) {
+      const button = el("button", { type: "button", "data-view": view, "aria-pressed": "false" }, label);
+      if (view === "chart") {
+        button.disabled = true;
+        button.setAttribute("aria-describedby", plan.why.id);
+      }
+      button.addEventListener("click", () => pick(view));
+      group.append(button);
+    }
+    return group;
+  }
+
+  function metricPicker(body, metrics) {
+    const picker = el("select", { id: "chart-metric-picker", "aria-label": "Metric in the chart" });
+    for (const metric of metrics) picker.append(el("option", { value: metric }, columnHeading(body, metric)));
+    return picker;
+  }
+
+  // The title names what the view shows with the server's labels: the metric, or every metric
+  // in the table, split by the dimensions other than time.
+  function chartTitle(body, columns, measures, time, metrics, picker) {
+    const named = picker && metrics.length === 1 ? picker : metrics.map((metric) => columnHeading(body, metric)).join(", ");
+    const splits = columns.filter((column, index) => index !== time.index && !measures.has(column))
+      .map((column) => columnHeading(body, column));
+    return [el("span", { id: "chart-metric" }, named), splits.length ? ` by ${splits.join(", ")}` : null];
+  }
+
+  // The periods served, first to last, and their grain; the served values only, never a count.
+  function chartSubtitle(body, columns, rows, time) {
+    if (time.index === undefined) return null;
+    const times = timesOf(rows, time.index);
+    if (!times.length) return null;
+    const first = axisText(times[0], time.grain);
+    const last = axisText(times[times.length - 1], time.grain);
+    const span = times.length > 1 ? `${first} – ${last}` : first;
+    const grain = time.grain ? ` · ${time.grain} grain` : "";
+    return el("p", { id: "chart-subtitle", class: "muted" }, `${columnHeading(body, columns[time.index])}: ${span}${grain}`);
+  }
+
+  function chartWidth() {
+    const body = document.getElementById("body");
+    const width = body ? Math.round(body.clientWidth) : 0;
+    return width > 0 ? Math.max(width, CHART.minWidth) : CHART.fallbackWidth;
+  }
+
+  // What the chart can show for one metric: a drawing with its plain view and stack rule, or
+  // no drawing and the note that says why.
+  function chartPlan(body, columns, rows, measures, metric, time) {
+    const layout = chartLayout(columns, rows, measures, metric, time);
+    if (!layout) return { draw: null, why: null };
+    if (!rows.some((row) => plottable(row[layout.measureIndex]))) {
+      return { draw: null, why: chartNote("chart-gaps", "No chart: none of the values is a number. The table shows the rows served.") };
+    }
+    const overTime = layout.timeIndex !== undefined && timesOf(rows, layout.timeIndex).length > 1;
+    // One colour token per series: past that, two series would share a colour.
+    const crowded = seriesOf(rows, layout.series, metric).length > MAX_SERIES;
+    if (crowded && overTime) {
+      return { draw: null, why: chartNote("chart-crowded", "Too many series to chart (more than six); the table has them all.") };
+    }
+    const rule = crowded
+      ? { allowed: false, reason: "Too many series to stack (more than six); the table has them all." }
+      : stackRule(body, columns, layout);
+    const draw = (view, width) => (view === "stacked"
+      ? stackedChart(columns, rows, layout, width)
+      : overTime ? lineChart(columns, rows, layout, width) : barChart(columns, rows, layout, width));
+    return { draw, why: null, rule, plain: overTime ? "lines" : "bars" };
   }
 
   // Distinct periods in time order; a row with no period has no place on a time axis.

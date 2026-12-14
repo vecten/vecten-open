@@ -8,7 +8,14 @@ from typing import Literal, NotRequired, TypedDict
 import pytest
 
 from . import test_answer_card_browser as card_browser
-from .test_answer_card_browser import ANSWER, RECEIPT, AnswerBody, RefusalBody, show
+from .test_answer_card_browser import (
+    ANSWER,
+    RECEIPT,
+    AnswerBody,
+    RefusalBody,
+    open_provenance,
+    show,
+)
 
 pytestmark = pytest.mark.browser
 
@@ -386,6 +393,7 @@ def test_an_unverified_metric_carries_a_warning_pill(host):
         "verified": "2026-11-30",
     }
     card = show(host, body)
+    open_provenance(card)
     pills = card.locator("#definitions dt .badge-warn")
     assert pills.all_inner_texts() == ["Not verified"]
     assert "net_revenue" in card.locator("#definitions dt").first.inner_text()
@@ -408,8 +416,9 @@ def test_the_question_leads_and_the_brand_sits_small_in_the_footer(host):
     assert card.locator(".badge").count() == 0
     assert "Answer" not in card.locator("main").inner_text().split("\n")
     assert card.locator("header .logo").count() == 0
+    open_provenance(card)
     logo = card.locator("#receipt .logo")
-    assert logo.count() == 1
+    assert logo.count() == 1 and logo.is_visible()
     assert logo.evaluate("l => l.getBoundingClientRect().height") <= 12
     first = card.locator("#body > [data-state] > *").first
     assert first.get_attribute("id") == "question"
