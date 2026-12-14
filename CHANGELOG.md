@@ -7,6 +7,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Added
 
+- Answer panels (MCP Apps): with the new `mcp_apps` setting on, `query_metrics` and `sql-exec`
+  answers can show as an answer card in clients that render MCP Apps, such as Claude Desktop.
+  The card charts and tabulates only figures the server returned, shows the receipt and
+  definitions, changes an answer through the new app-only `answer_card_query` tool with a new
+  receipt, and reports a wrong answer. Off by default; clients without MCP Apps get the same
+  text as before. See [answer panels](docs/mcp-apps.md).
 - `query_metrics` answers say how to present them: `column_info` (each column's kind, and the
   `label` and `unit` the model declares with the new Vecten extension keys), and with a time
   grain, `time` naming the time column, its grain, the as-of instant and the periods the

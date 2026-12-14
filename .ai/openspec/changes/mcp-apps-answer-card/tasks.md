@@ -27,6 +27,6 @@ Each task starts with a failing test.
 ## 3. Proof and docs
 
 - [ ] 3.1 Browser-tier test: a fake host page that loads the resource, sends a tool result, and asserts the views per additivity class, the re-query call, the report call and the escaping of markup in cells
-- [ ] 3.2 Integration test through the authenticated MCP endpoint: listings with the setting off and on, with and without the client extension
-- [ ] 3.3 Docs: `docs/mcp-apps.md`, the setting in `docs/mcp-tools.md`, the glossary entry, and in `SECURITY.md` why a sandboxed app frame is acceptable when the admin panel loads no scripts
+- [x] 3.2 Integration test through the authenticated MCP endpoint: listings with the setting off and on, with and without the client extension
+- [x] 3.3 Docs: `docs/mcp-apps.md`, the setting in `docs/mcp-tools.md`, the glossary entry, and in `SECURITY.md` why a sandboxed app frame is acceptable when the admin panel loads no scripts
 - [ ] 3.4 Manual check in claude.ai and Claude Desktop against a laptop stack **[deploy]**

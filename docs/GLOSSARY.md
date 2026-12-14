@@ -85,6 +85,10 @@ These terms describe the files and components used to build and operate a Vecten
 
 **Admin panel**: the server-rendered pages under `/admin` on the MCP host where people with the admin flag manage identities, grants, gaps and settings and read usage analytics; see [the admin panel guide](admin-panel.md).
 
+**Answer panel / answer card**: a small page an MCP client shows inside the chat for a `query_metrics` or `sql-exec` answer, with a chart, the table and the receipt, from which a person can change the answer or report it as wrong; the answer card is the one Vecten ships. Not the admin panel; see [answer panels](mcp-apps.md).
+
+**MCP App / app client**: an MCP App is a panel served under the `io.modelcontextprotocol/ui` extension; an app client is a client that declared that extension, on each request or at `initialize`, and so may be offered app-only tools.
+
 **Shared account**: a Snowflake account that may hold several environments of a project and other teams' data, chosen with `shared_account = true` under `[warehouse]` before an environment's first deploy and recorded per environment; every account-level name then ends in the environment suffix. Without it, an environment's account holds that environment alone, with fixed names; see [MCP identity](mcp-identity.md#several-environments-in-one-snowflake-account).
 
 **Environment suffix**: `_<BASE>_<ENV>`, the ending of every account-level Snowflake name in a shared account, where `<BASE>` is `[warehouse] database` or the project name and `<ENV>` the environment, in upper case, the base with hyphens as underscores; an environment name with a hyphen is refused in a shared account, and the suffix holds at most 64 characters (`ANALYST_ACME_DEV`, `JANE_DOE_ACME_DEV`); the environment's database is `<BASE>_<ENV>`.

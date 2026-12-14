@@ -56,6 +56,30 @@ Each image also carries an SBOM, listed by
 
 Only the latest 0.x release receives fixes. Pin the minor and upgrade with `vecten update`.
 
+## Answer panels
+
+The [admin panel](docs/admin-panel.md) loads no scripts: its pages are served from the MCP
+origin to a browser that holds an admin session, so a script there would act with that
+session's authority. An [answer panel](docs/mcp-apps.md) does run a script, and that is
+acceptable because it holds no such authority:
+
+- **It is not a page of the MCP origin.** It is an MCP resource, read through an
+  authenticated MCP call, and the chat client renders it in a sandboxed frame of the client's
+  own choosing. It never receives a token, a cookie or the server's address.
+- **It loads nothing and reaches nothing.** Its resource declares a content security policy
+  with no connect, resource, frame or base-URI domains, and the document has no external
+  reference. A test checks both.
+- **It can only ask the client.** Everything it does goes through the client as JSON-RPC
+  messages: calling a tool the person can already call, as that person, or telling the
+  model which answer it now shows. `answer_card_query`, the one tool only a panel uses,
+  refuses any answer that is not the caller's own.
+- **It treats every value as text.** Questions, cell values, names and descriptions are
+  inserted as text nodes; the card builds no markup, evaluates nothing and makes no links
+  from data. A test fails if the file uses a markup, code or link sink.
+
+So a flaw in the card can at worst do what the person could already do in the chat. Panels
+are off until an admin turns on `mcp_apps`.
+
 ## Scope notes
 
 The MCP treats questions, tool arguments and SQL as untrusted data; a prompt that makes an

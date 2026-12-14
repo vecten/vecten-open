@@ -84,6 +84,7 @@ Both query tools use these settings. A signed-in human admin can change them wit
 | --- | --- | --- |
 | `row_cap` | 1,000 | 1–10,000 |
 | `statement_timeout_seconds` | 30 | 1–3,600 |
+| `mcp_apps` | off | on, off |
 
 The executor prefixes SQL with `/* vecten <receipt id> */` and also sets Snowflake's query tag.
 Results contain rows, columns, the executed bound SQL, its parameterized template, parsed
@@ -137,6 +138,10 @@ the audit still keeps; admins get no exemption. It is listed, as app-only
 client: one whose request declares the `io.modelcontextprotocol/ui` extension, or, for a client
 on the older handshake, whose signed-in session declared it at `initialize`. Any other call is
 refused with a message that answer panels are not available to the client.
+
+While `mcp_apps` is on, both query tools also link to the answer card
+(`_meta.ui.resourceUri`) and, for an app client, return their answer as `structuredContent`
+too; their text content does not change. [Answer panels](mcp-apps.md) describes the card.
 
 ## Verify a receipt
 
