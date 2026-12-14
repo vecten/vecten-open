@@ -1,0 +1,79 @@
+"""What the server tells the agent about answering with it, on either handshake, and how
+query_metrics describes itself to an agent that loads tools on demand."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+
+def helper(module, name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(module + ".py"))
+    assert spec is not None and spec.loader is not None
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+service_fixture = helper("test_tool_service", "instructions_service_fixture")
+builtins = service_fixture.builtins
+card = helper("test_answer_card_query", "instructions_card_fixture")
+
+CURRENT_PROTOCOL = "2026-07-28"
+
+
+def initialize_instructions(builtins) -> str:
+    result = card.legacy(
+        builtins,
+        "initialize",
+        {
+            "protocolVersion": card.HANDSHAKE_PROTOCOL,
+            "capabilities": {"extensions": card.UI_CLIENT["extensions"]},
+            "clientInfo": {"name": "instructions-client", "version": "1"},
+        },
+    )
+    return result["instructions"]
+
+
+def discover_instructions(builtins) -> str:
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": CURRENT_PROTOCOL,
+        "Authorization": "Bearer " + builtins.token,
+        "mcp-method": "server/discover",
+    }
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": CURRENT_PROTOCOL,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    message = {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}
+    reply = builtins.http.post("/mcp", headers=headers, json=message).json()
+    assert "error" not in reply, reply
+    return reply["result"]["instructions"]
+
+
+@pytest.mark.parametrize("read", [initialize_instructions, discover_instructions])
+def test_every_client_is_told_to_answer_metric_questions_with_vecten(builtins, read):
+    text = read(builtins)
+    assert "query_metrics" in text and "search" in text and "describe" in text
+    assert "governed" in text
+    assert "receipt" in text
+    # Other sources stay available when Vecten refuses or the person asks for them.
+    assert "refuses" in text and "asks" in text
+
+
+def test_the_instructions_leave_the_chart_and_table_to_the_answer_card(builtins):
+    text = initialize_instructions(builtins)
+    assert "answer card" in text
+    assert "redraw" in text and "reprint" in text
+
+
+def test_both_handshakes_carry_the_same_instructions(builtins):
+    assert initialize_instructions(builtins) == discover_instructions(builtins)
+
+
+def test_query_metrics_says_which_questions_it_answers(builtins):
+    tools = card.legacy_tools(builtins)
+    description = tools["query_metrics"]["description"]
+    assert "organisation's metrics" in description
+    assert "governed" in description

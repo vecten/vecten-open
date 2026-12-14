@@ -132,7 +132,9 @@ async def query_metrics(
     limit: int | None = None,
     question: str = "",
 ):
-    """Compile metrics over one dataset, or return a structured refusal and SQL starting point."""
+    """Answer a question about the organisation's metrics, such as revenue or orders by period
+    or segment, from the governed definitions: compile metrics over one dataset, or return a
+    structured refusal and an SQL starting point."""
     query = {"metrics": metrics}
     query.update(
         {

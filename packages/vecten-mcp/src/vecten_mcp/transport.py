@@ -39,6 +39,7 @@ from vecten_mcp.auth.service import Resolved, is_admin
 from vecten_mcp.extensions import tool_metadata
 from vecten_mcp.failures import describe_error, sign_in_reason, warehouse_reason
 from vecten_mcp.runtime import Runtime
+from vecten_mcp.server_instructions import SERVER_INSTRUCTIONS
 
 current_request: ContextVar[tuple[Runtime, Resolved] | None] = ContextVar(
     "vecten_request", default=None
@@ -73,6 +74,7 @@ class AuthorizedMCP(MCPServer):
         self.runtime = runtime
         super().__init__(
             "Vecten",
+            instructions=SERVER_INSTRUCTIONS,
             middleware=[self.remember_initialize],
             version=__version__,
             token_verifier=Verifier(runtime),
