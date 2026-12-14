@@ -154,16 +154,50 @@ without changing any digit.
 - **WHEN** `column_info` labels `net_revenue` "Net revenue" with unit `EUR`
 - **THEN** the table heading and the chart heading read "Net revenue (EUR)"
 
+### Requirement: The card offers the answer as a chart or a table
+
+The answer card SHALL offer one switch above the chart's title with the views it can show
+truthfully: Lines over a time axis or Bars otherwise, Stacked only where stacking is allowed,
+and Table, which shows every served row. The chart view SHALL be on at first when the card can
+draw a chart, the Table view otherwise; then the switch SHALL say why there is no chart. The
+switch SHALL be a labelled group of buttons that say which view is on. The chart's title SHALL
+name the charted metric and the dimensions it is split by with the server's labels, centred
+above the chart, with the time column and grain beneath it when known; with several metrics,
+the metric picker SHALL sit in the title.
+
+#### Scenario: Chart first
+
+- **WHEN** the card renders an answer it can chart
+- **THEN** the switch offers the chart view and Table, the chart is on show, and the table is hidden until the person picks Table
+
+#### Scenario: Table only
+
+- **WHEN** the card cannot chart an answer, because it was cut by the row limit, has more than six series or holds no numbers
+- **THEN** the Table view is on, the chart view cannot be picked, and the switch says why
+
+#### Scenario: Titled chart
+
+- **WHEN** `column_info` labels `net_revenue` "Net revenue" with unit `EUR` and `country` "Country"
+- **THEN** the chart's title reads "Net revenue (EUR) by Country"
+
 ### Requirement: The card shows provenance
 
-The answer card SHALL show the receipt id, the model commit, the definitions used and,
-behind a disclosure, the SQL that ran. A refusal SHALL show its reason and context and no
-rows. A result cut by the row cap SHALL say so.
+The answer card SHALL show the receipt id, the model commit, the definitions used and the
+query that ran, together behind one disclosure at the end of the answer, closed at first, so
+they never stand between the person and the chart. Inside it, the query sits in its own
+disclosure named "Used query" that says the query's type ("SQL") next to the statement. A
+refusal SHALL show its reason and context and no rows. A result cut by the row cap SHALL say
+so.
 
 #### Scenario: Receipt shown
 
+- **WHEN** the card renders a compiled answer and the person opens "How this was answered"
+- **THEN** it shows the receipt id and model commit from that response's `receipt`, the definitions and the "Used query" disclosure
+
+#### Scenario: Provenance closed at first
+
 - **WHEN** the card renders a compiled answer
-- **THEN** it shows the receipt id and model commit from that response's `receipt`
+- **THEN** the definitions, the query and the receipt are inside the closed disclosure, after the chart and before "Report a wrong answer"
 
 ### Requirement: The card reports a wrong answer through report_feedback
 
@@ -196,8 +230,8 @@ After each `answer_card_query` that returns an answer, the answer card SHALL upd
 model's context with one line naming the new request and its receipt id. A change the server
 refuses or fails SHALL leave the answer on show, say why next to the controls, and leave the
 model's context unchanged, since a refused receipt holds no figures. Under the question the
-card SHALL always say which answer is on show: the original or the changed request, with its
-receipt id. A call the host does not answer within 30 seconds SHALL count as failed. If the
+card SHALL always say which answer is on show: the original or the changed request, and SHALL
+announce it to screen readers with its receipt id. A call the host does not answer within 30 seconds SHALL count as failed. If the
 host does not accept the context update, the card SHALL tell the person to mention the
 receipt id on show.
 
