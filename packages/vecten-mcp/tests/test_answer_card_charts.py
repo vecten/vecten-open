@@ -1,24 +1,40 @@
 """The answer card's charts in a real browser: what they draw, leave out and say."""
 
 import copy
+import importlib.util
 import json
+import sys
+from pathlib import Path
+from types import ModuleType
 from typing import NotRequired, TypedDict
 
 import pytest
 
-from . import test_answer_card_browser as card_browser
-from .test_answer_card_browser import (
-    ANSWER,
-    COUNTRIES,
-    MONTHS,
-    REQUEST,
-    Definitions,
-    MetricRequest,
-    Operation,
-    Receipt,
-    svg_texts,
-    views,
-)
+
+def _sibling(stem: str) -> ModuleType:
+    # Every package's test folder is named `tests`, so `from .` can resolve to another package's.
+    name = f"answer_card_{stem}"
+    if name not in sys.modules:
+        path = Path(__file__).with_name(f"test_answer_card_{stem}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+card_browser = _sibling("browser")
+ANSWER = card_browser.ANSWER
+COUNTRIES = card_browser.COUNTRIES
+MONTHS = card_browser.MONTHS
+REQUEST = card_browser.REQUEST
+Definitions = card_browser.Definitions
+MetricRequest = card_browser.MetricRequest
+Operation = card_browser.Operation
+Receipt = card_browser.Receipt
+svg_texts = card_browser.svg_texts
+views = card_browser.views
 
 pytestmark = pytest.mark.browser
 
@@ -37,6 +53,13 @@ ADDITIVE: Operation = {
 }
 
 
+class TimeInfo(TypedDict):
+    column: str
+    grain: str
+    as_of: NotRequired[str]
+    partial_periods: NotRequired[list[str]]
+
+
 class ChartBody(TypedDict):
     """A compiled answer whose cells may be NULL, as the warehouse returns them."""
 
@@ -49,6 +72,7 @@ class ChartBody(TypedDict):
     sql_template: str
     receipt: Receipt
     datasets: NotRequired[list[str]]
+    time: NotRequired[TimeInfo]
 
 
 def body(

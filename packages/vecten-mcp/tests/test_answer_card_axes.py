@@ -1,14 +1,42 @@
 """The answer card's chart axes, gridlines, keys and tooltips in a real browser."""
 
+import importlib.util
 import itertools
-from typing import NotRequired, TypedDict
+import sys
+from pathlib import Path
+from types import ModuleType
 
 import pytest
 
-from . import test_answer_card_browser as card_browser
-from .test_answer_card_browser import ANSWER, COUNTRIES, MONTHS, REQUEST, svg_texts
-from .test_answer_card_charts import ChartBody, body, deliver
-from .test_answer_card_visual import Theme, colours, contrast, set_context
+
+def _sibling(stem: str) -> ModuleType:
+    # Every package's test folder is named `tests`, so `from .` can resolve to another package's.
+    name = f"answer_card_{stem}"
+    if name not in sys.modules:
+        path = Path(__file__).with_name(f"test_answer_card_{stem}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+card_browser = _sibling("browser")
+ANSWER = card_browser.ANSWER
+COUNTRIES = card_browser.COUNTRIES
+MONTHS = card_browser.MONTHS
+REQUEST = card_browser.REQUEST
+svg_texts = card_browser.svg_texts
+_charts = _sibling("charts")
+ChartBody = _charts.ChartBody
+body = _charts.body
+deliver = _charts.deliver
+_visual = _sibling("visual")
+Theme = _visual.Theme
+colours = _visual.colours
+contrast = _visual.contrast
+set_context = _visual.set_context
 
 pytestmark = pytest.mark.browser
 
@@ -24,17 +52,6 @@ TIP = "#chart .chart-tip"
 FIGURE = "#chart .chart-figure"
 
 
-class TimeInfo(TypedDict):
-    column: str
-    grain: str
-    as_of: NotRequired[str]
-    partial_periods: NotRequired[list[str]]
-
-
-class TimedBody(ChartBody):
-    time: NotRequired[TimeInfo]
-
-
 def series_rows(values: dict[str, list[str]]) -> list[list[str | None]]:
     return [
         [name, month, value[j]] for name, value in values.items() for j, month in enumerate(MONTHS)
@@ -45,8 +62,8 @@ def y_ticks(card) -> list[str]:
     return svg_texts(card.locator(TICKS))
 
 
-def partial(rows: list[list[str | None]]) -> TimedBody:
-    answer: TimedBody = {**body(rows)}
+def partial(rows: list[list[str | None]]) -> ChartBody:
+    answer: ChartBody = {**body(rows)}
     answer["time"] = {
         "column": "order_month",
         "grain": "month",

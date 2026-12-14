@@ -1,21 +1,37 @@
 """How the answer card looks: figures, contrast, theming and the states' styles."""
 
 import copy
+import importlib.util
 import itertools
 import math
+import sys
+from pathlib import Path
+from types import ModuleType
 from typing import Literal, NotRequired, TypedDict
 
 import pytest
 
-from . import test_answer_card_browser as card_browser
-from .test_answer_card_browser import (
-    ANSWER,
-    RECEIPT,
-    AnswerBody,
-    RefusalBody,
-    open_provenance,
-    show,
-)
+
+def _sibling(stem: str) -> ModuleType:
+    # Every package's test folder is named `tests`, so `from .` can resolve to another package's.
+    name = f"answer_card_{stem}"
+    if name not in sys.modules:
+        path = Path(__file__).with_name(f"test_answer_card_{stem}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+card_browser = _sibling("browser")
+ANSWER = card_browser.ANSWER
+RECEIPT = card_browser.RECEIPT
+AnswerBody = card_browser.AnswerBody
+RefusalBody = card_browser.RefusalBody
+open_provenance = card_browser.open_provenance
+show = card_browser.show
 
 pytestmark = pytest.mark.browser
 

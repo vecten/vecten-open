@@ -1,28 +1,44 @@
 """How the answer card behaves while the person changes it: focus, announcements, waits."""
 
+import importlib.util
 import json
+import sys
+from pathlib import Path
+from types import ModuleType
 from typing import TypedDict
 
 import pytest
 
-from . import test_answer_card_browser as card_page
-from .test_answer_card_browser import (
-    CARD,
-    HOST,
-    NARROW,
-    RECEIPT,
-    REFUSED_CHANGE,
-    REPORT_ID,
-    REQUEST,
-    SECOND,
-    THIRD,
-    TextBlock,
-    answered,
-    asked,
-    report,
-    result,
-    wait_receipt,
-)
+
+def _sibling(stem: str) -> ModuleType:
+    # Every package's test folder is named `tests`, so `from .` can resolve to another package's.
+    name = f"answer_card_{stem}"
+    if name not in sys.modules:
+        path = Path(__file__).with_name(f"test_answer_card_{stem}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+card_page = _sibling("browser")
+CARD = card_page.CARD
+HOST = card_page.HOST
+NARROW = card_page.NARROW
+RECEIPT = card_page.RECEIPT
+REFUSED_CHANGE = card_page.REFUSED_CHANGE
+REPORT_ID = card_page.REPORT_ID
+REQUEST = card_page.REQUEST
+SECOND = card_page.SECOND
+THIRD = card_page.THIRD
+TextBlock = card_page.TextBlock
+answered = card_page.answered
+asked = card_page.asked
+report = card_page.report
+result = card_page.result
+wait_receipt = card_page.wait_receipt
 
 pytestmark = pytest.mark.browser
 

@@ -1,10 +1,36 @@
 """Where the answer card puts things: the view switch, the chart's title and the provenance."""
 
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
 import pytest
 
-from . import test_answer_card_browser as card_browser
-from .test_answer_card_browser import ANSWER, RECEIPT, asked, show, two_metrics
-from .test_answer_card_metadata import PresentedBody, deliver, presented
+
+def _sibling(stem: str) -> ModuleType:
+    # Every package's test folder is named `tests`, so `from .` can resolve to another package's.
+    name = f"answer_card_{stem}"
+    if name not in sys.modules:
+        path = Path(__file__).with_name(f"test_answer_card_{stem}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+card_browser = _sibling("browser")
+ANSWER = card_browser.ANSWER
+RECEIPT = card_browser.RECEIPT
+asked = card_browser.asked
+show = card_browser.show
+two_metrics = card_browser.two_metrics
+_metadata = _sibling("metadata")
+PresentedBody = _metadata.PresentedBody
+deliver = _metadata.deliver
+presented = _metadata.presented
 
 pytestmark = pytest.mark.browser
 
