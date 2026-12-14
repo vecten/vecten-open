@@ -15,6 +15,9 @@
     --info-bg: #eef3f8; --info-ink: #1d3b5c; --info-edge: #5b84ad;
     --series-0: #00507d; --series-1: #7f5700; --series-2: #008e68; --series-3: #d96e1a;
     --series-4: #c2739f; --series-5: #4d4d4d;
+    /* Gridlines sit one faint step off the panel; the zero line and crosshair stand at 3:1. */
+    --chart-grid: color-mix(in srgb, var(--ink) 10%, var(--panel)); --chart-zero: color-mix(in srgb, var(--ink) 62%, var(--panel));
+    --chart-crosshair: color-mix(in srgb, var(--ink) 52%, var(--panel)); --chart-band: color-mix(in srgb, var(--ink) 6%, var(--panel));
     color-scheme: light;
     font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
   }
@@ -26,6 +29,8 @@
       --info-bg: #1f2a36; --info-ink: #c9dcf0; --info-edge: #5b84ad;
       --series-0: #59a3cd; --series-1: #ac7700; --series-2: #008662; --series-3: #e8a673;
       --series-4: #e3b5cf; --series-5: #999999;
+      --chart-grid: color-mix(in srgb, var(--ink) 14%, var(--panel)); --chart-zero: color-mix(in srgb, var(--ink) 62%, var(--panel));
+      --chart-crosshair: color-mix(in srgb, var(--ink) 52%, var(--panel)); --chart-band: color-mix(in srgb, var(--ink) 9%, var(--panel));
       color-scheme: dark;
     }
   }
@@ -36,6 +41,8 @@
     --info-bg: #1f2a36; --info-ink: #c9dcf0; --info-edge: #5b84ad;
     --series-0: #59a3cd; --series-1: #ac7700; --series-2: #008662; --series-3: #e8a673;
     --series-4: #e3b5cf; --series-5: #999999;
+    --chart-grid: color-mix(in srgb, var(--ink) 14%, var(--panel)); --chart-zero: color-mix(in srgb, var(--ink) 62%, var(--panel));
+    --chart-crosshair: color-mix(in srgb, var(--ink) 52%, var(--panel)); --chart-band: color-mix(in srgb, var(--ink) 9%, var(--panel));
     color-scheme: dark;
   }
   body { margin: 0; background: var(--panel); color: var(--ink); }
@@ -54,13 +61,29 @@
   .refusal dt::first-letter { text-transform: uppercase; }
   .problem dd, .refusal dd { margin: 0; overflow-wrap: anywhere; }
   .badge-warn { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px; }
-  #chart svg { width: 100%; height: auto; display: block; margin: 4px 0 10px; }
-  #chart .axis { stroke: var(--line-strong); }
+  #chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+  #chart .chart-figure { position: relative; margin: 4px 0 10px; border-radius: 4px; }
+  #chart .chart-figure:focus { outline: none; }
+  #chart .chart-figure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #chart svg .grid { stroke: var(--chart-grid); shape-rendering: crispEdges; }
+  #chart svg .zero { stroke: var(--chart-zero); shape-rendering: crispEdges; }
+  #chart svg text.y-tick { font-variant-numeric: tabular-nums; }
+  #chart svg .leader { stroke: var(--chart-crosshair); }
+  #chart svg .crosshair-line { stroke: var(--chart-crosshair); }
+  #chart svg .crosshair-point { stroke: var(--panel); stroke-width: 2; }
+  #chart svg .crosshair-band { fill: var(--chart-band); }
+  #chart svg .partial-point { fill: var(--panel); stroke-width: 2; }
+  #chart svg rect.partial { fill-opacity: .35; stroke-width: 1.5; }
+  #chart .chart-tip { position: absolute; z-index: 1; box-sizing: border-box; max-width: min(280px, 100%); padding: 6px 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .18); font-size: 12px; line-height: 1.35; }
+  #chart .chart-tip-period { margin: 0 0 3px; font-weight: 600; }
+  #chart .chart-tip ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 1px 6px; align-items: baseline; }
+  #chart .chart-tip li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; overflow-wrap: anywhere; }
+  #chart .chart-tip b { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  #chart svg[data-kind="stacked"] rect:not(.partial) { stroke: var(--panel); stroke-width: 1; }
   tbody tr.partial td { font-style: italic; }
   #refusal-message { margin: 6px 0; }
   #chart text { fill: var(--muted); font-size: 11px; }
   #chart text.value { fill: var(--ink); }
-  #chart .zero { stroke: var(--muted); }
   #chart .chart-note { font-size: 12px; margin: -4px 0 8px; }
   /* Title left, switch right; when the row is too narrow for both, the switch wraps below. */
   .chart-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; margin: 4px 0 0; }
@@ -100,8 +123,13 @@
   #report textarea { min-height: 56px; resize: vertical; }
   #report-includes { margin: 2px 0; }
   #report-status { margin: 6px 0; }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: -4px 0 10px; }
-  .legend span::before { content: ""; display: inline-block; width: 10px; height: 3px; margin-right: 5px; vertical-align: middle; background: var(--swatch); }
+  #chart .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink); margin: 0 0 4px; }
+  #chart .legend-item { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+  #chart .legend-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #chart .legend-swatch, #chart .chart-key { flex: none; width: 14px; height: 0; border-top: 2px solid var(--swatch, var(--key)); align-self: center; }
+  #chart [data-mark="bar"] > .legend-swatch, #chart .chart-key[data-mark="bar"] { width: 10px; height: 10px; border: 0; background: var(--swatch, var(--key)); }
+  #chart .chart-key[data-mark="line"][data-partial] { border-top-style: dashed; }
+  #chart .chart-key[data-mark="bar"][data-partial] { box-sizing: border-box; border: 1.5px solid var(--key); background: color-mix(in srgb, var(--key) 35%, var(--panel)); }
   .scroll { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: 6px; }
   table { border-collapse: collapse; width: 100%; }
   th, td { padding: 5px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
@@ -167,10 +195,19 @@ function groupDigits(text) {
   const MAX_SERIES = 6;
   // Pixel sizes: an SVG unit is one CSS pixel. Text width is estimated from the 11px font
   // with a glyph width wide enough for capitals and digits.
+  // Series are named at their line ends only while few enough to read apart (IBCS EX 2.4), each
+  // name fits uncut and the card is wide enough to spare the room; otherwise a key sits above.
   const CHART = {
-    height: 240, left: 64, compactLeft: 28, right: 12, top: 16, bottom: 28, gap: 6,
+    height: 240, compactLeft: 28, right: 12, top: 16, bottom: 28, gap: 6,
     minWidth: 240, fallbackWidth: 640, font: 11, glyph: 0.62, endLabel: 120, lineGap: 12,
+    directLabels: 4, directMinWidth: 560, labelGap: 14, leader: 10, tipOffset: 12, dash: "4 3",
   };
+  // About five value ticks at 1, 2 or 5 times a power of ten; fuzz absorbs float error when a
+  // bound sits exactly on a step.
+  const AXIS = { ticks: 5, mantissas: [1, 2, 5], fuzz: 1e-9 };
+  // Compact tick units, taken once an axis reaches ten of the unit, so 8 000 stays whole.
+  const TICK_UNITS = [{ power: 9, suffix: "bn" }, { power: 6, suffix: "m" }, { power: 3, suffix: "k" }];
+  const MINUS_SIGN = "\u2212";
   const GRAINS = ["day", "week", "month", "quarter", "year"];
   // report_feedback's categories and its cap on tool_calls; the server rejects anything else.
   const CATEGORIES = ["wrong value", "missing metric", "missing dataset", "wrong definition", "access denied"];
@@ -723,23 +760,24 @@ function groupDigits(text) {
   // is never certain enough to stack a metric that may not be summed across time.
   function timeAxis(body, columns, rows, measures) {
     const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
-    const unknown = { index: undefined, certain: false, grain: null };
     const served = body.time;
+    const partial = new Set(served && Array.isArray(served.partial_periods) ? served.partial_periods.map(display) : []);
+    const unknown = { index: undefined, certain: false, grain: null, partial };
     if (served && typeof served.column === "string") {
       const index = columns.indexOf(served.column);
       if (index < 0 || !dimensions.includes(index)) return unknown;
-      return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null };
+      return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null, partial };
     }
     // Grouped by its time dimension without a grain, the answer still says which column it is.
     const declared = dimensions.filter((index) => (((body.column_info || {})[columns[index]]) || {}).kind === "time_dimension");
-    if (declared.length === 1) return { index: declared[0], certain: true, grain: null };
+    if (declared.length === 1) return { index: declared[0], certain: true, grain: null, partial };
     if (state.request) {
       const time = state.request.time;
       if (!time || typeof time.dimension !== "string") return unknown;
       const short = time.dimension.split(".").pop();
       const matches = dimensions.filter((index) => columns[index] === time.dimension || columns[index] === short);
       if (matches.length !== 1) return unknown;
-      return { index: matches[0], certain: true, grain: typeof time.grain === "string" ? time.grain : null };
+      return { index: matches[0], certain: true, grain: typeof time.grain === "string" ? time.grain : null, partial };
     }
     const guessed = dimensions.find((index) => {
       const dated = rows.filter((row) => present(row[index]));
@@ -755,7 +793,7 @@ function groupDigits(text) {
     const timeIndex = time.index;
     const xIndex = timeIndex !== undefined ? timeIndex : dimensions[0];
     const series = dimensions.filter((index) => index !== xIndex);
-    return { measureIndex, dimensions, timeIndex, timeCertain: time.certain, grain: time.grain, xIndex, series };
+    return { measureIndex, dimensions, timeIndex, timeCertain: time.certain, grain: time.grain, partial: time.partial, xIndex, series };
   }
 
   // A stack adds up the series at each x, so it is drawn only where the server says the metric
@@ -957,6 +995,11 @@ function groupDigits(text) {
     return name ? `${name} ${month[1]}` : text;
   }
 
+  const isPartial = (layout, value) => layout.timeIndex !== undefined && layout.partial.has(display(value));
+
+  // A partial period's axis label carries an asterisk that the chart note explains.
+  const periodLabel = (layout, value, grain) => `${axisText(value, grain)}${isPartial(layout, value) ? "*" : ""}`;
+
   function fitted(text, room) {
     const glyphs = [...text];
     const fits = Math.max(2, Math.floor(room / (CHART.font * CHART.glyph)));
@@ -1002,18 +1045,88 @@ function groupDigits(text) {
     return { width, height: CHART.height, left, right: width - right, top: CHART.top, bottom: CHART.height - bottom };
   }
 
-  // Bars measure from zero, so their scale includes it; a line only compares, so its scale
-  // spans the values themselves, and padding never carries it past zero.
-  function valueScale(values, area, fromZero) {
-    let low = Math.min(...values, ...(fromZero ? [0] : []));
-    let high = Math.max(...values, ...(fromZero ? [0] : []));
-    if (!fromZero) {
-      const pad = (high - low) * 0.08 || Math.abs(high) * 0.05 || 1;
-      low = low >= 0 && low - pad < 0 ? 0 : low - pad;
-      high = high <= 0 && high + pad > 0 ? 0 : high + pad;
+  // --- Value axis: round ticks the card chooses. They mark the scale and are never a figure:
+  // every number printed as data is a served value. -----------------------------------------
+  const stepSize = (step) => step.mantissa * 10 ** step.exponent;
+  const tickRange = (low, high, size) => [Math.floor(low / size + AXIS.fuzz), Math.ceil(high / size - AXIS.fuzz)];
+
+  // Of the 1-2-5 steps near the span, the one whose tick count comes closest to the target;
+  // between two equally close, the coarser one.
+  function niceStep(low, high) {
+    const exponent = Math.floor(Math.log10((high - low) / AXIS.ticks));
+    let best = null;
+    for (let e = exponent - 1; e <= exponent + 1; e++) {
+      for (const mantissa of AXIS.mantissas) {
+        const step = { mantissa, exponent: e };
+        const [first, last] = tickRange(low, high, stepSize(step));
+        const miss = Math.abs(last - first + 1 - AXIS.ticks);
+        if (!best || miss < best.miss || (miss === best.miss && stepSize(step) > stepSize(best.step))) best = { step, miss };
+      }
     }
-    const span = high - low || 1;
-    return { low, high, y: (value) => area.bottom - ((value - low) / span) * (area.bottom - area.top) };
+    return best.step;
+  }
+
+  // Excel's long-standing rule: a line keeps 0 on its axis when its values reach or cross 0, or
+  // when they spread over more than a sixth of their largest size; otherwise 0 would flatten it.
+  function holdsZero(min, max) {
+    if (min <= 0 && max >= 0) return true;
+    return min > 0 ? max - min > max / 6 : max - min > -min / 6;
+  }
+
+  // A tick is k steps from 0; its label is built from those integers, so float drift never
+  // shows. One unit serves the whole axis.
+  function tickLabel(k, step, power) {
+    const digits = k * step.mantissa;
+    const shift = step.exponent - power;
+    const text = shift >= 0 ? String(Math.abs(digits) * 10 ** shift)
+      : (Math.abs(digits) / 10 ** -shift).toFixed(-shift).replace(/\.?0+$/, "");
+    const unit = TICK_UNITS.find((each) => each.power === power);
+    const sign = digits < 0 ? MINUS_SIGN : "";
+    return digits === 0 ? "0" : `${sign}${unit ? text : groupDigits(text)}${unit ? unit.suffix : ""}`;
+  }
+
+  function valueScale(values, area, fromZero) {
+    const min = Math.min(...values), max = Math.max(...values);
+    const zero = fromZero || holdsZero(min, max);
+    let low = zero ? Math.min(0, min) : min;
+    let high = zero ? Math.max(0, max) : max;
+    if (low === high) {
+      const pad = Math.abs(high) / 10 || 1;
+      if (!(zero && low === 0)) low -= pad;
+      high += pad;
+    }
+    const step = niceStep(low, high);
+    const size = stepSize(step);
+    let [first, last] = tickRange(low, high, size);
+    // A cut axis leaves room beyond the values on its cut side, so no value seems to sit on 0.
+    if (!zero && min > 0 && min - first * size < size / 2) first = Math.max(0, first - 1);
+    if (!zero && max < 0 && last * size - max < size / 2) last = Math.min(0, last + 1);
+    const top = Math.max(Math.abs(first), Math.abs(last)) * size;
+    const unit = TICK_UNITS.find((each) => top >= 10 ** (each.power + 1));
+    const power = unit ? unit.power : 0;
+    const ticks = [];
+    for (let k = first; k <= last; k++) ticks.push({ value: k * size, label: tickLabel(k, step, power) });
+    const lowest = first * size, span = (last - first) * size;
+    return {
+      ticks,
+      cut: first > 0 ? "Scale does not start at 0" : last < 0 ? "Scale does not reach 0" : null,
+      y: (value) => area.bottom - ((value - lowest) / span) * (area.bottom - area.top),
+    };
+  }
+
+  const axisWidth = (scale) => Math.max(CHART.compactLeft, ...scale.ticks.map((tick) => textWidth(tick.label) + CHART.gap + 4));
+
+  // Gridlines run across the plot at every tick; the one at 0 is the stronger zero line.
+  function valueAxis(svg, scale, area) {
+    const axis = svgEl("g", { class: "y-axis", "aria-hidden": "true" });
+    for (const tick of scale.ticks) {
+      const at = scale.y(tick.value).toFixed(1);
+      axis.append(svgEl("line", { class: tick.value === 0 ? "axis zero" : "grid", x1: area.left, x2: area.right, y1: at, y2: at }));
+      const label = svgText(area.left - CHART.gap, (Number(at) + 4).toFixed(1), tick.label, "end");
+      label.setAttribute("class", "y-tick");
+      axis.append(label);
+    }
+    svg.append(axis);
   }
 
   function frame(kind, columns, measureIndex, area) {
@@ -1022,26 +1135,6 @@ function groupDigits(text) {
     title.textContent = `${display(columns[measureIndex])} (${kind} chart)`;
     svg.append(title);
     return svg;
-  }
-
-  // The axis sits at zero whenever the scale holds it; "0" is the one figure the card writes,
-  // and only where values reach below it. Returns the heights of the labels it printed.
-  function baseline(svg, scale, area) {
-    const holdsZero = scale.low <= 0 && scale.high >= 0;
-    const at = holdsZero ? scale.y(0) : area.bottom;
-    svg.append(svgEl("line", { class: holdsZero ? "axis zero" : "axis", x1: area.left, x2: area.right, y1: at.toFixed(1), y2: at.toFixed(1) }));
-    if (!holdsZero || scale.low >= 0) return [];
-    svg.append(svgText(area.left - 6, (at + 4).toFixed(1), "0", "end"));
-    return [at];
-  }
-
-  function extremes(values) {
-    let lowest = null, highest = null;
-    for (const value of values) {
-      if (lowest === null || Number(value) < Number(lowest)) lowest = value;
-      if (highest === null || Number(value) > Number(highest)) highest = value;
-    }
-    return { lowest, highest };
   }
 
   // Counts of rows left out are counts of what the table shows, not figures from the data.
@@ -1054,87 +1147,229 @@ function groupDigits(text) {
     if (undated) parts.append(chartNote("chart-undated", `${undated} ${undated === 1 ? "row" : "rows"} not charted: no date`));
   }
 
-  function legendOf(groups) {
-    const legend = el("div", { class: "legend" });
-    for (const group of groups) legend.append(el("span", { style: `--swatch: ${group.colour}` }, group.name));
-    return legend;
+  function partialChartNote(parts, layout, values, how) {
+    const shown = [...new Set(values.filter((value) => isPartial(layout, value)).map(display))];
+    if (!shown.length) return;
+    const names = shown.map((value) => axisText(value, layout.grain)).join(", ");
+    parts.append(chartNote("chart-partial", `* ${names}: partial period, ${how}`));
+  }
+
+  // A key names each series beside a swatch shaped like its mark, in the order the marks
+  // appear, so position as well as colour ties a name to its mark.
+  function keyOf(groups, mark) {
+    const key = el("div", { class: "legend" });
+    for (const group of groups) {
+      key.append(el("span", { class: "legend-item", "data-mark": mark, title: group.name },
+        el("span", { class: "legend-swatch", style: `--swatch: ${group.colour}` }), group.name));
+    }
+    return key;
+  }
+
+  const servedText = (row, measureIndex) => (row && present(row[measureIndex]) ? groupDigits(display(row[measureIndex])) : "no value");
+
+  // --- Exploring a chart: one tooltip lists the served values at the period or bar under the
+  // pointer or the keyboard. Its text is built from text nodes like every other value. -------
+  let shownTip = null;
+  document.addEventListener("pointerdown", (event) => {
+    if (shownTip && !shownTip.figure.contains(event.target)) shownTip.hide();
+  });
+
+  function tipParts(entry) {
+    const period = el("p", { class: "chart-tip-period" }, entry.partial ? `${entry.period} · partial` : entry.period);
+    const list = el("ol");
+    for (const row of entry.rows) {
+      const key = el("span", { class: "chart-key", "data-mark": row.mark, style: `--key: ${row.colour}` });
+      if (entry.partial) key.setAttribute("data-partial", "true");
+      list.append(el("li", {}, key, el("b", {}, row.value), " ", row.name));
+    }
+    return [period, list];
+  }
+
+  function placeTip(tip, figure, svg, area, x, reach) {
+    const box = svg.getBoundingClientRect();
+    const frameBox = figure.getBoundingClientRect();
+    const scale = box.width / area.width;
+    const at = box.left - frameBox.left + x * scale;
+    const width = tip.offsetWidth;
+    const room = figure.clientWidth;
+    const clear = reach * scale + CHART.tipOffset;
+    let left = at + clear;
+    if (left + width > room) left = at - clear - width;
+    tip.style.left = `${Math.max(0, Math.min(left, room - width)).toFixed(0)}px`;
+    tip.style.top = `${(box.top - frameBox.top + area.top * scale).toFixed(0)}px`;
+  }
+
+  // The probe is the chart's own description of its stops: how many, where each sits and how
+  // far its mark reaches either side, which stop a point falls in, what the tooltip lists there
+  // and what marks the stop on the plot.
+  function explorable(svg, area, probe, label) {
+    const figure = el("div", { class: "chart-figure", tabindex: "0", role: "group", "aria-label": label });
+    const tip = el("div", { class: "chart-tip", role: "status", hidden: "" });
+    const marker = svgEl("g", { class: "crosshair", visibility: "hidden" });
+    svg.querySelector(".y-axis").after(marker);
+    let index = probe.count - 1;
+    const hide = () => {
+      tip.hidden = true;
+      marker.setAttribute("visibility", "hidden");
+      if (shownTip && shownTip.figure === figure) shownTip = null;
+    };
+    const show = (next) => {
+      index = Math.max(0, Math.min(probe.count - 1, next));
+      tip.replaceChildren(...tipParts(probe.entry(index)));
+      tip.hidden = false;
+      marker.replaceChildren(...probe.marks(index));
+      marker.setAttribute("visibility", "visible");
+      placeTip(tip, figure, svg, area, probe.x(index), probe.reach);
+      shownTip = { figure, hide };
+    };
+    const fromPointer = (event) => {
+      if (!svg.contains(event.target)) return;
+      const box = svg.getBoundingClientRect();
+      show(probe.indexAt(((event.clientX - box.left) * area.width) / box.width));
+    };
+    figure.addEventListener("pointermove", fromPointer);
+    figure.addEventListener("pointerdown", fromPointer);
+    figure.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hide(); });
+    figure.addEventListener("focus", () => show(index));
+    figure.addEventListener("blur", hide);
+    figure.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { hide(); return; }
+      const steps = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: probe.count - 1 };
+      if (!(event.key in steps)) return;
+      event.preventDefault();
+      show(steps[event.key]);
+    });
+    figure.append(svg, tip);
+    return figure;
+  }
+
+  const figureLabel = (columns, measureIndex, kind, stops) =>
+    `${display(columns[measureIndex])}, ${kind} chart. Arrow keys step through ${stops}; Escape hides the values.`;
+
+  // Names stack a line apart from where their marks end, then back up so the lowest stays in
+  // the plot; a name moved off its mark's end is tied to it by a leader line.
+  function stackNames(ends, area) {
+    ends.sort((a, b) => a.y - b.y);
+    ends.forEach((end, i) => { if (i) end.y = Math.max(end.y, ends[i - 1].y + CHART.labelGap); });
+    for (let i = ends.length - 1; i >= 0; i--) {
+      const floor = i === ends.length - 1 ? area.bottom + 4 : ends[i + 1].y - CHART.labelGap;
+      ends[i].y = Math.min(ends[i].y, floor);
+    }
+    return ends.some((end) => Math.abs(end.y - end.markY - 4) > 1);
   }
 
   // Points sit at even steps along the periods served; a series with no number for a period
-  // has a break there, never a line bridging the gap.
+  // has a break there, never a line bridging the gap. A line into a partial period is dashed.
   function lineChart(columns, rows, layout, width) {
     const { measureIndex, timeIndex, series: seriesIndexes, grain } = layout;
     const times = timesOf(rows, timeIndex);
     const groups = seriesOf(rows, seriesIndexes, columns[measureIndex]);
     const named = seriesIndexes.length > 0;
-    const values = rows.filter((row) => present(row[timeIndex]) && plottable(row[measureIndex])).map((row) => row[measureIndex]);
-    const { lowest, highest } = extremes(values);
-    const left = Math.max(CHART.left, ...[lowest, highest].map((value) => textWidth(groupDigits(display(value))) + 10));
-    const ends = named ? Math.min(CHART.endLabel, Math.max(...groups.map((group) => textWidth(group.name))) + CHART.gap) : 0;
-    const area = plotArea(width, left, CHART.right + ends, CHART.bottom);
-    const svg = frame("line", columns, measureIndex, area);
-    const scale = valueScale(values.map(Number), area, false);
-    const taken = baseline(svg, scale, area);
-    const span = area.right - area.left;
-    const x = (index) => area.left + (times.length === 1 ? span / 2 : (index / (times.length - 1)) * span);
-    const lineEnds = [];
-    for (const group of groups) {
+    const values = rows.filter((row) => present(row[timeIndex]) && plottable(row[measureIndex])).map((row) => Number(row[measureIndex]));
+    const vertical = plotArea(width, 0, 0, CHART.bottom);
+    const scale = valueScale(values, vertical, false);
+    const lines = groups.map((group) => {
       const at = new Map();
       for (const row of group.rows) if (present(row[timeIndex]) && !at.has(row[timeIndex])) at.set(row[timeIndex], row);
-      const segments = [];
-      let segment = null;
-      times.forEach((time, index) => {
+      const points = times.map((time) => {
         const row = at.get(time);
-        if (!row || !plottable(row[measureIndex])) { segment = null; return; }
-        if (!segment) { segment = []; segments.push(segment); }
-        segment.push([x(index), scale.y(Number(row[measureIndex]))]);
+        return row && plottable(row[measureIndex]) ? scale.y(Number(row[measureIndex])) : null;
       });
-      if (!segments.length) continue;
-      const d = segments.map((points) => points.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join(" ")).join(" ");
-      const path = svgEl("path", { d, fill: "none", stroke: group.colour, "stroke-width": 2, "data-series": group.name });
-      const tip = svgEl("title");
-      tip.textContent = group.name;
-      path.append(tip);
-      svg.append(path);
-      for (const points of segments) {
-        if (points.length === 1) svg.append(svgEl("circle", { cx: points[0][0].toFixed(1), cy: points[0][1].toFixed(1), r: 2.5, fill: group.colour }));
+      const lastIndex = points.findLastIndex((y) => y !== null);
+      return { ...group, at, points, lastIndex };
+    });
+    const drawn = lines.filter((line) => line.lastIndex >= 0);
+    const widest = Math.max(...groups.map((group) => textWidth(group.name)));
+    const direct = named && groups.length <= CHART.directLabels && width >= CHART.directMinWidth && widest <= CHART.endLabel;
+    const ends = direct ? drawn.map((line) => ({ line, markY: line.points[line.lastIndex], y: line.points[line.lastIndex] + 4, full: line.name, anchor: "start" })) : [];
+    const leaders = direct && stackNames(ends, vertical);
+    const room = direct ? widest + CHART.gap + (leaders ? CHART.leader : 0) : 0;
+    const area = plotArea(width, axisWidth(scale), CHART.right + room, CHART.bottom);
+    const svg = frame("line", columns, measureIndex, area);
+    valueAxis(svg, scale, area);
+    const span = area.right - area.left;
+    const x = (index) => area.left + (times.length === 1 ? span / 2 : (index / (times.length - 1)) * span);
+    const partialAt = times.map((time) => isPartial(layout, time));
+    for (const line of drawn) {
+      const solid = [], dashed = [];
+      let segment = null;
+      line.points.forEach((y, index) => {
+        if (y === null || partialAt[index]) { segment = null; } else {
+          if (!segment) { segment = []; solid.push(segment); }
+          segment.push([x(index), y]);
+        }
+        if (y !== null && partialAt[index] && index > 0 && line.points[index - 1] !== null) {
+          dashed.push([[x(index - 1), line.points[index - 1]], [x(index), y]]);
+        }
+      });
+      const pathOf = (segments) => segments.map((points) => points.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join(" ")).join(" ");
+      if (solid.length) svg.append(svgEl("path", { d: pathOf(solid), fill: "none", stroke: line.colour, "stroke-width": 2, "data-series": line.name }));
+      if (dashed.length) svg.append(svgEl("path", { class: "partial", d: pathOf(dashed), fill: "none", stroke: line.colour, "stroke-width": 2, "stroke-dasharray": CHART.dash, "data-partial-series": line.name }));
+      for (const points of solid) {
+        if (points.length === 1) svg.append(svgEl("circle", { cx: points[0][0].toFixed(1), cy: points[0][1].toFixed(1), r: 2.5, fill: line.colour }));
       }
-      const last = segments[segments.length - 1];
-      const [endX, endY] = last[last.length - 1];
-      lineEnds.push({ x: endX + CHART.gap, y: endY + 4, full: group.name, anchor: "start" });
+      line.points.forEach((y, index) => {
+        if (y !== null && partialAt[index]) svg.append(svgEl("circle", { class: "partial-point", cx: x(index).toFixed(1), cy: y.toFixed(1), r: 3, stroke: line.colour }));
+      });
     }
-    if (named) {
-      // Names stack downwards a line apart, then back up so the lowest stays inside the plot.
-      lineEnds.sort((a, b) => a.y - b.y);
-      lineEnds.forEach((end, i) => { if (i) end.y = Math.max(end.y, lineEnds[i - 1].y + CHART.lineGap); });
-      for (let i = lineEnds.length - 1; i >= 0; i--) {
-        const floor = i === lineEnds.length - 1 ? area.bottom + 4 : lineEnds[i + 1].y - CHART.lineGap;
-        lineEnds[i].y = Math.min(lineEnds[i].y, floor);
+    for (const end of ends) {
+      const endX = x(end.line.lastIndex);
+      end.x = endX + CHART.gap + (leaders ? CHART.leader : 0);
+      if (Math.abs(end.y - end.markY - 4) > 1) {
+        svg.append(svgEl("line", { class: "leader", x1: (endX + 3).toFixed(1), y1: end.markY.toFixed(1), x2: (end.x - 2).toFixed(1), y2: (end.y - 4).toFixed(1) }));
       }
-      for (const end of lineEnds) {
-        end.shown = fitted(end.full, width - end.x - 2);
-        svg.append(chartLabel(end, "series-label"));
-      }
+      end.shown = fitted(end.full, width - end.x - 2);
+      svg.append(chartLabel(end, "series-label"));
     }
     const ticks = times.map((time, index) => ({
-      x: x(index), y: CHART.height - 10, full: axisText(time, grain),
+      x: x(index), y: CHART.height - 10, full: periodLabel(layout, time, grain),
       anchor: times.length === 1 ? "middle" : index === 0 ? "start" : index === times.length - 1 ? "end" : "middle",
     }));
     placeLabels(svg, ticks, "tick", span / 2);
-    for (const value of [highest, lowest]) {
-      const y = scale.y(Number(value));
-      if (taken.some((other) => Math.abs(other - y) < 14)) continue;
-      svg.append(svgText(area.left - 6, (y + 4).toFixed(1), groupDigits(display(value)), "end"));
-      taken.push(y);
-    }
+    const probe = {
+      count: times.length,
+      x,
+      reach: 0,
+      indexAt: (px) => (times.length === 1 ? 0 : Math.round(((px - area.left) / span) * (times.length - 1))),
+      entry: (index) => ({
+        period: axisText(times[index], grain),
+        partial: partialAt[index],
+        // Highest first, as the lines sit on the plot; series without a number come last.
+        rows: lines.map((line) => ({ line, y: line.points[index] }))
+          .sort((a, b) => (a.y === null) - (b.y === null) || a.y - b.y)
+          .map(({ line }) => ({ name: line.name, colour: line.colour, mark: "line", value: servedText(line.at.get(times[index]), measureIndex) })),
+      }),
+      marks: (index) => [
+        svgEl("line", { class: "crosshair-line", x1: x(index).toFixed(1), x2: x(index).toFixed(1), y1: area.top, y2: area.bottom }),
+        ...lines.filter((line) => line.points[index] !== null).map((line) =>
+          svgEl("circle", { class: "crosshair-point", cx: x(index).toFixed(1), cy: line.points[index].toFixed(1), r: 4, fill: line.colour })),
+      ],
+    };
     const parts = document.createDocumentFragment();
-    parts.append(svg);
-    if (named) parts.append(legendOf(groups));
-    if (scale.low > 0) parts.append(chartNote("chart-scale", "Scale does not start at 0"));
-    if (scale.high < 0) parts.append(chartNote("chart-scale", "Scale does not reach 0"));
+    const figure = explorable(svg, area, probe, figureLabel(columns, measureIndex, "line", "periods"));
+    if (named && !direct) {
+      const order = [...drawn].sort((a, b) => a.points[a.lastIndex] - b.points[b.lastIndex]);
+      figure.prepend(keyOf(order, "line"));
+    }
+    parts.append(figure);
+    if (scale.cut) parts.append(chartNote("chart-scale", scale.cut));
+    partialChartNote(parts, layout, times, "drawn dashed");
     gapNotes(parts, rows, layout, true);
     return parts;
   }
+
+  // Bars and stack segments for a partial period are outlined with a light fill.
+  function barMark(attributes, colour, partialMark) {
+    const mark = svgEl("rect", { ...attributes, fill: colour });
+    if (partialMark) {
+      mark.setAttribute("data-partial", "true");
+      mark.setAttribute("class", "partial");
+      mark.setAttribute("stroke", colour);
+    }
+    return mark;
+  }
+
+  const bandMark = (centre, slot, area) => svgEl("rect", { class: "crosshair-band", x: (centre - slot / 2).toFixed(1), y: area.top, width: slot.toFixed(1), height: area.bottom - area.top });
 
   // Bars keep the server's row order: a ranking stays a ranking. Each bar carries its own
   // served value, where the value fits without touching its neighbour's.
@@ -1143,35 +1378,46 @@ function groupDigits(text) {
     const bars = rows.map((row, index) => ({ row, index })).filter(({ row }) => plottable(row[measureIndex]));
     const values = bars.map(({ row }) => Number(row[measureIndex]));
     const below = values.some((value) => value < 0) ? CHART.lineGap + 4 : 0;
-    const area = plotArea(width, CHART.compactLeft, CHART.right, CHART.bottom + below);
+    const scale = valueScale(values, plotArea(width, 0, 0, CHART.bottom + below), true);
+    const area = plotArea(width, axisWidth(scale), CHART.right, CHART.bottom + below);
     const svg = frame("bar", columns, measureIndex, area);
-    const scale = valueScale(values, area, true);
-    baseline(svg, scale, area);
+    valueAxis(svg, scale, area);
     const slot = (area.right - area.left) / bars.length;
     const barWidth = Math.max(2, slot * 0.7);
     // A dimension every bar shares (the one quarter, say) says nothing on the axis.
     const varying = dimensions.filter((d) => new Set(rows.map((row) => display(row[d]))).size > 1);
     const labelled = varying.length ? varying : dimensions;
     const zero = scale.y(0);
+    const centreOf = (i) => area.left + i * slot + slot / 2;
+    const labelOf = (row, mark) => labelled.map((d) => (d === timeIndex ? (mark ? periodLabel(layout, row[d], grain) : axisText(row[d], grain)) : axisText(row[d], null))).join(" · ");
     const marks = [], ticks = [];
     bars.forEach(({ row, index }, i) => {
-      const label = labelled.map((d) => axisText(row[d], d === timeIndex ? grain : null)).join(" · ");
       const value = Number(row[measureIndex]);
       const top = Math.min(scale.y(value), zero);
       const height = Math.abs(scale.y(value) - zero);
-      const centre = area.left + i * slot + slot / 2;
-      const bar = svgEl("rect", { x: (centre - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), fill: "var(--series-0)", "data-row": index });
-      const tip = svgEl("title");
-      tip.textContent = `${label}: ${display(row[measureIndex])}`;
-      bar.append(tip);
-      svg.append(bar);
+      const centre = centreOf(i);
+      svg.append(barMark({ x: (centre - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), "data-row": index },
+        "var(--series-0)", isPartial(layout, row[timeIndex])));
       marks.push({ x: centre, y: value < 0 ? top + height + CHART.lineGap : top - 4, full: groupDigits(display(row[measureIndex])), anchor: "middle" });
-      ticks.push({ x: centre, y: CHART.height - 10, full: label, anchor: "middle" });
+      ticks.push({ x: centre, y: CHART.height - 10, full: labelOf(row, true), anchor: "middle" });
     });
     placeLabels(svg, marks, "value", null);
     placeLabels(svg, ticks, "tick", Math.max(slot - CHART.gap, 4 * CHART.font * CHART.glyph));
+    const probe = {
+      count: bars.length,
+      x: centreOf,
+      reach: barWidth / 2,
+      indexAt: (px) => Math.floor((px - area.left) / slot),
+      entry: (i) => ({
+        period: labelOf(bars[i].row, false),
+        partial: isPartial(layout, bars[i].row[timeIndex]),
+        rows: [{ name: display(columns[measureIndex]), colour: "var(--series-0)", mark: "bar", value: servedText(bars[i].row, measureIndex) }],
+      }),
+      marks: (i) => [bandMark(centreOf(i), slot, area)],
+    };
     const parts = document.createDocumentFragment();
-    parts.append(svg);
+    parts.append(explorable(svg, area, probe, figureLabel(columns, measureIndex, "bar", "bars")));
+    partialChartNote(parts, layout, timeIndex === undefined ? [] : bars.map(({ row }) => row[timeIndex]), "drawn outlined");
     gapNotes(parts, rows, layout, false);
     return parts;
   }
@@ -1194,12 +1440,14 @@ function groupDigits(text) {
       const extentAt = reach.get(row[xIndex]);
       if (value >= 0) extentAt.up += value; else extentAt.down += value;
     }
-    const area = plotArea(width, CHART.compactLeft, CHART.right, CHART.bottom);
+    const scale = valueScale([...reach.values()].flatMap((extentAt) => [extentAt.up, extentAt.down]), plotArea(width, 0, 0, CHART.bottom), true);
+    const area = plotArea(width, axisWidth(scale), CHART.right, CHART.bottom);
     const svg = frame("stacked", columns, measureIndex, area);
-    const scale = valueScale([...reach.values()].flatMap((extentAt) => [extentAt.up, extentAt.down]), area, true);
-    baseline(svg, scale, area);
+    valueAxis(svg, scale, area);
     const slot = (area.right - area.left) / xs.length;
     const barWidth = Math.max(2, slot * 0.6);
+    const centreOf = (i) => area.left + i * slot + slot / 2;
+    const partialX = (value) => byTime && isPartial(layout, value);
     const offsets = new Map(xs.map((x) => [x, { up: 0, down: 0 }]));
     for (const { row, index } of pieces) {
       const value = Number(row[measureIndex]);
@@ -1209,17 +1457,33 @@ function groupDigits(text) {
       if (value >= 0) offset.up = end; else offset.down = end;
       const top = Math.min(scale.y(base), scale.y(end));
       const height = Math.abs(scale.y(end) - scale.y(base));
-      const centre = area.left + xs.indexOf(row[xIndex]) * slot + slot / 2;
-      const segment = svgEl("rect", { x: (centre - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), fill: groups[order.get(nameOf(row))].colour, "data-row": index });
-      const tip = svgEl("title");
-      tip.textContent = `${display(row[xIndex])} · ${nameOf(row)}: ${display(row[measureIndex])}`;
-      segment.append(tip);
-      svg.append(segment);
+      svg.append(barMark({ x: (centreOf(xs.indexOf(row[xIndex])) - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), "data-row": index },
+        groups[order.get(nameOf(row))].colour, partialX(row[xIndex])));
     }
-    const ticks = xs.map((x, i) => ({ x: area.left + i * slot + slot / 2, y: CHART.height - 10, full: axisText(x, byTime ? grain : null), anchor: "middle" }));
+    const ticks = xs.map((x, i) => ({ x: centreOf(i), y: CHART.height - 10, full: byTime ? periodLabel(layout, x, grain) : axisText(x, null), anchor: "middle" }));
     placeLabels(svg, ticks, "tick", Math.max(slot - CHART.gap, 4 * CHART.font * CHART.glyph));
+    const probe = {
+      count: xs.length,
+      x: centreOf,
+      reach: barWidth / 2,
+      indexAt: (px) => Math.floor((px - area.left) / slot),
+      entry: (i) => {
+        const here = pieces.filter(({ row }) => row[xIndex] === xs[i]);
+        // Top down, as the segments sit: positive ones from the top, then negative ones from 0.
+        const listed = [...here.filter(({ row }) => Number(row[measureIndex]) >= 0).reverse(), ...here.filter(({ row }) => Number(row[measureIndex]) < 0)];
+        return {
+          period: axisText(xs[i], byTime ? grain : null),
+          partial: partialX(xs[i]),
+          rows: listed.map(({ row }) => ({ name: nameOf(row), colour: groups[order.get(nameOf(row))].colour, mark: "bar", value: servedText(row, measureIndex) })),
+        };
+      },
+      marks: (i) => [bandMark(centreOf(i), slot, area)],
+    };
     const parts = document.createDocumentFragment();
-    parts.append(svg, legendOf(groups));
+    const figure = explorable(svg, area, probe, figureLabel(columns, measureIndex, "stacked", "periods"));
+    figure.prepend(keyOf([...groups].reverse(), "bar"));
+    parts.append(figure);
+    partialChartNote(parts, layout, byTime ? xs : [], "drawn outlined");
     gapNotes(parts, rows, layout, byTime);
     return parts;
   }

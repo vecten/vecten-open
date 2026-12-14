@@ -85,7 +85,11 @@ available, and a call says that answer panels are not available to the client.
 ### Requirement: The card shows only server-produced figures
 
 The answer card SHALL display only values present in a server response. It MUST NOT compute
-totals, subtotals, averages or any other aggregate of loaded rows. It SHALL offer a stacked
+totals, subtotals, averages or any other aggregate of loaded rows. Value-axis tick labels are
+the one exception: they are round scale values the card chooses, not data. The card SHALL draw
+them as axis marks only, apart from the data and hidden from assistive technology, and never as
+data labels; every data value it shows, in labels, tooltips and the table, SHALL remain exactly
+a server-returned value. It SHALL offer a stacked
 or summed chart only for metrics whose `rows_may` includes `sum_across_dimensions`, and for
 metrics with `sum_across_non_time` only across non-time dimensions. A change of grouping or
 grain SHALL be an `answer_card_query` call.
@@ -94,6 +98,11 @@ grain SHALL be an `answer_card_query` call.
 
 - **WHEN** the card shows `product_share`, marked `non_additive`
 - **THEN** it offers a table and an unstacked line or bar chart, and no stacked view or total row
+
+#### Scenario: Axis ticks
+
+- **WHEN** a line chart of revenue between 6 331.00 and 30 426.00 is drawn
+- **THEN** its value axis reads `0`, `10k`, `20k`, `30k`, `40k` as axis marks, and no data label or tooltip shows a figure the server did not return
 
 #### Scenario: Regrouping
 
@@ -110,9 +119,13 @@ decimal and, on a time axis, any row without a date, and SHALL say in a note how
 left out. A line SHALL break where a series has no value for a period. The card SHALL draw no
 chart for a result cut by the row limit, or for more than six series, and SHALL say why. It
 SHALL keep the server's row order in the table and bars, ordering only a time axis by time.
-Bars and stacks SHALL start from a drawn zero line. A line chart whose scale does not start
-at 0 SHALL say so. At month grain the card MAY show a served date such as `2026-10-01` as
-`Oct 2026`.
+Bars and stacks SHALL start from a drawn zero line. A line chart SHALL include 0 when its
+values reach or cross 0 or spread over more than a sixth of their largest size, and otherwise
+SHALL zoom to round bounds and say that its scale does not start at 0. The card SHALL draw a
+faint gridline at each value tick and a stronger zero line. It SHALL draw a period named in
+`time.partial_periods` as partial: a dashed line into it, outlined bars and segments, and an
+asterisk on its axis label explained under the chart. At month grain the card MAY show a
+served date such as `2026-10-01` as `Oct 2026`.
 
 #### Scenario: Semi-additive metric without a known time column
 
@@ -133,6 +146,48 @@ at 0 SHALL say so. At month grain the card MAY show a served date such as `2026-
 
 - **WHEN** the server returns countries ordered by revenue, highest first
 - **THEN** the table and the bars keep that order
+
+#### Scenario: Small move on a large value
+
+- **WHEN** a line chart's values move about 2% around 50 000
+- **THEN** its axis runs from 49k to 51k and a note says the scale does not start at 0
+
+#### Scenario: Wide range
+
+- **WHEN** a line chart's values run from 6 331.00 to 30 426.00
+- **THEN** its axis starts at 0 and no scale note is shown
+
+#### Scenario: Partial month in the chart
+
+- **WHEN** `time.partial_periods` holds `2026-12-01` at month grain
+- **THEN** each line into Dec 2026 is dashed, its stacked segments are outlined, its axis label reads `Dec 2026*`, and the tooltip there says "partial"
+
+### Requirement: The card's charts name their series and show values on demand
+
+The card SHALL name each series in a line chart at its line end when there are at most four
+series whose names fit and the card is at least 560 px wide, tying a name moved off its line
+end to it with a leader line, and SHALL otherwise show a key above the plot in the order the
+marks sit. A stacked chart SHALL show a key in stack order. Key swatches SHALL mirror the mark
+and key text SHALL be set in text ink, so colour is never the only key. Pointing at, tapping or
+dragging across a chart SHALL show one tooltip, built from text only and kept inside the frame,
+that lists each series' served value with its name at the nearest period or bar. The chart SHALL
+be one tab stop with an accessible name; the arrow keys, Home and End SHALL move between periods
+or bars, and Escape SHALL hide the tooltip.
+
+#### Scenario: Hovering a period
+
+- **WHEN** the person points at Nov 2026 on a line chart of four countries
+- **THEN** a crosshair marks Nov 2026 and a tooltip lists each country's served value for Nov 2026, highest first, digits grouped
+
+#### Scenario: Keyboard
+
+- **WHEN** the person tabs to the chart and presses Left, then Escape
+- **THEN** the tooltip shows the latest period, then the one before it, then hides
+
+#### Scenario: Six series on a narrow card
+
+- **WHEN** a line chart has six series on a 420 px card
+- **THEN** a key above the plot names all six without overlap, ordered as the line ends sit
 
 ### Requirement: The card presents the answer as the server describes it
 
