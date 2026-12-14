@@ -10,10 +10,11 @@ Each task starts with a failing test.
 
 ## 2. Plugin per deployment
 
-- [ ] 2.1 Check that a Claude Code plugin's `.mcp.json` connects an HTTP MCP server with OAuth, and whether Claude Desktop installs the same plugin; record the result in design.md
-- [ ] 2.2 `ask` skill rendered from the know-how sources, carrying the server instructions' guidance
-- [ ] 2.3 `vecten mcp plugin --env <env>` writes the deployment's plugin and marketplace into the project
+- [x] 2.1 Check that a Claude Code plugin's `.mcp.json` connects an HTTP MCP server with OAuth, and whether Claude Desktop installs the same plugin; record the result in design.md
+- [x] 2.2 `ask` skill whose body is the server instructions' text, from one source in `vecten_shared.agent_guidance`
+- [x] 2.3 `vecten mcp plugin --env <env>` writes the deployment's plugin and marketplace into the project
+- [ ] 2.4 Against a deployed MCP: install the plugin in claude.ai and Claude Desktop's Chat tab from the project repository's git URL, sign in, and record in design.md whether the `ask` skill and the answer card both work
 
 ## 3. Docs
 
-- [ ] 3.1 docs/mcp.md and docs/mcp-apps.md lead with installing the plugin; the server instructions are listed in docs/mcp-tools.md
+- [x] 3.1 docs/mcp.md leads with installing the plugin, docs/cli.md lists `vecten mcp plugin`, docs/mcp-tools.md describes the server instructions, and docs/mcp-apps.md points to the plugin

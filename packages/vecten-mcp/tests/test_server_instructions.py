@@ -85,3 +85,10 @@ def test_the_answering_tools_ask_to_load_up_front_and_no_other_tool_does(builtin
     loaded = {name for name, tool in tools.items() if (tool.get("_meta") or {}).get(ALWAYS_LOAD)}
     assert loaded == {"search", "describe", "query_metrics"}
     assert tools["query_metrics"]["_meta"][ALWAYS_LOAD] is True
+
+
+def test_the_instructions_are_the_guidance_the_plugin_skill_carries():
+    from vecten_mcp.server_instructions import SERVER_INSTRUCTIONS
+    from vecten_shared.agent_guidance import ANSWER_GUIDANCE
+
+    assert SERVER_INSTRUCTIONS == ANSWER_GUIDANCE

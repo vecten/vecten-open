@@ -7,6 +7,13 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Added
 
+- The MCP tells every client's agent to answer the organisation's metric questions with
+  `search`, `describe` and `query_metrics` rather than another connector, file or ad hoc SQL,
+  to give the receipt id, and to leave the chart and table to the answer card where it shows.
+  `search`, `describe` and `query_metrics` ask clients to load them at the start of a session.
+- `vecten mcp plugin --env <env>` writes a plugin for that environment into the project: the MCP
+  connection and an `ask` skill. Installing it from the project repository connects Claude
+  Code, claude.ai or Claude Desktop in one step. See [the MCP](docs/mcp.md#connecting-a-client).
 - Answer panels (MCP Apps): with the new `mcp_apps` setting on, `query_metrics` and `sql-exec`
   answers can show as an answer card in clients that render MCP Apps, such as Claude Desktop.
   The card charts and tabulates only figures the server returned, shows the receipt and
