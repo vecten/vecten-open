@@ -74,7 +74,7 @@ terraform: ## Terraform module tests (needs terraform from .terraform-version)
 	uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 --durations=20
 
 browser: ## Playwright auth tests (needs: uv run --group browser playwright install --with-deps chromium webkit)
-	uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten-mcp/tests/test_answer_card_browser.py packages/vecten-mcp/tests/test_answer_card_charts.py packages/vecten-mcp/tests/test_answer_card_interaction.py packages/vecten-mcp/tests/test_answer_card_visual.py packages/vecten-mcp/tests/test_answer_card_metadata.py packages/vecten/tests/test_eval_harness_person_tools.py -q
+	uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten-mcp/tests/test_answer_card_browser.py packages/vecten-mcp/tests/test_answer_card_charts.py packages/vecten-mcp/tests/test_answer_card_interaction.py packages/vecten-mcp/tests/test_answer_card_visual.py packages/vecten-mcp/tests/test_answer_card_metadata.py packages/vecten-mcp/tests/test_answer_card_layout.py packages/vecten-mcp/tests/test_answer_card_axes.py packages/vecten/tests/test_eval_harness_person_tools.py -q
 
 images: ## Build the base images locally
 	uv run vecten dev build-images
