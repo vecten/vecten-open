@@ -300,13 +300,26 @@ def test_a_single_category_dimension_draws_one_bar_per_row(host):
     assert chart.locator("rect[data-row]").count() == len(COUNTRIES)
 
 
+# Value-axis ticks are round scale marks the card chooses, not figures: they sit in the axis
+# group, hidden from assistive technology, and every other printed number is served.
+DATA_TEXT = "#chart svg text:not(.y-tick)"
+
+
 def test_the_chart_shows_no_value_the_server_did_not_return(host):
     card = show(host, ANSWER)
-    shown = svg_texts(card.locator("#chart svg text"))
+    shown = svg_texts(card.locator(DATA_TEXT))
     served = {str(cell) for row in ANSWER["rows"] for cell in row}
     numbers = [t for t in shown if t and t[0].isdigit() and t not in MONTHS]
     # Grouping inserts a separator between served digits and changes none of them.
     assert all(t.replace("\u202f", "") in served for t in numbers), numbers
+    ticks = card.locator("#chart svg text.y-tick")
+    assert ticks.count() > 0
+    assert (
+        ticks.count() == card.locator("#chart svg g.y-axis[aria-hidden='true'] text.y-tick").count()
+    )
+    card.locator("#chart .chart-figure").focus()
+    listed = card.locator("#chart .chart-tip li b").all_text_contents()
+    assert listed and all(t.replace("\u202f", "") in served for t in listed), listed
 
 
 @pytest.mark.parametrize(("returned", "noticed"), [(3, True), (2, False)])
@@ -384,7 +397,7 @@ def test_a_metric_that_may_be_summed_across_its_series_offers_a_stacked_view(hos
     assert stacked.count() == 1
     assert stacked.locator("rect[data-row]").count() == len(ANSWER["rows"])
     served = {str(cell) for row in ANSWER["rows"] for cell in row}
-    printed = [t for t in svg_texts(stacked.locator("text")) if t and t[0].isdigit()]
+    printed = [t for t in svg_texts(stacked.locator("text:not(.y-tick)")) if t and t[0].isdigit()]
     assert all(t in served for t in printed if t not in MONTHS), printed
 
 
@@ -889,17 +902,23 @@ def test_the_chart_names_the_metric_it_draws(host):
     assert card.locator("#chart-metric select").count() == 0
 
 
+def tooltip_values(card) -> list[str]:
+    """The served values the chart's tooltip lists at the latest period."""
+    card.locator("#chart .chart-figure").focus()
+    return card.locator("#chart .chart-tip li b").all_text_contents()
+
+
 def test_with_two_metrics_the_chart_draws_one_and_offers_the_other(host):
     card = show(host, two_metrics())
     picker = card.locator("#chart-metric select")
     assert picker.input_value() == "net_revenue"
     options = picker.locator("option").evaluate_all("os => os.map(o => o.value)")
     assert options == ["net_revenue", "order_count"]
-    assert "1\u202f032.50" in " ".join(svg_texts(card.locator("#chart svg text")))
+    assert "1\u202f032.50" in tooltip_values(card)
     assert views(card) == ["lines", "stacked"]
     picker.select_option("order_count")
-    labels = " ".join(svg_texts(card.locator("#chart svg text")))
-    assert "81" in labels and "1\u202f032.50" not in labels
+    values = tooltip_values(card)
+    assert "81" in values and "1\u202f032.50" not in values
     assert views(card) == []
     assert "order_count" in card.locator("#no-stack").inner_text()
     assert card.locator("table tbody tr").count() == len(COUNTRIES) * len(MONTHS)

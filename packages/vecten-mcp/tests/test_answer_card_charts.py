@@ -236,10 +236,11 @@ def test_negative_stack_segments_hang_from_a_labelled_zero_line(host):
     assert "0" in svg_texts(card.locator("#chart svg text"))
 
 
-def test_no_zero_label_when_nothing_is_negative(host):
+def test_zero_is_written_only_as_an_axis_tick_when_nothing_is_negative(host):
     rows: list[list[str | None]] = [[country, value] for country, value in TOP]
     card = deliver(host, body(rows, columns=("country", "net_revenue")))
-    assert "0" not in svg_texts(card.locator("#chart svg text"))
+    assert "0" not in svg_texts(card.locator("#chart svg text:not(.y-tick)"))
+    assert svg_texts(card.locator("#chart svg text.y-tick"))[0] == "0"
 
 
 # --- 8. The scale says where it starts; bars carry their own values ----------------------
