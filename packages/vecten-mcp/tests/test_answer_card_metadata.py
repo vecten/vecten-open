@@ -26,6 +26,7 @@ def _sibling(stem: str) -> ModuleType:
 
 card_browser = _sibling("browser")
 ANSWER = card_browser.ANSWER
+MONTHS = card_browser.MONTHS
 RECEIPT = card_browser.RECEIPT
 REQUEST = card_browser.REQUEST
 Definitions = card_browser.Definitions
@@ -219,3 +220,46 @@ def test_a_time_dimension_grouped_without_a_grain_is_still_the_time_axis(host):
     card = deliver(host, presented(column_info=info))
     assert card.locator("#chart svg[data-kind='line']").count() == 1
     assert card.locator("#chart svg[data-kind='bar']").count() == 0
+
+
+NO_GRAIN_INFO: dict[str, ColumnInfo] = {
+    "country": {"kind": "dimension"},
+    "order_month": {"kind": "time_dimension"},
+    "net_revenue": {"kind": "metric"},
+}
+
+
+def without_grain(host, rows: list[list[str]]):
+    host.evaluate(
+        "args => window.input(args)",
+        {**REQUEST, "time": None, "dimensions": ["country", "order_month"]},
+    )
+    return deliver(host, presented(column_info=NO_GRAIN_INFO, rows=rows))
+
+
+def test_without_a_grain_month_starts_read_as_months_and_claim_no_grain(host):
+    card = without_grain(host, copy.deepcopy(ANSWER["rows"]))
+    labels = svg_texts(card.locator("#chart svg text"))
+    assert {"Oct 2026", "Nov 2026", "Dec 2026"} <= set(labels)
+    assert not any("2026-1" in label for label in labels)
+    subtitle = card.locator("#chart-subtitle").inner_text()
+    assert "Oct 2026 – Dec 2026" in subtitle
+    assert "grain" not in subtitle
+    assert card.locator("table tbody tr").first.locator("td").nth(1).inner_text() == MONTHS[0]
+
+
+def test_without_a_grain_dates_that_are_not_all_month_starts_stay_as_served(host):
+    rows = [
+        ["DE", "2026-10-01", "1.00"],
+        ["DE", "2026-10-02", "2.00"],
+        ["DE", "2026-10-03", "3.00"],
+    ]
+    card = without_grain(host, rows)
+    labels = svg_texts(card.locator("#chart svg text"))
+    assert "2026-10-01" in labels and "Oct 2026" not in labels
+
+
+def test_without_a_grain_one_month_start_is_not_enough_to_read_it_as_a_month(host):
+    card = without_grain(host, [["DE", "2026-10-01", "1.00"], ["FR", "2026-10-01", "2.00"]])
+    assert "Oct 2026" not in " ".join(svg_texts(card.locator("#chart svg text")))
+    assert "Oct 2026" not in card.locator("#chart-subtitle").inner_text()

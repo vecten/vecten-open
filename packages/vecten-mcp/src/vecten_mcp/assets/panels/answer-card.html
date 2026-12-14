@@ -758,7 +758,18 @@ function groupDigits(text) {
   // The request names the time dimension, and a column is it when it carries that name,
   // qualified or not. Only without a request does the card guess from the values, and a guess
   // is never certain enough to stack a metric that may not be summed across time.
+  // How the time axis reads its dates. A grain the server or request names is used as given;
+  // without one, two or more periods that all start a month read as months. That changes only
+  // the labels: the subtitle claims no grain and no period is called partial.
   function timeAxis(body, columns, rows, measures) {
+    const time = servedTimeAxis(body, columns, rows, measures);
+    if (time.grain || time.index === undefined) return { ...time, labels: time.grain };
+    const times = timesOf(rows, time.index);
+    const months = times.length > 1 && times.every((value) => typeof value === "string" && MONTH_START.test(value));
+    return { ...time, labels: months ? "month" : null };
+  }
+
+  function servedTimeAxis(body, columns, rows, measures) {
     const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
     const served = body.time;
     const partial = new Set(served && Array.isArray(served.partial_periods) ? served.partial_periods.map(display) : []);
@@ -793,7 +804,7 @@ function groupDigits(text) {
     const timeIndex = time.index;
     const xIndex = timeIndex !== undefined ? timeIndex : dimensions[0];
     const series = dimensions.filter((index) => index !== xIndex);
-    return { measureIndex, dimensions, timeIndex, timeCertain: time.certain, grain: time.grain, partial: time.partial, xIndex, series };
+    return { measureIndex, dimensions, timeIndex, timeCertain: time.certain, grain: time.labels, partial: time.partial, xIndex, series };
   }
 
   // A stack adds up the series at each x, so it is drawn only where the server says the metric
@@ -929,8 +940,8 @@ function groupDigits(text) {
     if (time.index === undefined) return null;
     const times = timesOf(rows, time.index);
     if (!times.length) return null;
-    const first = axisText(times[0], time.grain);
-    const last = axisText(times[times.length - 1], time.grain);
+    const first = axisText(times[0], time.labels);
+    const last = axisText(times[times.length - 1], time.labels);
     const span = times.length > 1 ? `${first} – ${last}` : first;
     const grain = time.grain ? ` · ${time.grain} grain` : "";
     return el("p", { id: "chart-subtitle", class: "muted" }, `${columnHeading(body, columns[time.index])}: ${span}${grain}`);

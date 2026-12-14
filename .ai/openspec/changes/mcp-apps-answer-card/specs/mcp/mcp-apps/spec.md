@@ -197,12 +197,19 @@ otherwise, and as the heading's title), whether the result was cut from `limit_r
 `row_limit`, and a refusal's explanation from `message`. It SHALL name the periods in
 `time.partial_periods` with `time.as_of` and mark their rows. It SHALL fall back to its own
 reading only for an answer without these keys, and it SHALL group a printed figure's digits
-without changing any digit.
+without changing any digit. Without a grain from `time` or the request, the card MAY label two
+or more served periods that all start a month as months; that reading SHALL change only the
+labels, never claim a grain or call a period partial.
 
 #### Scenario: Partial month
 
 - **WHEN** the answer's `time.partial_periods` holds `2026-12-01` at month grain with `as_of` `2026-12-12T09:30:00+00:00`
 - **THEN** the card says Dec 2026 is not over yet as of 2026-12-12 09:30 UTC and marks its rows
+
+#### Scenario: Month starts without a grain
+
+- **WHEN** an answer grouped by `order_month` without a grain serves `2026-10-01`, `2026-11-01` and `2026-12-01`
+- **THEN** the chart's axis and subtitle read Oct 2026 to Dec 2026, the subtitle names no grain, no period is called partial, and the table shows the dates as served
 
 #### Scenario: Labelled metric
 

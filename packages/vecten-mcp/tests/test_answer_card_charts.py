@@ -217,7 +217,8 @@ def test_a_line_orders_its_axis_by_time_whatever_the_row_order(host):
     answer = monthly()
     answer["rows"].reverse()
     card = deliver(host, answer)
-    assert ticks(card) == MONTHS
+    # Month starts read as months; the order is still time order.
+    assert ticks(card) == ["Oct 2026", "Nov 2026", "Dec 2026"]
 
 
 # --- 6. No more series than colours ----------------------------------------------------
