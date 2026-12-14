@@ -20,6 +20,7 @@ builtins = service_fixture.builtins
 card = helper("test_answer_card_query", "instructions_card_fixture")
 
 CURRENT_PROTOCOL = "2026-07-28"
+ALWAYS_LOAD = "anthropic/alwaysLoad"
 
 
 def initialize_instructions(builtins) -> str:
@@ -77,3 +78,10 @@ def test_query_metrics_says_which_questions_it_answers(builtins):
     description = tools["query_metrics"]["description"]
     assert "organisation's metrics" in description
     assert "governed" in description
+
+
+def test_the_answering_tools_ask_to_load_up_front_and_no_other_tool_does(builtins):
+    tools = card.legacy_tools(builtins)
+    loaded = {name for name, tool in tools.items() if (tool.get("_meta") or {}).get(ALWAYS_LOAD)}
+    assert loaded == {"search", "describe", "query_metrics"}
+    assert tools["query_metrics"]["_meta"][ALWAYS_LOAD] is True

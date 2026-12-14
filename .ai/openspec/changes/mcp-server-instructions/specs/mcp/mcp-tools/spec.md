@@ -24,9 +24,16 @@ tool nor reprints its table, but says what the answer shows and points to the ca
 
 `query_metrics`'s description SHALL name the questions it answers, questions about the
 organisation's metrics such as revenue or orders by period or segment, so an agent that loads
-tools on demand finds it by the question.
+tools on demand finds it by the question. `search`, `describe` and `query_metrics` SHALL carry
+`_meta["anthropic/alwaysLoad"]: true`, so a client that honours it loads them at the start of a
+session instead of on demand; no other tool SHALL carry it.
 
 #### Scenario: Tool listed
 
 - **WHEN** a client lists tools
 - **THEN** `query_metrics`'s description says it answers questions about the organisation's metrics from the governed definitions
+
+#### Scenario: Answering tools load up front
+
+- **WHEN** a client lists tools
+- **THEN** `search`, `describe` and `query_metrics` carry `_meta["anthropic/alwaysLoad"]: true` and no other tool does

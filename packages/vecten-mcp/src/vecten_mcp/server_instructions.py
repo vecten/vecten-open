@@ -12,3 +12,8 @@ refuses the question or the person asks for that source; say which source you us
 chart, the table, the definitions and the receipt. Do not redraw its chart with another tool \
 or reprint its table: say in a few sentences what the answer shows and point to the card.
 """
+
+# A client that loads tools on demand loads these at the start of a session, so the agent
+# can answer a metric question without first searching for the tools that answer it.
+ALWAYS_LOADED_TOOLS = frozenset({"search", "describe", "query_metrics"})
+ALWAYS_LOAD_META = {"anthropic/alwaysLoad": True}

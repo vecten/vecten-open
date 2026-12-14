@@ -6,6 +6,7 @@ Each task starts with a failing test.
 
 - [x] 1.1 Server instructions at `initialize`, the same for every client, with the answer card guidance conditional on the client showing it
 - [x] 1.2 `query_metrics` description names the questions it answers
+- [x] 1.3 `search`, `describe` and `query_metrics` ask clients to load them up front (`anthropic/alwaysLoad`)
 
 ## 2. Plugin per deployment
 

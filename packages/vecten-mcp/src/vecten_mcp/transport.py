@@ -39,7 +39,11 @@ from vecten_mcp.auth.service import Resolved, is_admin
 from vecten_mcp.extensions import tool_metadata
 from vecten_mcp.failures import describe_error, sign_in_reason, warehouse_reason
 from vecten_mcp.runtime import Runtime
-from vecten_mcp.server_instructions import SERVER_INSTRUCTIONS
+from vecten_mcp.server_instructions import (
+    ALWAYS_LOAD_META,
+    ALWAYS_LOADED_TOOLS,
+    SERVER_INSTRUCTIONS,
+)
 
 current_request: ContextVar[tuple[Runtime, Resolved] | None] = ContextVar(
     "vecten_request", default=None
@@ -93,6 +97,7 @@ class AuthorizedMCP(MCPServer):
                 title=metadata.title,
                 description=metadata.description,
                 annotations=metadata.annotations,
+                meta=dict(ALWAYS_LOAD_META) if name in ALWAYS_LOADED_TOOLS else None,
             )
         check_declared_panels(TOOL_PANELS)
         for resource in panel_resources():
