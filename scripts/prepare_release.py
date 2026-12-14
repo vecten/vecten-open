@@ -60,6 +60,7 @@ PUBLIC_DOCS = {
     "docs/extensions.md",
     "docs/extensions-private-git.md",
     "docs/feedback-loop.md",
+    "docs/mcp-apps.md",
     "docs/mcp-audit.md",
     "docs/mcp-identity.md",
     "docs/mcp-tools.md",
