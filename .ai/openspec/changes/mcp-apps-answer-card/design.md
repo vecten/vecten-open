@@ -59,6 +59,54 @@ repository Python-only. A TypeScript build (Vite, single-file output) is worth i
 cost only once there are three or more apps; that is a separate decision, as it adds a
 dependency.
 
+### Chart design rules
+
+The charts follow these rules. Each names its source; where the card departs from a source, the
+rule says why.
+
+- **Axis ticks are marks the card chooses, not data.** Value-axis ticks are round numbers
+  (1, 2 or 5 times a power of ten, about five of them, 0 whenever it is in range), drawn in an
+  axis group hidden from assistive technology. They are the one number the card writes itself;
+  every data value printed (bar labels, tooltips, the table) is a served value, digits grouped.
+  ([d3 ticks](https://github.com/d3/d3-array/blob/main/src/ticks.js), [Heckbert, "Nice Numbers"](https://www.ri.cmu.edu/publications/nice-numbers-for-graph-labels))
+- **Bars and stacks start at 0; lines start at 0 when that stays readable.** A line includes 0
+  when its values reach or cross 0, or spread over more than a sixth of their largest size
+  (Excel's auto-axis rule); otherwise the axis zooms to round bounds with a step of room below
+  the lowest value, and the note "Scale does not start at 0" stays. A 2% move around 50 000 gets
+  49k to 51k. IBCS CH 1.1 allows zooming only for indexed data; the card follows Few,
+  Datawrapper and ONS, which allow a cut line axis, because a line flattened against 0 hides
+  the movement finance readers ask about.
+  ([Datawrapper](https://www.datawrapper.de/academy/why-our-column-and-bar-charts-start-at-zero), [Few](https://perceptualedge.com/example14.php), [ONS](https://service-manual.ons.gov.uk/data-visualisation/guidance/axes-and-gridlines), [MS KB q101939](https://techshelps.github.io/MSDN/KB/Source/excel/q101939.htm))
+- **Gridlines are faint, one per tick; the zero line is stronger.** 1px solid, one faint step
+  off the panel (`--chart-grid`); the zero line and the crosshair stand at 3:1 or more. No
+  minor gridlines. ([Few, grid lines](https://www.perceptualedge.com/articles/dmreview/grid_lines.pdf), [ONS](https://service-manual.ons.gov.uk/data-visualisation/guidance/axes-and-gridlines))
+- **Ticks read 0 · 10k · 20k.** Once an axis reaches ten of a unit, ticks use a lowercase
+  k, m or bn (bn, not b, as finance writing spells billion); below that they are whole
+  numbers grouped like the table (8 000). The decimal mark is the point the served values use,
+  and the unit stays in the chart heading. Tick labels are right-aligned in a gutter with
+  tabular figures, not left-aligned inside the plot as the guidelines suggest: a gutter keeps
+  them off the lines and lines up their magnitudes.
+  ([IBCS UN 1.2, SI 5.2](https://www.ibcs.com/wp-content/uploads/2026/06/IBCS_v1-2_2024-05-16.pdf))
+- **Series are named at their line ends; a key is the fallback.** Two to four series with
+  names that fit uncut, on a card at least 560 px wide, are named at their line ends; names
+  that would collide are moved apart and tied to their line by a leader line. Five or six
+  series, a narrower card or a long name get a key above the plot, ordered as the line ends
+  sit (top first) or, for a stack, as the segments sit (top first). Key swatches mirror the
+  mark (a line or a block) and key text is set in text ink, so colour is never the only key.
+  ([IBCS UN 2.3, EX 2.4](https://www.ibcs.com/wp-content/uploads/2026/06/IBCS_v1-2_2024-05-16.pdf), [Datawrapper keys](https://www.datawrapper.de/blog/color-keys-for-data-visualizations))
+- **One tooltip lists every series at a period.** Pointer, tap or drag snaps a crosshair (a
+  band for bars and stacks) to the nearest period and lists each series' served value with its
+  name: lines highest first, as they sit; stacks top down; a bar its own value. The chart is
+  one tab stop: Left and Right step, Home and End jump, Escape hides; the tooltip is a polite
+  status region, built from text nodes, and kept inside the frame. Every value is also in the
+  table. ([WCAG 1.4.13](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html), [IBCS CO 5.3](https://www.ibcs.com/wp-content/uploads/2026/06/IBCS_v1-2_2024-05-16.pdf))
+- **Partial periods look partial.** A period in `time.partial_periods` gets a dashed line into
+  it with a hollow point, outlined bars and segments with a light fill, an asterisk on its axis
+  label explained under the chart, and "partial" in the tooltip.
+  ([IBCS UN 3.2](https://www.ibcs.com/wp-content/uploads/2026/06/IBCS_v1-2_2024-05-16.pdf), [SWD](https://www.storytellingwithdata.com/blog/how-to-represent-partial-data))
+- **No stack totals.** The card does not compute a total; the axis gives the scale and the
+  table the exact figures. ([Few, grid lines](https://www.perceptualedge.com/articles/dmreview/grid_lines.pdf))
+
 ### Rendering treats content as untrusted
 
 Questions, cell values, field descriptions and `ai_context` are rendered as text nodes only.
