@@ -137,7 +137,8 @@ def _load(osi_dir: Path, report: Report) -> list[Document]:
     return documents
 
 
-def _display_problems(data: dict) -> list[str]:
+def display_problems(data: dict) -> list[str]:
+    """What is wrong with the `label` and `unit` an extension holds, one message per key."""
     problems = []
     for key, longest in DISPLAY_LENGTHS.items():
         if key not in data:
@@ -155,7 +156,7 @@ def _display_problems(data: dict) -> list[str]:
 def _extension_problems(kind: str, data: dict) -> list[str]:
     problems = []
     if kind in {"metric", "field"}:
-        problems += _display_problems(data)
+        problems += display_problems(data)
     if kind == "field":
         return problems
     if kind == "metric":
