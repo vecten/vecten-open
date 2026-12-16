@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   answer does not cover whole, such as the running month. Refusals carry a plain-language
   `message` with a next step. `query_metrics` and `sql-exec` answers carry `row_limit` and
   `limit_reached`.
+- dbt projects set a field's label and unit on the mart column, as `meta.osi.label` and
+  `meta.osi.unit` in `schema.yml`; the generated `osi/datasets.json` carries them in the
+  field's Vecten extension.
 
 ### Fixed
 

@@ -14,6 +14,7 @@ from typing import Literal
 from vecten_shared.osi import OSI_VERSION
 from vecten_shared.osi.extensions import vecten_extension
 from vecten_shared.osi.issues import Issue
+from vecten_shared.osi.validate import display_problems
 
 MARTS_SCHEMA = "marts"
 TIME_SUFFIXES = ("_at", "_date")
@@ -215,7 +216,21 @@ def _field(
     synonyms = _synonyms(column, f"model {where} column {name}", issues)
     if synonyms:
         field["ai_context"] = {"synonyms": synonyms}
+    display = _display(column, f"model {where} column {name}", issues)
+    if display:
+        field["custom_extensions"] = [vecten_extension(display)]
     return field
+
+
+def _display(element: dict, where: str, issues: list[Issue]) -> dict:
+    """`meta.osi.label` and `meta.osi.unit`, checked as the Vecten extension checks them."""
+    osi = _meta(element).get("osi")
+    if not isinstance(osi, dict):
+        return {}
+    display = {key: osi[key] for key in ("label", "unit") if key in osi}
+    problems = display_problems(display)
+    issues.extend(Issue("invalid_display", f"{where}: meta.osi.{problem}") for problem in problems)
+    return {} if problems else display
 
 
 def dataset_database(config) -> str:

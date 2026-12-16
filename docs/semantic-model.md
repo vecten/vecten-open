@@ -42,7 +42,7 @@ by hand.
 ## Datasets are generated
 
 A dataset is a table or view the model can read, with its fields. When `osi/datasets.json` is
-generated from dbt, never edit it by hand: descriptions and synonyms have one home, dbt's
+generated from dbt, never edit it by hand: descriptions, synonyms and field labels and units have one home, dbt's
 `schema.yml`, and a re-run overwrites the edit. In platform projects CI also fails when the
 committed file differs from a fresh generation. The file comes from one of three places:
 
@@ -66,6 +66,7 @@ What the generator writes for each mart:
 | `source` | `database.schema.alias`; the database is the `database` key of the `[warehouse]` table in `vecten.toml`, or the literal name `warehouse` when the key is unset; set the key whenever the deployed warehouse database has another name, or the server's source check fails. The local build runs against a throwaway Postgres container or, for Snowflake projects, an emulation over DuckDB, so its database name never reaches the file |
 | field `description` | the column's description in `schema.yml` |
 | `ai_context.synonyms` | the column's or model's `meta.osi.synonyms` |
+| field `label` and `unit` in [the Vecten extension](#the-vecten-extension) | the column's `meta.osi.label` and `meta.osi.unit`, such as `meta: {osi: {label: Order value, unit: EUR}}`; a value the extension would reject fails the generation |
 | time dimension (`dimension.is_time: true`) | a name ending in `_at` or `_date`, or a date, time or timestamp type |
 | dimension | a primary-key column, a name ending in `_id`, or a non-numeric type |
 | fact (no `dimension` marker) | any other numeric column |
