@@ -15,6 +15,18 @@ in its MCP response metadata at `_meta["vecten/receipt"]`, including errors. Que
 and metric refusals also carry that receipt in their response body. See
 [audit storage and delivery limits](mcp-audit.md) for persistence and retention details.
 
+## What the server tells the agent
+
+When a client connects, the server sends instructions that the client gives its agent for the
+whole session, the same for every client. They say that Vecten holds the organisation's
+governed metric definitions, so questions about those metrics are answered with `search`,
+`describe` and `query_metrics`. Another connector, a file or ad hoc SQL is for when Vecten
+refuses the question or the person asks for that source. A question over time is asked with
+`time` and a grain, so the answer marks the periods it does not cover whole as partial. They
+also ask the agent to give each answer's receipt id. Where the client shows the [answer card](mcp-apps.md), the agent leaves the
+chart and table to the card instead of redrawing or reprinting them. Instructions guide the
+agent; they do not switch off other connectors.
+
 ## Discover definitions
 
 The loaded model is the server’s current validated set of dataset and metric definitions

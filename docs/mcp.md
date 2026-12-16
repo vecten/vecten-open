@@ -43,6 +43,17 @@ panel's job. The [tool reference](mcp-tools.md) has every argument and result;
 
 ## Connecting a client
 
+The simplest way is the deployment's plugin. `vecten mcp plugin --env prod` writes it into the
+project; commit and push it, and each person installs it once:
+
+- Claude Code: `/plugin marketplace add <the project repository>`, then
+  `/plugin install vecten-prod@<project>-vecten`
+- claude.ai and Claude Desktop (Chat): Customize, Plugins, add a marketplace with the project
+  repository's git URL (a private GitHub repository needs the Claude GitHub App), then install
+  `vecten-prod`
+
+The plugin connects to the MCP and adds an `ask` skill that tells the agent to answer the
+organisation's metric questions with Vecten. To connect by hand instead,
 `vecten mcp connection --env prod` prints the deployed URL and how to add it:
 
 - Claude Code: `claude mcp add --transport http vecten https://mcp.<domain>/mcp`

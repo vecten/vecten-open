@@ -32,6 +32,10 @@ for that signed-in session).
 | Claude Code (CLI, IDE extensions) | No. It gets the text answer, unchanged. |
 | The MCP Apps reference host (`basic-host`) | Yes, once its client declares the extension. |
 
+The deployment's plugin (`vecten mcp plugin`, see [the MCP](mcp.md#connecting-a-client))
+connects these clients in one step and tells their agent to leave the chart and table to the
+card.
+
 A client that does not render MCP Apps loses nothing: its text answer is byte for byte the one
 it gets with `mcp_apps` off.
 
