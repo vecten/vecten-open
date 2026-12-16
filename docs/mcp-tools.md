@@ -21,8 +21,9 @@ When a client connects, the server sends instructions that the client gives its 
 whole session, the same for every client. They say that Vecten holds the organisation's
 governed metric definitions, so questions about those metrics are answered with `search`,
 `describe` and `query_metrics`. Another connector, a file or ad hoc SQL is for when Vecten
-refuses the question or the person asks for that source. They also ask the agent to give each
-answer's receipt id. Where the client shows the [answer card](mcp-apps.md), the agent leaves the
+refuses the question or the person asks for that source. A question over time is asked with
+`time` and a grain, so the answer marks the periods it does not cover whole as partial. They
+also ask the agent to give each answer's receipt id. Where the client shows the [answer card](mcp-apps.md), the agent leaves the
 chart and table to the card instead of redrawing or reprinting them. Instructions guide the
 agent; they do not switch off other connectors.
 

@@ -69,6 +69,12 @@ def test_the_instructions_leave_the_chart_and_table_to_the_answer_card(builtins)
     assert "redraw" in text and "reprint" in text
 
 
+def test_the_instructions_ask_for_a_grain_on_a_question_over_time(builtins):
+    text = initialize_instructions(builtins)
+    assert "over time" in text and "`time`" in text and "grain" in text
+    assert "partial" in text
+
+
 def test_both_handshakes_carry_the_same_instructions(builtins):
     assert initialize_instructions(builtins) == discover_instructions(builtins)
 

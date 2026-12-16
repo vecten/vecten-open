@@ -6,14 +6,20 @@ The server SHALL return `instructions` in its `initialize` result, the same text
 client. They SHALL say that Vecten holds the organisation's governed metric definitions; that
 a question about the organisation's metrics is answered with `search`, `describe` and
 `query_metrics`, and not from another connector, a file or ad hoc SQL unless Vecten refuses it
-or the person asks for that source; that an answer's receipt id is given with it; and that
-when the client shows Vecten's answer card the agent neither redraws its chart with another
+or the person asks for that source; that a question over time is asked with `time` and a
+grain, so the answer marks the periods it does not cover whole; that an answer's receipt id is
+given with it; and that when the client shows Vecten's answer card the agent neither redraws its chart with another
 tool nor reprints its table, but says what the answer shows and points to the card.
 
 #### Scenario: Any client connects
 
 - **WHEN** a client sends `initialize`
 - **THEN** the result's `instructions` name `query_metrics` as the way to answer metric questions and ask for the receipt id
+
+#### Scenario: Question over time
+
+- **WHEN** a client reads the instructions
+- **THEN** they ask for `time` with a grain on any question over time
 
 #### Scenario: Client that shows the answer card
 
