@@ -342,3 +342,9 @@ def test_copied_figures_carry_no_grouping_separator(host):
     assert "1000.50" in copied["text"] and GROUPED not in copied["text"]
     assert "1000.50" in copied["html"] and GROUPED not in copied["html"]
     assert "<td" in copied["html"]
+
+
+def test_a_grain_the_request_names_counts_when_the_answer_carries_no_time(host):
+    card = deliver(host, presented(column_info=NO_GRAIN_INFO), with_request=True)
+    assert card.locator("#no-grain").count() == 0
+    assert "month grain" in card.locator("#chart-subtitle").inner_text()

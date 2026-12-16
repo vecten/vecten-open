@@ -797,16 +797,17 @@ function groupDigits(text) {
       if (index < 0 || !dimensions.includes(index)) return unknown;
       return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null, partial };
     }
+    const requested = state.request && state.request.time;
+    const named = requested && typeof requested.dimension === "string"
+      ? dimensions.filter((index) => columns[index] === requested.dimension || columns[index] === requested.dimension.split(".").pop())
+      : [];
+    const requestedGrain = (index) => (named.length === 1 && named[0] === index && typeof requested.grain === "string" ? requested.grain : null);
     // Grouped by its time dimension without a grain, the answer still says which column it is.
     const declared = dimensions.filter((index) => (((body.column_info || {})[columns[index]]) || {}).kind === "time_dimension");
-    if (declared.length === 1) return { index: declared[0], certain: true, grain: null, partial };
+    if (declared.length === 1) return { index: declared[0], certain: true, grain: requestedGrain(declared[0]), partial };
     if (state.request) {
-      const time = state.request.time;
-      if (!time || typeof time.dimension !== "string") return unknown;
-      const short = time.dimension.split(".").pop();
-      const matches = dimensions.filter((index) => columns[index] === time.dimension || columns[index] === short);
-      if (matches.length !== 1) return unknown;
-      return { index: matches[0], certain: true, grain: typeof time.grain === "string" ? time.grain : null, partial };
+      if (named.length !== 1) return unknown;
+      return { index: named[0], certain: true, grain: requestedGrain(named[0]), partial };
     }
     const guessed = dimensions.find((index) => {
       const dated = rows.filter((row) => present(row[index]));
