@@ -261,6 +261,61 @@ def connection(
     run_command(json_output, run)
 
 
+def plugin_steps(plugin: str, marketplace: str) -> list[str]:
+    return [
+        "commit and push .claude-plugin/ and plugins/",
+        f"Claude Code: `/plugin marketplace add <this repository>`, then "
+        f"`/plugin install {plugin}@{marketplace}`",
+        "claude.ai and Claude Desktop (Chat): Customize, Plugins, add a marketplace with this "
+        "repository's git URL (a private GitHub repository needs the Claude GitHub App), then "
+        f"install {plugin}",
+        "sign in through the browser when the client opens the login page; "
+        "your admin must have added you with `vecten user add`",
+    ]
+
+
+@mcp.command("plugin", help="Write the plugin that connects a client to an environment's MCP.")
+def plugin(
+    env: str = typer.Option("prod", "--env", help="The environment the plugin connects to."),
+    json_output: bool = JsonFlag,
+) -> None:
+    def run(ctx: CliContext) -> Result:
+        from vecten.mcp_plugin import write_plugin
+        from vecten.mcp_url import mcp_url
+        from vecten_shared.config import load_config
+        from vecten_shared.names import check_env_name
+
+        root = ctx.require_project()
+        if env != "local":
+            check_env_name(env)
+        config = load_config(root)
+        if env != "local" and config.deploy is None:
+            raise Failure(
+                ExitCode.REFUSED,
+                "the project has no deploy layer; run `vecten init --deploy` and deploy first",
+            )
+        if not config.has("mcp"):
+            raise Failure(ExitCode.REFUSED, "the project does not include the mcp component")
+        url = mcp_url(root, config, env) + "/mcp"
+        written = write_plugin(root, config.project.name, env, url)
+        steps = plugin_steps(written.plugin, written.marketplace)
+        state = "written" if written.changed else "unchanged"
+        lines = [f"plugins/{written.plugin} {state}: connects to {url}", *(f"  {s}" for s in steps)]
+        return Result(
+            data={
+                "env": env,
+                "url": url,
+                "plugin": written.plugin,
+                "marketplace": written.marketplace,
+                "changed": written.changed,
+                "steps": steps,
+            },
+            message="\n".join(lines),
+        )
+
+    run_command(json_output, run)
+
+
 @mcp.command("admin-link", help="Issue a one-time set-password link for a deployed MCP's admin.")
 def admin_link(
     env: str = typer.Option(..., "--env", help="The deployed environment."),

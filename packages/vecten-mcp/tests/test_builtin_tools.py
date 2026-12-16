@@ -37,6 +37,8 @@ USER_TOOLS = {
     "report_feedback",
     "verify_receipt",
 }
+# Registered for everyone, but listed only to clients that render answer panels.
+REGISTERED_USER_TOOLS = USER_TOOLS | {"answer_card_query"}
 ADMIN_TOOLS = {
     "list_gaps",
     "read_gap",
@@ -63,10 +65,10 @@ def config():
 
 def test_builtin_entry_points_and_group_named_admin_do_not_grant_admin():
     extensions = McpExtensions.from_config(config())
-    assert set(extensions.tools) == USER_TOOLS | ADMIN_TOOLS
-    assert set(extensions.tools_for({"default", "admin"})) == USER_TOOLS
-    assert set(extensions.tools_for(set())) == USER_TOOLS
-    assert set(extensions.tools_for({"default"}, admin=True)) == USER_TOOLS | ADMIN_TOOLS
+    assert set(extensions.tools) == REGISTERED_USER_TOOLS | ADMIN_TOOLS
+    assert set(extensions.tools_for({"default", "admin"})) == REGISTERED_USER_TOOLS
+    assert set(extensions.tools_for(set())) == REGISTERED_USER_TOOLS
+    assert set(extensions.tools_for({"default"}, admin=True)) == REGISTERED_USER_TOOLS | ADMIN_TOOLS
     assert {extensions.plugin_for(name) for name in extensions.tools} == {"vecten-mcp"}
 
 

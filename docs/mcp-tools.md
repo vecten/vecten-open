@@ -15,6 +15,18 @@ in its MCP response metadata at `_meta["vecten/receipt"]`, including errors. Que
 and metric refusals also carry that receipt in their response body. See
 [audit storage and delivery limits](mcp-audit.md) for persistence and retention details.
 
+## What the server tells the agent
+
+When a client connects, the server sends instructions that the client gives its agent for the
+whole session, the same for every client. They say that Vecten holds the organisation's
+governed metric definitions, so questions about those metrics are answered with `search`,
+`describe` and `query_metrics`. Another connector, a file or ad hoc SQL is for when Vecten
+refuses the question or the person asks for that source. A question over time is asked with
+`time` and a grain, so the answer marks the periods it does not cover whole as partial. They
+also ask the agent to give each answer's receipt id. Where the client shows the [answer card](mcp-apps.md), the agent leaves the
+chart and table to the card instead of redrawing or reprinting them. Instructions guide the
+agent; they do not switch off other connectors.
+
 ## Discover definitions
 
 The loaded model is the server’s current validated set of dataset and metric definitions
@@ -84,10 +96,13 @@ Both query tools use these settings. A signed-in human admin can change them wit
 | --- | --- | --- |
 | `row_cap` | 1,000 | 1–10,000 |
 | `statement_timeout_seconds` | 30 | 1–3,600 |
+| `mcp_apps` | off | on, off |
 
 The executor prefixes SQL with `/* vecten <receipt id> */` and also sets Snowflake's query tag.
 Results contain rows, columns, the executed bound SQL, its parameterized template, parsed
-references and receipt. The audit records the SQL hash, tables, columns, row count and model
+references and receipt, plus `row_limit`, the most rows the statement could return once the
+row cap clamped its `LIMIT`, and `limit_reached`, true when that many came back: the result
+may continue past its last row. The audit records the SQL hash, tables, columns, row count and model
 revision. Timeout failures retain their receipt and use audit error class `timeout`; driver
 error messages are not returned. Cancellation waits for the bounded worker to finish so its
 query evidence is recorded before the invocation's audit is finalized.
@@ -122,6 +137,23 @@ stored. Set it using the same settings API with `{"key":"redact","value":true}`.
 problem with a status and evidence, distinct from an individual report: reports and the audit's
 implicit signals fold into gaps, and the reporter hears the outcome on their next session. The
 [feedback loop](feedback-loop.md) page says which activity creates a gap and how one is resolved.
+
+## Re-query from an answer panel
+
+`answer_card_query` is the tool an answer panel calls when a person changes an answer's
+grouping, grain or filter. It takes the `query_metrics` arguments plus `parent_receipt`, the
+receipt of the answer being changed, and runs exactly as `query_metrics` does, with a new
+receipt. It refuses with `invalid_parent_receipt`, before any warehouse connection, unless
+`parent_receipt` is an answer (`query_metrics` or `answer_card_query`) of the caller's own that
+the audit still keeps; admins get no exemption. It is listed, as app-only
+(`_meta.ui.visibility: ["app"]`), only while the `mcp_apps` setting is on and only to an app
+client: one whose request declares the `io.modelcontextprotocol/ui` extension, or, for a client
+on the older handshake, whose signed-in session declared it at `initialize`. Any other call is
+refused with a message that answer panels are not available to the client.
+
+While `mcp_apps` is on, both query tools also link to the answer card
+(`_meta.ui.resourceUri`) and, for an app client, return their answer as `structuredContent`
+too; their text content does not change. [Answer panels](mcp-apps.md) describes the card.
 
 ## Verify a receipt
 

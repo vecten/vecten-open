@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from contextvars import ContextVar
 from urllib.parse import urlparse
 
@@ -9,19 +10,46 @@ from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.server.mcpserver.exceptions import (
+    ResourceNotFoundError,
+    ToolError,
+    UnexpectedToolError,
+)
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ClientCapabilities, TextContent
 
 from vecten_mcp import __version__
+from vecten_mcp.answer_panels import (
+    APP_ONLY_TOOLS,
+    STRUCTURED_TOOLS,
+    TOOL_PANELS,
+    apps_enabled,
+    check_declared_panels,
+    declares_ui,
+    initialize_declares_ui,
+    panel_resources,
+    remember_declaration,
+    session_declared_ui,
+    visible_panels,
+    with_panel,
+    with_structured_body,
+)
 from vecten_mcp.audit_call import AuditCall, current_audit
 from vecten_mcp.auth.service import Resolved, is_admin
 from vecten_mcp.extensions import tool_metadata
 from vecten_mcp.failures import describe_error, sign_in_reason, warehouse_reason
 from vecten_mcp.runtime import Runtime
+from vecten_mcp.server_instructions import (
+    ALWAYS_LOAD_META,
+    ALWAYS_LOADED_TOOLS,
+    SERVER_INSTRUCTIONS,
+)
 
 current_request: ContextVar[tuple[Runtime, Resolved] | None] = ContextVar(
     "vecten_request", default=None
+)
+listing_capabilities: ContextVar[ClientCapabilities | None] = ContextVar(
+    "vecten_listing_capabilities", default=None
 )
 logger = logging.getLogger(__name__)
 
@@ -50,6 +78,8 @@ class AuthorizedMCP(MCPServer):
         self.runtime = runtime
         super().__init__(
             "Vecten",
+            instructions=SERVER_INSTRUCTIONS,
+            middleware=[self.remember_initialize],
             version=__version__,
             token_verifier=Verifier(runtime),
             auth=AuthSettings(
@@ -67,7 +97,11 @@ class AuthorizedMCP(MCPServer):
                 title=metadata.title,
                 description=metadata.description,
                 annotations=metadata.annotations,
+                meta=dict(ALWAYS_LOAD_META) if name in ALWAYS_LOADED_TOOLS else None,
             )
+        check_declared_panels(TOOL_PANELS)
+        for resource in panel_resources():
+            self.add_resource(resource)
 
     def resolved(self):
         access = get_access_token()
@@ -75,11 +109,13 @@ class AuthorizedMCP(MCPServer):
             raise ValueError("authentication required")
         return self.runtime.oauth.resolve(access.token)
 
-    def allowed_tools(self, resolved):
+    def allowed_tools(self, resolved, *, app_client=False):
         allowed = self.runtime.extensions.tools_for(
             resolved.groups,
             admin=is_admin(resolved),
         )
+        if not app_client:
+            allowed = {name: h for name, h in allowed.items() if name not in APP_ONLY_TOOLS}
         apps = getattr(self.runtime, "apps", None)
         if apps is not None and apps.scope(resolved.principal["id"]) is not None:
             from vecten_mcp.tools import APP_HANDLERS
@@ -91,12 +127,73 @@ class AuthorizedMCP(MCPServer):
             }
         return allowed
 
+    async def _handle_list_tools(self, ctx, params):
+        # The SDK drops the request context before list_tools; which tools are listed
+        # depends on the capabilities this request declares (mcp>=2.3,<2.4).
+        token = listing_capabilities.set(ctx.session.client_capabilities)
+        try:
+            return await super()._handle_list_tools(ctx, params)
+        finally:
+            listing_capabilities.reset(token)
+
+    async def remember_initialize(self, ctx, call_next):
+        # The server is stateless, so a client on the older handshake declares its
+        # capabilities once, here, and never again; its session keeps the declaration.
+        if ctx.method == "initialize":
+            access = get_access_token()
+            if access is not None:
+                resolved = self.runtime.oauth.resolve(access.token)
+                declared = initialize_declares_ui(ctx.params)
+                await asyncio.to_thread(
+                    remember_declaration, self.runtime.state, resolved, declared, time.time()
+                )
+        return await call_next(ctx)
+
+    async def app_client(self, capabilities):
+        if not await asyncio.to_thread(apps_enabled, self.runtime.state):
+            return False
+        if declares_ui(capabilities):
+            return True
+        resolved = self.resolved()
+        return await asyncio.to_thread(
+            session_declared_ui, self.runtime.state, resolved, time.time()
+        )
+
     async def list_tools(self):
         resolved = self.resolved()
-        allowed = self.allowed_tools(resolved)
-        return [tool for tool in await super().list_tools() if tool.name in allowed]
+        apps_on = await asyncio.to_thread(apps_enabled, self.runtime.state)
+        app_client = await self.app_client(listing_capabilities.get())
+        allowed = self.allowed_tools(resolved, app_client=app_client)
+        tools = [tool for tool in await super().list_tools() if tool.name in allowed]
+        if apps_on:
+            return [with_panel(tool) for tool in tools]
+        return tools
+
+    async def panels_for_caller(self):
+        if not await asyncio.to_thread(apps_enabled, self.runtime.state):
+            return frozenset()
+        return visible_panels(self.allowed_tools(self.resolved()))
+
+    async def list_resources(self):
+        visible = await self.panels_for_caller()
+        return [r for r in await super().list_resources() if str(r.uri) in visible]
+
+    async def read_resource(self, uri, context=None):
+        # A panel the caller may not see reads exactly like one that does not exist.
+        if str(uri) not in await self.panels_for_caller():
+            raise ResourceNotFoundError(f"Unknown resource: {uri}")
+        return await super().read_resource(uri, context)
 
     async def call_tool(self, name, arguments, context=None):
+        capabilities = context.client_capabilities if context is not None else None
+        app_client = await self.app_client(capabilities)
+        result = await self.answer(name, arguments, context, app_client=app_client)
+        if name in STRUCTURED_TOOLS | APP_ONLY_TOOLS and app_client:
+            if isinstance(result, CallToolResult):
+                return with_structured_body(result)
+        return result
+
+    async def answer(self, name, arguments, context, *, app_client):
         resolved = self.resolved()
         call = AuditCall(self.runtime, resolved, name, arguments) if self.runtime.audit else None
         token = current_request.set((self.runtime, resolved))
@@ -105,18 +202,21 @@ class AuthorizedMCP(MCPServer):
         try:
             if call:
                 call.prepare(await asyncio.to_thread(call.policy, self.runtime))
-            if name not in self.allowed_tools(resolved):
+            if name not in self.allowed_tools(resolved, app_client=app_client):
                 if call:
                     call.refuse("tool_not_available")
+                panel_only = name in APP_ONLY_TOOLS and name in self.allowed_tools(
+                    resolved, app_client=True
+                )
+                text = (
+                    f"{name} is for answer panels, and answer panels are not available to this "
+                    "client: it has not declared MCP Apps support, or mcp_apps is off."
+                    if panel_only
+                    else "Tool not available for your groups. "
+                    "Use vecten user and vecten grant for administration."
+                )
                 result = CallToolResult(
-                    content=[
-                        TextContent(
-                            type="text",
-                            text="Tool not available for your groups. "
-                            "Use vecten user and vecten grant for administration.",
-                        )
-                    ],
-                    is_error=True,
+                    content=[TextContent(type="text", text=text)], is_error=True
                 )
             else:
                 result = await super().call_tool(name, arguments, context)

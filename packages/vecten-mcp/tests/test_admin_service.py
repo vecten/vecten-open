@@ -116,6 +116,7 @@ def test_settings_list_every_key_with_its_default(builtins):
         "row_cap": 500,
         "statement_timeout_seconds": 30,
         "reconcile_drift": "revoke",
+        "mcp_apps": False,
     }
     assert set(SETTINGS) == set(values)
     assert all(
@@ -134,6 +135,8 @@ def test_settings_list_every_key_with_its_default(builtins):
         ("session_idle_seconds", 29),
         ("reconcile_drift", "ignore"),
         ("reconcile_drift", 1),
+        ("mcp_apps", "yes"),
+        ("mcp_apps", 1),
         ("unknown", 1),
     ],
 )
@@ -385,3 +388,23 @@ def test_a_session_revoked_while_its_request_waits_is_refused(builtins, monkeypa
     assert called == []
     current = builtins.runtime.state.principal(caller.principal["id"])
     assert current["admin"] and current["enabled"]
+
+
+def test_mcp_apps_is_off_until_an_admin_turns_it_on_and_the_change_is_audited(builtins):
+    caller = admin_caller(builtins)
+    service = builtins.runtime.admin_service
+    assert service.call(caller, "settings", {}, surface="api", write=False)["mcp_apps"] is False
+    service.call(
+        caller, "settings/set", {"key": "mcp_apps", "value": True}, surface="api", write=True
+    )
+    assert events(builtins)[-1][0::2] == ("settings/set", "allowed")
+    assert service.call(caller, "settings", {}, surface="api", write=False)["mcp_apps"] is True
+
+
+def test_a_refused_setting_names_the_key_and_the_value(builtins):
+    caller = admin_caller(builtins)
+    with pytest.raises(ValueError, match=r"mcp_apps.*'yes'"):
+        builtins.runtime.admin_service.call(
+            caller, "settings/set", {"key": "mcp_apps", "value": "yes"}, surface="api", write=True
+        )
+    assert builtins.runtime.state.get("settings", "mcp_apps") is None

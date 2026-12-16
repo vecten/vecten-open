@@ -52,6 +52,7 @@ packages = ["src/vecten_mcp"]
 "search" = "vecten_mcp.tools:search_tool"
 "sql-exec" = "vecten_mcp.tools:sql_exec_tool"
 "query_metrics" = "vecten_mcp.tools:query_metrics_tool"
+"answer_card_query" = "vecten_mcp.tools:answer_card_query_tool"
 "report_feedback" = "vecten_mcp.tools:report_feedback_tool"
 "verify_receipt" = "vecten_mcp.tools:verify_receipt_tool"
 "list_gaps" = "vecten_mcp.tools:list_gaps_tool"

@@ -1,6 +1,7 @@
 """Built-in descriptors loaded through the same entry points as project tools."""
 
 import asyncio
+import datetime
 from typing import Annotated
 
 from mcp.types import CallToolResult, TextContent
@@ -12,6 +13,7 @@ from vecten_mcp.auth.limits import RateLimit
 from vecten_mcp.failures import ModelNotReady
 from vecten_mcp.tool_service import FeedbackCategory, RaisedBy
 from vecten_mcp.transport import current_request
+from vecten_shared.osi.periods import partial_periods
 from vecten_shared.osi.sql_policy import read_statement
 
 
@@ -130,7 +132,9 @@ async def query_metrics(
     limit: int | None = None,
     question: str = "",
 ):
-    """Compile metrics over one dataset, or return a structured refusal and SQL starting point."""
+    """Answer a question about the organisation's metrics, such as revenue or orders by period
+    or segment, from the governed definitions: compile metrics over one dataset, or return a
+    structured refusal and an SQL starting point."""
     query = {"metrics": metrics}
     query.update(
         {
@@ -170,12 +174,79 @@ async def query_metrics(
         result = runtime.queries.execute(
             caller, compiled["sql"], compiled["parameters"], call.receipt
         )
-        return {**compiled, **result}
+        answer = {**compiled, **result}
+        if "time" in compiled:
+            answer["time"] = answer_time(
+                compiled["time"], result, time or {}, result["receipt"]["issued_at"]
+            )
+        return answer
 
     return await offload(run)
 
 
+def answer_time(compiled_time, result, requested, issued_at):
+    """The compiled answer's `time` with the instant it is as of, the receipt's issue time,
+    and the periods in its rows that it does not cover whole."""
+    column = compiled_time["column"]
+    if column not in result["columns"]:
+        raise ValueError(f"the time column {column} is not among the result's columns")
+    index = result["columns"].index(column)
+    values = [row[index] for row in result["rows"]]
+    if not all(value is None or isinstance(value, str) for value in values):
+        raise ValueError(f"the time column {column} holds a value that is not an ISO instant")
+    # Whole seconds keep the instant readable; rounding down can only mark more periods partial.
+    as_of = datetime.datetime.fromtimestamp(issued_at, datetime.UTC).replace(microsecond=0)
+    return {
+        **compiled_time,
+        "as_of": as_of.isoformat(),
+        "partial_periods": partial_periods(
+            values,
+            compiled_time["grain"],
+            as_of=as_of,
+            start=requested.get("start"),
+            end=requested.get("end"),
+        ),
+    }
+
+
 query_metrics_tool = {"handler": query_metrics, "groups": ["*"]}
+
+
+async def answer_card_query(
+    parent_receipt: str,
+    metrics: list[str],
+    dimensions: list[str] | None = None,
+    time: dict | None = None,
+    filters: list[dict] | None = None,
+    order_by: Annotated[
+        list[dict] | None,
+        Field(description='Each item is {"field": <metric or dimension>, "dir": "asc" or "desc"}'),
+    ] = None,
+    limit: int | None = None,
+    question: str = "",
+):
+    """Re-query an answer from its panel: a query_metrics request and the answer's receipt."""
+
+    def parent_problem():
+        runtime, caller, call = request()
+        parent = runtime.tool_service.owned_answer(caller, parent_receipt)
+        if parent is None:
+            return rejected(
+                "parent_receipt does not name an answer you received that the audit still keeps "
+                "(invalid_parent_receipt).",
+                "invalid_parent_receipt",
+            )
+        # The answer and every change made from its panel read as one request in the audit.
+        call.row["request_chain_id"] = parent.get("request_chain_id") or parent_receipt
+        return None
+
+    refused = await offload(parent_problem)
+    if refused is not None:
+        return refused
+    return await query_metrics(metrics, dimensions, time, filters, order_by, limit, question)
+
+
+answer_card_query_tool = {"handler": answer_card_query, "groups": ["*"]}
 # The only tools an app principal may call, by name and by handler, so that no tool another
 # package registers is reached by an app: each of these reads through the app's scope.
 APP_HANDLERS = {

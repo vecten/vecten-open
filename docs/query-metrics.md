@@ -122,6 +122,28 @@ A compiled answer has `resolution: "compiled"` and:
 | `operations` | Per metric, its [additivity](GLOSSARY.md) and `rows_may`, below. |
 | `further_aggregation` | A reminder to call `query_metrics` again at a coarser grain or with fewer dimensions rather than combine rows. |
 | `receipt` | The [receipt](GLOSSARY.md): `id`, `model` (the loaded model's commit), `sql_sha256` and `issued_at`. |
+| `row_limit`, `limit_reached` | The most rows the statement could return (the request's `limit` or the row cap, whichever is smaller), and whether that many came back. When `limit_reached` is `true` the result may continue past its last row; ask with a narrower filter or a coarser grain. |
+| `column_info` | Per output column: `kind` (`metric`, `dimension` or `time_dimension`), and `label` and `unit` when the model declares them in the [Vecten extension](semantic-model.md#the-vecten-extension). Nothing is derived from a name; without a `label`, show the column name. |
+| `time` | Only with a `time.grain`: `column`, the output column holding the period; `grain`; `as_of`, the receipt's issue time in UTC to the second; and `partial_periods`, below. |
+
+```json
+"column_info": {
+  "country": {"kind": "dimension"},
+  "order_date": {"kind": "time_dimension", "label": "Order date"},
+  "net_revenue": {"kind": "metric", "label": "Net revenue", "unit": "EUR"}
+},
+"time": {"column": "order_date", "grain": "month", "as_of": "2026-12-12T09:30:00+00:00",
+         "partial_periods": ["2026-12-01T00:00:00"]},
+"row_limit": 500,
+"limit_reached": false
+```
+
+`partial_periods` lists, once each, in time order and written exactly as in the rows, the
+periods the answer does not cover whole: those ending after `as_of` (the running month), after
+the request's `end`, or starting before its `start`. An empty list means every period is
+whole. A period that ended before `as_of` but whose data is still loading is not detected. A
+timestamp without an offset is read as UTC, so on a warehouse session in another time zone
+that returns zoneless timestamps the boundary can shift by that offset.
 
 `rows_may` says what an agent or dashboard may safely do with the returned rows:
 
@@ -159,14 +181,17 @@ Vecten extension, and the metric names the dimension it must not be summed over;
 ## Refusals
 
 A request the compiler cannot answer exactly returns `resolution: "refused"` with `reason`,
-`context`, `skeleton` and a receipt whose `sql_sha256` is `null`. The tool never returns a
+`context`, `message`, `skeleton` and a receipt whose `sql_sha256` is `null`. `message` is the
+refusal in plain language, with the context's names written in and a sentence starting
+"Next step:" taken from the table's last column; show it to a person as it is, and branch on
+`reason` in code. The tool never returns a
 partial or approximate answer.
 
 | `reason` | When | `context` | Next step |
 | --- | --- | --- | --- |
 | `join_required` | A metric, dimension or filter lives on another dataset, metrics span datasets, or a metric references a metric on another dataset. | `datasets`, and the `relationship` with its columns when the model has one. | Finish the `skeleton`, which joins both sources on the relationship, and run it with `sql-exec`. |
-| `unknown_metric` | No metric has that name. | `metric`, `suggestions`: up to five visible metric and field names nearest to it, matched on names and on their synonyms, so `turnover` can suggest `total_revenue`. | Retry with a suggestion, or `search`. |
-| `unknown_field` | A field does not exist on the home dataset, a fact is used as a dimension, `order_by` names a column that is not in the output, or the time dimension cannot be defaulted. | `field`, and `candidates` for the time dimension. | Correct the request; `describe` lists the fields. |
+| `unknown_metric` | No metric has that name. | `metric`, `suggestions`: up to five visible metric names nearest to it, matched on metric names and their synonyms, so `turnover` can suggest `total_revenue`; fields are never suggested, and a name nothing resembles closely gets an empty list. | Retry with a suggestion, or `search`. |
+| `unknown_field` | A field does not exist on the home dataset, a fact is used as a dimension, `order_by` names a column that is not in the output, or the time dimension cannot be defaulted. | `field`, and `candidates` for the time dimension. For an `order_by` naming a field or metric that exists but is not in the output, also `selected: false` and `output`, the request's output columns. | Correct the request; `describe` lists the fields. For a sort on a field that is not selected, add it as a dimension or drop the sort. |
 | `ambiguous_dataset` | An unqualified field is not on the home dataset but exists on several others. | `field`, `home`, `candidates`. | Qualify the field to pick one; that leads to `join_required`. |
 | `dialect_missing` | A definition has no expression for this warehouse's dialect. Model validation normally rejects such a model before it loads. | `definition`, `dialect`. | Report it; the model needs an `ANSI_SQL` or warehouse expression. |
 | `rollup_not_allowed` | A semi-additive metric at a coarser grain without a rule, or with no grain; a metric using a window function. | The metric and the dimension with the accepted `rules`, or the `construct` (`window`) the compiler does not run. | Ask at the dataset's grain, have the metric name a rule, or write the SQL with `sql-exec`. |

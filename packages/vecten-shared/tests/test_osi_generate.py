@@ -393,3 +393,30 @@ def test_uppercase_key_uses_lowercase_semantic_name_and_physical_expression():
     field = next(f for f in dataset["fields"] if f["name"] == "deal_id")
     assert dataset["primary_key"] == ["deal_id"]
     assert field["expression"]["dialects"][0]["expression"] == "DEAL_ID"
+
+
+def test_column_label_and_unit_become_the_fields_vecten_extension():
+    manifest, catalog = _artifacts()
+    node = next(n for n in manifest["nodes"].values() if n.get("alias") == "sales_pipeline")
+    node["columns"]["amount"]["meta"] = {"osi": {"label": "Deal value", "unit": "EUR"}}
+    node["columns"]["country"]["meta"] = {"osi": {"label": "Country"}}
+    doc = generate_datasets(manifest, catalog, database="warehouse", model_name="acme")
+    sp = next(d for d in doc["semantic_model"][0]["datasets"] if d["name"] == "sales_pipeline")
+    fields = {f["name"]: f for f in sp["fields"]}
+    assert read_vecten_extension(fields["amount"]) == {"label": "Deal value", "unit": "EUR"}
+    assert read_vecten_extension(fields["country"]) == {"label": "Country"}
+    assert "custom_extensions" not in fields["deal_id"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("label", ["Country"]), ("label", ""), ("unit", "E\nUR"), ("unit", "x" * 33)],
+)
+def test_generate_refuses_a_column_label_or_unit_the_extension_would_reject(key, value):
+    manifest, catalog = _artifacts()
+    node = next(n for n in manifest["nodes"].values() if n.get("alias") == "sales_pipeline")
+    node["columns"]["country"]["meta"] = {"osi": {key: value}}
+    with pytest.raises(GeneratorError) as exc:
+        generate_datasets(manifest, catalog, database="warehouse", model_name="acme")
+    message = exc.value.issues[0].message
+    assert "sales_pipeline" in message and "country" in message and key in message

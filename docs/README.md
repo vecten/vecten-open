@@ -33,7 +33,7 @@ are for running, building on and looking things up.
 
 ## Reference
 
-- [MCP tool reference](mcp-tools.md), [MCP identity and access](mcp-identity.md), [MCP audit records](mcp-audit.md).
+- [MCP tool reference](mcp-tools.md), [MCP identity and access](mcp-identity.md), [MCP audit records](mcp-audit.md), [answer panels (MCP Apps)](mcp-apps.md).
 - [Exit codes](exit-codes.md) and the [glossary](GLOSSARY.md).
 - The requirements the software is built to are published with it under `.ai/openspec/specs/`,
   one folder per capability (`cli/`, `platform/`, `mcp/`, `shared/`); each `spec.md` holds

@@ -15,6 +15,8 @@ from vecten_mcp.auth.service import is_admin
 from vecten_mcp.queries import query_setting
 from vecten_shared.osi.sql_policy import read_statement
 
+ANSWER_TOOLS = frozenset({"query_metrics", "answer_card_query"})
+
 FeedbackCategory = Literal[
     "wrong value",
     "missing metric",
@@ -186,15 +188,37 @@ class ToolService:
             self.state.put("gaps", gap_id, row, conn=conn)
         return self.gap_view(gap_id, row)
 
+    def retained(self, at):
+        days = (self.state.get("settings", "audit_retention_days") or {}).get(
+            "value", DEFAULT_AUDIT_RETENTION_DAYS
+        )
+        return at > self.clock() - days * 86400
+
+    def owned_answer(self, caller, identifier):
+        """The audit row of an answer the caller received, while retention keeps it, else None.
+
+        No admin exemption: an answer panel re-queries only its own person's answers.
+        """
+        try:
+            receipt_time(identifier)
+        except ValueError:
+            return None
+        row = self.runtime.audit.find(identifier)
+        if (
+            row is None
+            or row.get("principal_id") != caller.principal["id"]
+            or row.get("tool") not in ANSWER_TOOLS
+            or not self.retained(row["at"])
+        ):
+            return None
+        return row
+
     def verify(self, caller, identifier):
         issued = receipt_time(identifier)
         row = self.runtime.audit.find(identifier)
         if row and row.get("principal_id") != caller.principal["id"] and not is_admin(caller):
             return {"status": "not_found"}
-        days = (self.state.get("settings", "audit_retention_days") or {}).get(
-            "value", DEFAULT_AUDIT_RETENTION_DAYS
-        )
-        if (row["at"] if row else issued) <= self.clock() - days * 86400:
+        if not self.retained(row["at"] if row else issued):
             return {"status": "expired"}
         if row is None:
             return {"status": "not_found"}

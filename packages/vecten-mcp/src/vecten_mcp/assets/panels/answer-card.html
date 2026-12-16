@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vecten answer</title>
+<style>
+  /* The panel and its text follow the host's style variables where it sends them. */
+  :root {
+    --panel: var(--color-background-primary, #ffffff); --ink: var(--color-text-primary, #1f1f1f);
+    --muted: var(--color-text-secondary, #5e5e5e);
+    --soft: color-mix(in srgb, var(--ink) 6%, var(--panel)); --zebra: color-mix(in srgb, var(--ink) 4%, var(--panel));
+    --line: #e3e3e3; --line-strong: #858585; --accent: #f9aa0b;
+    --warn-bg: #fff4dc; --warn-ink: #6b4a00; --bad-bg: #fde8e8; --bad-ink: #8a1c1c;
+    --info-bg: #eef3f8; --info-ink: #1d3b5c; --info-edge: #5b84ad;
+    --series-0: #00507d; --series-1: #7f5700; --series-2: #008e68; --series-3: #d96e1a;
+    --series-4: #c2739f; --series-5: #4d4d4d;
+    /* Gridlines sit one faint step off the panel; the zero line and crosshair stand at 3:1. */
+    --chart-grid: color-mix(in srgb, var(--ink) 10%, var(--panel)); --chart-zero: color-mix(in srgb, var(--ink) 62%, var(--panel));
+    --chart-crosshair: color-mix(in srgb, var(--ink) 52%, var(--panel)); --chart-band: color-mix(in srgb, var(--ink) 6%, var(--panel));
+    color-scheme: light;
+    font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --panel: var(--color-background-primary, #1e1e1e); --ink: var(--color-text-primary, #ececec);
+      --muted: var(--color-text-secondary, #a6a6a6); --line: #333333; --line-strong: #767676;
+      --warn-bg: #3d3110; --warn-ink: #ffd98a; --bad-bg: #4a1d1d; --bad-ink: #ffb4b4;
+      --info-bg: #1f2a36; --info-ink: #c9dcf0; --info-edge: #5b84ad;
+      --series-0: #59a3cd; --series-1: #ac7700; --series-2: #008662; --series-3: #e8a673;
+      --series-4: #e3b5cf; --series-5: #999999;
+      --chart-grid: color-mix(in srgb, var(--ink) 14%, var(--panel)); --chart-zero: color-mix(in srgb, var(--ink) 62%, var(--panel));
+      --chart-crosshair: color-mix(in srgb, var(--ink) 52%, var(--panel)); --chart-band: color-mix(in srgb, var(--ink) 9%, var(--panel));
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --panel: var(--color-background-primary, #1e1e1e); --ink: var(--color-text-primary, #ececec);
+    --muted: var(--color-text-secondary, #a6a6a6); --line: #333333; --line-strong: #767676;
+    --warn-bg: #3d3110; --warn-ink: #ffd98a; --bad-bg: #4a1d1d; --bad-ink: #ffb4b4;
+    --info-bg: #1f2a36; --info-ink: #c9dcf0; --info-edge: #5b84ad;
+    --series-0: #59a3cd; --series-1: #ac7700; --series-2: #008662; --series-3: #e8a673;
+    --series-4: #e3b5cf; --series-5: #999999;
+    --chart-grid: color-mix(in srgb, var(--ink) 14%, var(--panel)); --chart-zero: color-mix(in srgb, var(--ink) 62%, var(--panel));
+    --chart-crosshair: color-mix(in srgb, var(--ink) 52%, var(--panel)); --chart-band: color-mix(in srgb, var(--ink) 9%, var(--panel));
+    color-scheme: dark;
+  }
+  body { margin: 0; background: var(--panel); color: var(--ink); }
+  main { padding: 12px 14px 14px; }
+  .muted { color: var(--muted); }
+  #question { font-size: 17px; font-weight: 600; line-height: 1.3; margin: 0 0 10px; overflow-wrap: anywhere; }
+  #showing { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
+  #showing:focus { outline: none; }
+  #showing:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .notice { background: var(--warn-bg); color: var(--warn-ink); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .problem { background: var(--bad-bg); color: var(--bad-ink); border-radius: 6px; padding: 10px 12px; }
+  .refusal { background: var(--info-bg); color: var(--info-ink); border-left: 3px solid var(--info-edge); border-radius: 6px; padding: 10px 12px; }
+  .problem dl, .refusal dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; }
+  .problem dt, .refusal dt { font-weight: 600; }
+  .refusal dt::first-letter { text-transform: uppercase; }
+  .problem dd, .refusal dd { margin: 0; overflow-wrap: anywhere; }
+  .badge-warn { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-ink); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px; }
+  #chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+  #chart .chart-figure { position: relative; margin: 4px 0 10px; border-radius: 4px; }
+  #chart .chart-figure:focus { outline: none; }
+  #chart .chart-figure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #chart svg .grid { stroke: var(--chart-grid); shape-rendering: crispEdges; }
+  #chart svg .zero { stroke: var(--chart-zero); shape-rendering: crispEdges; }
+  #chart svg text.y-tick { font-variant-numeric: tabular-nums; }
+  #chart svg .leader { stroke: var(--chart-crosshair); }
+  #chart svg .crosshair-line { stroke: var(--chart-crosshair); }
+  #chart svg .crosshair-point { stroke: var(--panel); stroke-width: 2; }
+  #chart svg .crosshair-band { fill: var(--chart-band); }
+  #chart svg .partial-point { fill: var(--panel); stroke-width: 2; }
+  #chart svg rect.partial { fill-opacity: .35; stroke-width: 1.5; }
+  #chart .chart-tip { position: absolute; z-index: 1; box-sizing: border-box; max-width: min(280px, 100%); padding: 6px 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .18); font-size: 12px; line-height: 1.35; }
+  #chart .chart-tip-period { margin: 0 0 3px; font-weight: 600; }
+  #chart .chart-tip ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 1px 6px; align-items: baseline; }
+  #chart .chart-tip li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; overflow-wrap: anywhere; }
+  #chart .chart-tip b { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  #chart svg[data-kind="stacked"] rect:not(.partial) { stroke: var(--panel); stroke-width: 1; }
+  tbody tr.partial td { font-style: italic; }
+  #refusal-message { margin: 6px 0; }
+  #chart text { fill: var(--muted); font-size: 11px; }
+  #chart text.value { fill: var(--ink); }
+  #chart .chart-note { font-size: 12px; margin: -4px 0 8px; }
+  /* Title left, switch right; when the row is too narrow for both, the switch wraps below. */
+  .chart-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; margin: 4px 0 0; }
+  .chart-heading { flex: 1 1 240px; min-width: 0; }
+  .view-notes:empty { display: none; }
+  .view-notes { margin: 4px 0 8px; }
+  .view-notes .chart-note, #no-stack { font-size: 12px; margin: 0; }
+  #views { display: inline-flex; flex: none; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+  #views button { font: inherit; font-size: 12px; min-height: 28px; min-width: 24px; padding: 3px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+  #views button + button { border-left: 1px solid var(--line); }
+  #views button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 600; }
+  #views button:disabled { cursor: not-allowed; text-decoration: line-through; }
+  #views button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #chart-title { font-size: 16px; font-weight: 600; line-height: 1.35; text-align: left; text-transform: none; letter-spacing: normal; color: var(--ink); margin: 0; overflow-wrap: anywhere; }
+  #chart-title select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 4px; box-sizing: border-box; height: 30px; max-width: 100%; }
+  #chart-subtitle { font-size: 12px; margin: 2px 0 0; }
+  #chart-canvas { margin-top: 6px; }
+  #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 12px; }
+  #controls label { color: var(--muted); }
+  #controls select, #controls button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; min-height: 28px; }
+  #controls button { cursor: pointer; }
+  /* WebKit ignores min-height on a styled select but honours height. */
+  #controls select, #report select { box-sizing: border-box; height: 28px; }
+  #controls .chip { display: inline-flex; align-items: center; gap: 2px; background: var(--soft); border-radius: 999px; padding: 2px 2px 2px 10px; }
+  #controls .chip button { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; border: 0; border-radius: 999px; background: transparent; padding: 0; font-size: 15px; line-height: 1; color: var(--muted); }
+  #controls[aria-busy="true"] select, #controls[aria-busy="true"] button { opacity: .6; }
+  #updating { color: var(--muted); }
+  #update-error { flex-basis: 100%; margin: 0; }
+  #update-error:focus { outline: none; }
+  #update-error:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #model-notice { font-size: 12px; margin: -4px 0 8px; }
+  #report-area { margin-top: 10px; font-size: 12px; }
+  #report-area > button, #report button { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 10px; min-height: 28px; cursor: pointer; }
+  #report { display: grid; gap: 4px; max-width: 520px; }
+  #report label { color: var(--muted); margin-top: 2px; }
+  #report select, #report textarea { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 6px; min-height: 28px; }
+  #report textarea { min-height: 56px; resize: vertical; }
+  #report-includes { margin: 2px 0; }
+  #report-status { margin: 6px 0; }
+  #chart .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink); margin: 0 0 4px; }
+  #chart .legend-item { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+  #chart .legend-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #chart .legend-swatch, #chart .chart-key { flex: none; width: 14px; height: 0; border-top: 2px solid var(--swatch, var(--key)); align-self: center; }
+  #chart [data-mark="bar"] > .legend-swatch, #chart .chart-key[data-mark="bar"] { width: 10px; height: 10px; border: 0; background: var(--swatch, var(--key)); }
+  #chart .chart-key[data-mark="line"][data-partial] { border-top-style: dashed; }
+  #chart .chart-key[data-mark="bar"][data-partial] { box-sizing: border-box; border: 1.5px solid var(--key); background: color-mix(in srgb, var(--key) 35%, var(--panel)); }
+  .scroll { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 5px 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { background: var(--soft); border-bottom-color: var(--line-strong); font-weight: 600; position: sticky; top: 0; }
+  td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:nth-child(even) td { background: var(--zebra); }
+  tbody tr:last-child td { border-bottom: 0; }
+  section { margin-top: 12px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
+  #definitions dl { margin: 0; }
+  #definitions dt { font-weight: 600; }
+  #definitions dd { margin: 0 0 6px; overflow-wrap: anywhere; }
+  code, pre { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+  pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0 0; }
+  details summary { cursor: pointer; color: var(--muted); }
+  #provenance { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 6px; }
+  #provenance > summary { display: flex; align-items: center; min-height: 28px; font-size: 13px; }
+  #provenance > summary::before { content: "\25B8"; width: 1.1em; flex: none; font-size: 15px; line-height: 1; }
+  #provenance[open] > summary::before { content: "\25BE"; }
+  #provenance > summary::-webkit-details-marker { display: none; }
+  #provenance > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #provenance > section:first-of-type { margin-top: 6px; }
+  .query-kind { display: inline-block; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; font: 600 11px/16px ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); margin-top: 6px; }
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  footer .logo { height: 10px; width: auto; flex: none; color: var(--muted); }
+  footer code { color: var(--ink); }
+</style>
+</head>
+<body>
+<template id="logo-mark"><svg class="logo" role="img" aria-label="Vecten" viewBox="0 0 1710 320" fill="currentColor"><path d="M156.48 88.6391V129.839L0 7.03906V115.519L82.48 180.239L0 223.199V319.999L156.48 238.319V197.199L312.96 319.999V211.519L230.56 146.799L312.96 103.759V7.03906L156.48 88.6391Z"/><path d="M496.959 267.599L425.359 59.3594H477.199L527.839 208.719H536.079L586.319 59.3594H638.559L566.559 267.599H497.039H496.959Z"/><path d="M757.041 271.759C737.281 271.759 719.361 267.119 703.121 257.759C686.961 248.399 674.241 235.519 665.041 219.119C655.841 202.639 651.281 184.159 651.281 163.599C651.281 143.039 655.841 124.479 665.041 108.079C674.241 91.5994 686.881 78.7194 703.121 69.3594C719.281 59.9994 737.281 55.3594 757.041 55.3594C776.801 55.3594 793.281 59.9194 808.881 68.9594C824.481 77.9994 836.801 90.3994 845.681 106.159C854.561 121.919 859.041 139.439 859.041 158.639C859.041 163.279 858.801 167.599 858.401 171.599C858.001 175.599 857.521 178.399 856.961 180.079H701.041C702.161 189.679 705.281 198.319 710.481 205.999C715.681 213.679 722.321 219.599 730.401 223.679C738.481 227.759 747.361 229.839 756.961 229.839C767.361 229.839 776.481 227.679 784.321 223.279C792.161 218.879 798.081 213.519 802.241 207.199H853.281C849.681 217.919 843.761 228.159 835.361 237.839C826.961 247.599 816.241 255.679 803.041 262.079C789.841 268.559 774.481 271.759 756.961 271.759H757.041ZM809.681 146.239C808.561 136.879 805.681 128.479 801.041 120.959C796.401 113.439 790.241 107.439 782.721 103.039C775.201 98.6394 766.561 96.4794 756.961 96.4794C746.801 96.4794 737.761 98.6394 729.841 103.039C721.921 107.439 715.441 113.359 710.481 120.959C705.521 128.479 702.401 136.959 701.041 146.239H809.681Z"/><path d="M995.28 271.759C975.52 271.759 957.599 267.119 941.359 257.759C925.199 248.399 912.48 235.519 903.28 219.119C894.08 202.639 889.52 184.159 889.52 163.599C889.52 143.039 894.08 124.479 903.28 108.079C912.48 91.6794 925.119 78.7194 941.359 69.3594C957.519 59.9994 975.52 55.3594 995.28 55.3594C1013.68 55.3594 1029.76 59.0394 1043.6 66.4794C1057.44 73.9194 1068.64 83.5994 1077.12 95.6794C1085.6 107.759 1091.28 120.959 1094 135.199H1043.84C1040.56 125.359 1034.88 117.279 1026.8 111.119C1018.72 104.959 1008.24 101.839 995.28 101.839C985.12 101.839 975.76 104.399 967.28 109.439C958.8 114.559 952.08 121.759 947.12 131.279C942.16 140.719 939.68 151.519 939.68 163.599C939.68 175.679 942.16 186.399 947.12 195.919C952.08 205.359 958.8 212.719 967.28 217.919C975.76 223.119 985.12 225.759 995.28 225.759C1008.16 225.759 1018.64 222.559 1026.8 216.079C1034.88 209.679 1040.56 201.199 1043.84 190.799H1094C1091.28 205.359 1085.6 218.799 1077.12 231.119C1068.64 243.439 1057.44 253.359 1043.6 260.719C1029.76 268.159 1013.6 271.839 995.28 271.839V271.759Z"/><path d="M1198.16 267.6C1181.44 267.6 1168.56 263.36 1159.68 254.88C1150.8 246.4 1146.32 234.48 1146.32 219.12V106.4H1113.36V59.52H1146.32V26L1196.08 0V59.36H1243.44V106.24H1196.08V208.72C1196.08 213.36 1197.2 216.8 1199.36 219.04C1201.52 221.2 1204.96 222.32 1209.68 222.32H1243.44V267.6H1198.16Z"/><path d="M1374.72 271.759C1354.96 271.759 1337.04 267.119 1320.8 257.759C1304.64 248.399 1291.92 235.519 1282.72 219.119C1273.52 202.639 1268.96 184.159 1268.96 163.599C1268.96 143.039 1273.52 124.479 1282.72 108.079C1291.92 91.6794 1304.56 78.7194 1320.8 69.3594C1336.96 59.9994 1354.96 55.3594 1374.72 55.3594C1394.48 55.3594 1410.96 59.9194 1426.56 68.9594C1442.16 77.9994 1454.48 90.3994 1463.36 106.159C1472.24 121.919 1476.72 139.439 1476.72 158.639C1476.72 163.279 1476.48 167.599 1476.08 171.599C1475.68 175.599 1475.2 178.399 1474.64 180.079H1318.72C1319.84 189.679 1322.96 198.319 1328.16 205.999C1333.36 213.679 1340 219.599 1348.08 223.679C1356.16 227.759 1365.04 229.839 1374.64 229.839C1385.04 229.839 1394.16 227.679 1402 223.279C1409.84 218.879 1415.76 213.519 1419.92 207.199H1470.96C1467.36 217.919 1461.44 228.159 1453.04 237.839C1444.64 247.599 1433.92 255.679 1420.72 262.079C1407.52 268.559 1392.16 271.759 1374.64 271.759H1374.72ZM1427.36 146.239C1426.24 136.879 1423.36 128.479 1418.72 120.959C1414.08 113.439 1407.92 107.439 1400.4 103.039C1392.88 98.6394 1384.24 96.4794 1374.64 96.4794C1364.48 96.4794 1355.44 98.6394 1347.52 103.039C1339.6 107.439 1333.12 113.359 1328.16 120.959C1323.2 128.479 1320.08 136.959 1318.72 146.239H1427.36Z"/><path d="M1518.32 267.603V59.3631H1561.52L1565.6 79.5231H1567.68C1572.64 73.2031 1580.32 67.6031 1590.72 62.6431C1601.12 57.6831 1613.36 55.2031 1627.36 55.2031C1643.28 55.2031 1657.44 58.8031 1669.92 66.0831C1682.4 73.3631 1692.16 83.6031 1699.12 96.9631C1706.16 110.243 1709.6 125.443 1709.6 142.403V267.523H1659.84V149.043C1659.84 140.003 1657.92 132.003 1654.08 124.963C1650.24 118.003 1644.88 112.483 1638 108.483C1631.12 104.483 1623.44 102.483 1614.96 102.483C1605.92 102.483 1597.84 104.563 1590.72 108.643C1583.6 112.723 1578 118.323 1574.08 125.283C1570.16 132.243 1568.08 140.163 1568.08 148.963V267.443H1518.32V267.603Z"/></svg></template>
+<main id="card">
+  <div id="body"><p class="muted">Waiting for the answer…</p></div>
+  <p id="announce" class="visually-hidden" role="status"></p>
+</main>
+<script>
+"use strict";
+// Grouping is formatting only: it inserts a separator between the served string's own integer
+// digits and never adds, drops or changes a digit, so the figure stays exactly what was served.
+// U+202F (narrow no-break space) is the SI separator: unlike "," or "." it cannot be read as a
+// decimal mark in any locale, and it never breaks a figure across lines.
+const PLAIN_DECIMAL = /^(-?)(\d+)(\.\d+)?$/;
+const DIGIT_GROUP_SEPARATOR = "\u202f";
+
+function groupDigits(text) {
+  const match = typeof text === "string" ? text.match(PLAIN_DECIMAL) : null;
+  if (!match) return text;
+  const [, sign, integer, fraction = ""] = match;
+  return sign + integer.replace(/\B(?=(\d{3})+$)/g, DIGIT_GROUP_SEPARATOR) + fraction;
+}
+
+(() => {
+  const PROTOCOL_VERSION = "2026-01-26";
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+  // A period start at midnight UTC says no more than its date.
+  const MIDNIGHT_UTC = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/;
+  const ROW_LIMIT = /\bLIMIT\s+(\d+)\s*;?\s*$/i;
+  const UTC_INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|\+00:00)$/;
+  const DECIMAL = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+  const MONTH_START = /^(\d{4})-(\d{2})-01$/;
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // The colour tokens --series-0 to --series-5.
+  const MAX_SERIES = 6;
+  // Pixel sizes: an SVG unit is one CSS pixel. Text width is estimated from the 11px font
+  // with a glyph width wide enough for capitals and digits.
+  // Series are named at their line ends only while few enough to read apart (IBCS EX 2.4), each
+  // name fits uncut and the card is wide enough to spare the room; otherwise a key sits above.
+  const CHART = {
+    height: 240, compactLeft: 28, right: 12, top: 16, bottom: 28, gap: 6,
+    minWidth: 240, fallbackWidth: 640, font: 11, glyph: 0.62, endLabel: 120, lineGap: 12,
+    directLabels: 4, directMinWidth: 560, labelGap: 14, leader: 10, tipOffset: 12, dash: "4 3",
+  };
+  // About five value ticks at 1, 2 or 5 times a power of ten; fuzz absorbs float error when a
+  // bound sits exactly on a step.
+  const AXIS = { ticks: 5, mantissas: [1, 2, 5], fuzz: 1e-9 };
+  // Compact tick units, taken once an axis reaches ten of the unit, so 8 000 stays whole.
+  const TICK_UNITS = [{ power: 9, suffix: "bn" }, { power: 6, suffix: "m" }, { power: 3, suffix: "k" }];
+  const MINUS_SIGN = "\u2212";
+  const GRAINS = ["day", "week", "month", "quarter", "year"];
+  // report_feedback's categories and its cap on tool_calls; the server rejects anything else.
+  const CATEGORIES = ["wrong value", "missing metric", "missing dataset", "wrong definition", "access denied"];
+  const CALL_CAP = 20;
+  // A host that never answers would otherwise leave the controls disabled for good.
+  const REPLY_TIMEOUT_SECONDS = 30;
+  const TIMED_OUT = "TimeoutError";
+  const REFUSED = "RefusedError";
+  // The host style variables the card takes; each is a colour or a font list, so a value that
+  // could fetch a resource or end the declaration is refused.
+  const HOST_STYLE_VARIABLES = ["--color-background-primary", "--color-text-primary", "--color-text-secondary", "--font-sans"];
+  const UNSAFE_STYLE_VALUE = /url|image|src\(|[;{}<>\\@]/i;
+  const STYLE_VALUE_LIMIT = 300;
+  // The request behind the answer on show, and the first answer the host delivered.
+  const state = { input: null, request: null, original: null, originalRequest: null, current: null, busy: false, calls: [] };
+
+  // --- JSON-RPC with the host over postMessage -----------------------------------------
+  let nextId = 1;
+  const pending = new Map();
+  const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const notify = (method, params) => send({ method, params });
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(named(TIMED_OUT, `The server did not answer in ${REPLY_TIMEOUT_SECONDS} s`));
+    }, REPLY_TIMEOUT_SECONDS * 1000);
+    pending.set(id, { resolve, reject, timer });
+    send({ id, method, params });
+  });
+
+  function named(name, message) {
+    const error = new Error(message);
+    error.name = name;
+    return error;
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.id !== undefined && pending.has(message.id) && !message.method) {
+      const { resolve, reject, timer } = pending.get(message.id);
+      pending.delete(message.id);
+      clearTimeout(timer);
+      if (message.error) reject(message.error); else resolve(message.result);
+      return;
+    }
+    if (message.method === "ui/notifications/tool-input") {
+      state.input = (message.params || {}).arguments || null;
+      state.request = metricRequest(state.input);
+    }
+    if (message.method === "ui/notifications/tool-result") {
+      state.original = state.current = message.params || {};
+      state.originalRequest = state.request;
+      state.calls = originalCall(state.input, state.original);
+      render(state.current);
+    }
+    if (message.method === "ui/notifications/host-context-changed") applyContext(message.params);
+  });
+
+  function applyContext(context) {
+    if (!context) return;
+    const root = document.documentElement;
+    const variables = context.styles && context.styles.variables;
+    if (variables && typeof variables === "object") {
+      for (const name of HOST_STYLE_VARIABLES) {
+        const value = variables[name];
+        if (typeof value === "string" && value.length <= STYLE_VALUE_LIMIT && !UNSAFE_STYLE_VALUE.test(value)) {
+          root.style.setProperty(name, value);
+        }
+      }
+    }
+    if (context.theme === "dark" || context.theme === "light") root.dataset.theme = context.theme;
+  }
+
+  function reportSize() {
+    notify("ui/notifications/size-changed", {
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight,
+    });
+  }
+
+  // --- DOM helpers: every server value enters the page as a text node -------------------
+  function el(tag, attributes, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, value);
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      node.append(child instanceof Node ? child : String(child));
+    }
+    return node;
+  }
+
+  function svgEl(tag, attributes) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, String(value));
+    return node;
+  }
+
+  function svgText(x, y, text, anchor) {
+    const node = svgEl("text", { x, y, "text-anchor": anchor || "start" });
+    node.textContent = String(text);
+    return node;
+  }
+
+  const display = (value) => (value === null || value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value));
+  const numeric = (value) => value !== null && value !== "" && typeof value !== "boolean" && Number.isFinite(Number(value));
+
+  // --- Reading the tool result --------------------------------------------------------
+  function bodyOf(result) {
+    if (result.structuredContent && typeof result.structuredContent === "object") return result.structuredContent;
+    const first = (result.content || [])[0];
+    if (first && first.type === "text") {
+      try {
+        const parsed = JSON.parse(first.text);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      } catch (_) { /* plain text: shown as an error below */ }
+      return { error: first.text };
+    }
+    return { error: "The answer had no content the card can show." };
+  }
+
+  function render(result) {
+    const body = bodyOf(result);
+    const target = document.getElementById("body");
+    let view;
+    try {
+      if (typeof body.error === "string" || (result.isError && body.resolution !== "refused")) view = errorView(body);
+      else if (body.resolution === "refused") view = refusalView(body);
+      else view = answerView(body);
+    } catch (error) {
+      view = errorView({ error: `The card could not show this answer: ${display((error && error.message) || error)}` });
+    }
+    if (state.request) view.prepend(controlsView(), statusLine());
+    const question = (state.input || {}).question;
+    if (typeof question === "string" && question.trim()) view.prepend(el("p", { id: "question" }, question));
+    view.append(reportArea());
+    target.replaceChildren(view);
+    reportSize();
+  }
+
+  // --- Changing the answer: every change is a new server answer with its own receipt -----
+  function metricRequest(args) {
+    if (!args || !Array.isArray(args.metrics) || !args.metrics.length) return null;
+    const request = { ...args };
+    delete request.parent_receipt;
+    return request;
+  }
+
+  const receiptOf = (result) => ((bodyOf(result).receipt || {}).id || null);
+
+  // The receipt id stays out of this line: it sits with the provenance, and the announcement of
+  // a change names it.
+  function statusLine() {
+    const what = state.current === state.original ? "Original answer" : `Changed: ${describeRequest(state.request)}`;
+    return el("p", { id: "showing", tabindex: "-1" }, what);
+  }
+
+  function receiptText(result) {
+    const receipt = receiptOf(result);
+    return receipt ? `receipt ${display(receipt)}` : "no receipt";
+  }
+
+  // The status line takes focus because the control the person used was replaced.
+  function focusStatus() {
+    const showing = document.getElementById("showing");
+    if (showing) showing.focus();
+  }
+
+  function announce(text) {
+    document.getElementById("announce").textContent = text;
+  }
+
+  function describeRequest(request) {
+    const dimensions = request.dimensions || [];
+    const grain = request.time && request.time.grain ? `, ${request.time.grain} grain` : "";
+    return `${request.metrics.join(", ")} by ${dimensions.length ? dimensions.join(", ") : "no grouping"}${grain}`;
+  }
+
+  // The server refuses to order by a field the query no longer selects.
+  function withoutDimension(request, dimension) {
+    const next = { ...request, dimensions: request.dimensions.filter((d) => d !== dimension) };
+    if (Array.isArray(request.order_by)) {
+      const ordering = request.order_by.filter((entry) => !entry || entry.field !== dimension);
+      if (ordering.length) next.order_by = ordering;
+      else delete next.order_by;
+    }
+    return next;
+  }
+
+  function controlsView() {
+    const request = state.request;
+    const bar = el("div", { id: "controls" });
+    if (request.time && request.time.grain) {
+      const select = el("select", { id: "grain", "aria-label": "Time grain" });
+      for (const grain of GRAINS) {
+        const option = el("option", { value: grain }, grain);
+        if (grain === request.time.grain) option.selected = true;
+        select.append(option);
+      }
+      select.addEventListener("change", () => change({ ...request, time: { ...request.time, grain: select.value } }));
+      bar.append(el("label", {}, "Grain ", select));
+    }
+    for (const dimension of request.dimensions || []) {
+      const name = dimensionLabel(bodyOf(state.current), dimension);
+      const drop = el("button", { type: "button", "data-drop": dimension, "aria-label": `Stop grouping by ${name}` }, "×");
+      drop.addEventListener("click", () => change(withoutDimension(request, dimension)));
+      bar.append(el("span", { class: "chip" }, name, drop));
+    }
+    if (state.current !== state.original) {
+      const back = el("button", { type: "button", id: "original" }, "Back to original answer");
+      back.addEventListener("click", showOriginal);
+      bar.append(back);
+    }
+    return bar;
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    const bar = document.getElementById("controls");
+    if (!bar) return;
+    bar.setAttribute("aria-busy", String(busy));
+    for (const control of bar.querySelectorAll("select, button")) control.disabled = busy;
+    const updating = document.getElementById("updating");
+    if (busy && !updating) bar.append(el("span", { id: "updating" }, "Updating…"));
+    if (!busy && updating) updating.remove();
+  }
+
+  // Unless the model hears of a change it goes on citing the receipt it last heard of, so the
+  // person is told to name the receipt on show.
+  function tellModel(text, shown) {
+    request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {
+      const showing = document.getElementById("showing");
+      if (state.current !== shown || !showing || document.getElementById("model-notice")) return;
+      showing.after(el("p", { class: "notice", id: "model-notice", role: "alert" },
+        `The chat was not told about this change; mention ${receiptText(shown)} if you ask about it.`));
+      reportSize();
+    });
+  }
+
+  function refusalDetail(body) {
+    if (typeof body.message === "string" && body.message.trim()) return body.message.trim();
+    const context = Object.values(body.context || {}).map(display);
+    return context.length ? `${display(body.reason)}: ${context.join(", ")}` : display(body.reason);
+  }
+
+  function changeFailure(error) {
+    const reason = display((error && error.message) || error);
+    if (error && error.name === TIMED_OUT) return `${reason}; the answer on show is unchanged.`;
+    const lead = error && error.name === REFUSED
+      ? (error.explained ? `The server could not make this change: ${reason}` : `The server could not make this change (${reason}).`)
+      : `The answer could not be changed: ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`;
+    const next = state.current === state.original
+      ? "try another change or ask in the chat"
+      : "go back to the original answer or ask in the chat";
+    return `${lead} The answer on show is unchanged; ${next}.`;
+  }
+
+  async function change(next) {
+    if (state.busy) return;
+    const parent = receiptOf(state.current);
+    setBusy(true);
+    let result;
+    try {
+      result = await request("tools/call", { name: "answer_card_query", arguments: { ...next, parent_receipt: parent } });
+      // A refused or failed change is not a new answer: the answer on show stays, and the
+      // model is told nothing, since a refused receipt holds no figures.
+      const body = bodyOf(result);
+      if (body.resolution === "refused") {
+        const refusal = named(REFUSED, refusalDetail(body));
+        refusal.explained = typeof body.message === "string" && body.message.trim() !== "";
+        throw refusal;
+      }
+      if (result && result.isError) throw new Error(display(body.error || "the server did not answer"));
+    } catch (error) {
+      setBusy(false);
+      const bar = document.getElementById("controls");
+      const old = document.getElementById("update-error");
+      if (old) old.remove();
+      const grain = document.getElementById("grain");
+      if (grain && state.request.time) grain.value = state.request.time.grain;
+      const problem = el("p", { class: "problem", id: "update-error", role: "alert", tabindex: "-1" }, changeFailure(error));
+      bar.append(problem);
+      problem.focus();
+      reportSize();
+      return;
+    }
+    state.request = next;
+    state.current = result;
+    state.busy = false;
+    state.calls.push({ name: "answer_card_query", arguments: { ...next, parent_receipt: parent }, receipt: receiptOf(result) });
+    render(result);
+    focusStatus();
+    announce(`Now showing ${describeRequest(next)} · ${receiptText(result)}`);
+    if (!result.isError) {
+      tellModel(`In the Vecten answer card the person changed the answer to ${describeRequest(next)}. ` +
+        `It now shows receipt ${receiptOf(result)}, changed from receipt ${parent}. Cite that receipt for the figures on the card.`, result);
+    }
+  }
+
+  // --- Reporting a wrong answer: the person's report, with the calls behind the answer ----
+  function originalCall(input, result) {
+    if (!input) return [];
+    const name = typeof input.sql === "string" ? "sql-exec" : input.parent_receipt ? "answer_card_query" : "query_metrics";
+    return [{ name, arguments: input, receipt: receiptOf(result) }];
+  }
+
+  function reportedCalls() {
+    const calls = state.calls;
+    return calls.length <= CALL_CAP ? calls : [calls[0], ...calls.slice(-(CALL_CAP - 1))];
+  }
+
+  function returnedText(result) {
+    const first = (result.content || [])[0];
+    if (first && first.type === "text") return first.text;
+    return JSON.stringify(result.structuredContent || {});
+  }
+
+  function reportArea() {
+    const area = el("section", { id: "report-area" });
+    area.append(reportOpener(area, "Report a wrong answer"));
+    return area;
+  }
+
+  function reportOpener(area, label) {
+    const open = el("button", { type: "button", id: "report-open" }, label);
+    open.addEventListener("click", () => {
+      area.replaceChildren(reportForm(area));
+      document.getElementById("report-category").focus();
+      reportSize();
+    });
+    return open;
+  }
+
+  function reportForm(area) {
+    const category = el("select", { id: "report-category", required: "" }, el("option", { value: "" }, "Choose…"));
+    for (const name of CATEGORIES) category.append(el("option", { value: name }, name));
+    const expected = el("textarea", { id: "report-expected", required: "", maxlength: "4096" });
+    const send = el("button", { type: "submit", id: "report-send" }, "Send report");
+    const status = el("p", { id: "report-status", role: "status" });
+    const form = el("form", { id: "report" },
+      el("label", { for: "report-category" }, "What is wrong?"), category,
+      el("label", { for: "report-expected" }, "What did you expect?"), expected,
+      el("p", { id: "report-includes", class: "muted" },
+        "The report includes the question, the answer shown and the calls behind it."),
+      el("div", {}, send));
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      send.disabled = true;
+      status.replaceChildren("Sending…");
+      const args = {
+        question: typeof (state.input || {}).question === "string" ? state.input.question : "",
+        expected: expected.value,
+        returned: returnedText(state.current),
+        tool_calls: reportedCalls(),
+        category: category.value,
+        raised_by: "user",
+      };
+      try {
+        const result = await request("tools/call", { name: "report_feedback", arguments: args });
+        const body = bodyOf(result);
+        if (result.isError || !body.id) throw new Error(display(body.error || "The report was not accepted."));
+        const sent = el("p", { id: "report-status", role: "status", tabindex: "-1" },
+          "Report sent · id ", el("code", {}, display(body.id)), ". An admin sees it as a gap to fix.");
+        area.replaceChildren(sent, reportOpener(area, "Report another wrong answer"));
+        sent.focus();
+      } catch (error) {
+        send.disabled = false;
+        status.replaceChildren(`The report was not sent: ${display((error && error.message) || error)}`);
+      }
+      reportSize();
+    });
+    const wrapper = document.createDocumentFragment();
+    wrapper.append(form, status);
+    return wrapper;
+  }
+
+  function showOriginal() {
+    state.request = state.originalRequest;
+    state.current = state.original;
+    render(state.original);
+    focusStatus();
+    announce(`Back to the original answer · ${receiptText(state.original)}`);
+    tellModel(`In the Vecten answer card the person went back to the original answer, receipt ${receiptOf(state.original)}.`, state.original);
+  }
+
+  function errorView(body) {
+    return el("div", { "data-state": "error" },
+      el("div", { class: "problem", id: "error" }, display(body.error || "The query failed.")));
+  }
+
+  function refusalView(body) {
+    const details = el("dl");
+    details.append(el("dt", {}, "Reason"), el("dd", {}, display(body.reason)));
+    for (const [key, value] of Object.entries(body.context || {})) {
+      details.append(el("dt", {}, key), el("dd", {}, display(value)));
+    }
+    const view = el("div", { "data-state": "refused" },
+      el("div", { class: "refusal", id: "refusal" },
+        "The semantic model cannot answer this exactly, so no figures are shown.",
+        typeof body.message === "string" && body.message.trim() ? el("p", { id: "refusal-message" }, body.message) : "",
+        details));
+    if (body.skeleton) view.append(sqlSection(body.skeleton, "SQL starting point"));
+    view.append(receiptFooter(body.receipt));
+    return view;
+  }
+
+  function answerView(body) {
+    const columns = (body.columns || []).map(display);
+    const view = el("div", { "data-state": "answer" });
+    const limit = typeof body.limit_reached === "boolean"
+      ? (body.limit_reached ? display(body.row_limit) : null)
+      : rowLimit(body.sql_template, (body.rows || []).length);
+    if (limit !== null) {
+      view.append(el("p", { class: "notice", id: "limit" },
+        `Showing the first ${limit} rows: the query was limited to ${limit} rows. Ask for a coarser grain or a filter to see the rest.`));
+    }
+    const partial = partialNote(body);
+    if (partial) view.append(partial);
+    const rows = body.rows || [];
+    const measures = measureColumns(body, columns, rows);
+    view.append(chartArea(body, columns, rows, measures, limit !== null));
+    view.append(provenanceView(body));
+    return view;
+  }
+
+  // Definitions, the query and the receipt stay closed at first, so they never push the chart
+  // down; the receipt is still the answer's citation, one click away.
+  function provenanceView(body) {
+    const disclosure = el("details", { id: "provenance" }, el("summary", {}, "How this was answered"));
+    if (body.definitions && body.definitions.metrics) disclosure.append(definitionsView(body.definitions));
+    if (body.sql) disclosure.append(sqlSection(body.sql, "Used query"));
+    disclosure.append(receiptFooter(body.receipt));
+    return disclosure;
+  }
+
+  // The server's label and unit for a column; without them the column's own name is shown.
+  function columnHeading(body, column) {
+    const unit = columnUnit(body, column);
+    return unit ? `${columnLabel(body, column)} (${unit})` : columnLabel(body, column);
+  }
+
+  const columnInfo = (body, column) => ((body && body.column_info) || {})[column] || {};
+
+  function columnLabel(body, column) {
+    const label = columnInfo(body, column).label;
+    return typeof label === "string" && label ? label : column;
+  }
+
+  // A request names a field qualified by its dataset; its column is the field's own name.
+  function dimensionLabel(body, dimension) {
+    const column = [dimension, dimension.split(".").pop()].find((name) => typeof columnInfo(body, name).label === "string");
+    return column ? columnLabel(body, column) : dimension;
+  }
+
+  function columnUnit(body, column) {
+    const unit = columnInfo(body, column).unit;
+    return typeof unit === "string" && unit ? unit : null;
+  }
+
+  // A served instant in UTC reads as its date and minute; any other text is shown as served.
+  function instantText(value) {
+    const match = typeof value === "string" ? value.match(UTC_INSTANT) : null;
+    return match ? `${match[1]} ${match[2]} UTC` : display(value);
+  }
+
+  function partialNote(body) {
+    const time = body.time || {};
+    const periods = Array.isArray(time.partial_periods) ? time.partial_periods : [];
+    if (!periods.length) return null;
+    const names = periods.map((period) => axisText(period, time.grain)).join(", ");
+    const asOf = time.as_of ? ` as of ${instantText(time.as_of)}` : "";
+    const verb = periods.length > 1 ? "are" : "is";
+    return el("p", { class: "notice", id: "partial" },
+      `${names} ${verb} not over yet${asOf}: its figures cover only part of the period (rows in italics).`);
+  }
+
+  function cellText(value) {
+    const text = display(value);
+    const midnight = typeof value === "string" ? value.match(MIDNIGHT_UTC) : null;
+    return midnight ? { text: midnight[1], title: text } : { text, title: null };
+  }
+
+  function rowLimit(template, count) {
+    const match = typeof template === "string" ? template.trim().match(ROW_LIMIT) : null;
+    if (!match) return null;
+    const limit = Number(match[1]);
+    return count === limit ? limit : null;
+  }
+
+  function measureColumns(body, columns, rows) {
+    const metrics = Object.keys(body.operations || {});
+    if (metrics.length) return new Set(columns.filter((column) => metrics.includes(column)));
+    // A NULL is a missing value, not a sign that the column is a dimension.
+    return new Set(columns.filter((_, index) => rows.some((row) => present(row[index]))
+      && rows.every((row) => !present(row[index]) || numeric(row[index]))));
+  }
+
+  function tableView(body, columns, rows, measures) {
+    const head = el("tr");
+    columns.forEach((column) => {
+      const heading = columnHeading(body, column);
+      const attributes = measures.has(column) ? { class: "number" } : {};
+      if (heading !== column) attributes.title = column;
+      head.append(el("th", attributes, heading));
+    });
+    const time = body.time || {};
+    const timeIndex = columns.indexOf(time.column);
+    const partial = new Set(Array.isArray(time.partial_periods) ? time.partial_periods.map(display) : []);
+    const tbody = el("tbody");
+    for (const row of rows) {
+      const line = el("tr", timeIndex >= 0 && partial.has(display(row[timeIndex])) ? { class: "partial" } : {});
+      row.forEach((cell, index) => {
+        const { text, title } = cellText(cell);
+        const measure = measures.has(columns[index]);
+        const shown = measure ? groupDigits(text) : text;
+        const attributes = measure ? { class: "number" } : {};
+        const full = title || (shown !== text ? text : null);
+        if (full) attributes.title = full;
+        line.append(el("td", attributes, shown));
+      });
+      tbody.append(line);
+    }
+    return el("div", { class: "scroll", id: "table-view" }, el("table", {}, el("thead", {}, head), tbody));
+  }
+
+  function definitionsView(definitions) {
+    const list = el("dl");
+    for (const [name, metric] of Object.entries(definitions.metrics)) {
+      const term = el("dt", {}, name);
+      if (!metric.verified) term.append(el("span", { class: "badge-warn" }, "Not verified"));
+      list.append(term, el("dd", {}, el("code", {}, display(metric.expression)),
+        metric.verified ? el("span", { class: "muted" }, " · verified") : null));
+    }
+    const section = el("section", { id: "definitions" }, el("h2", {}, "Definitions"), list);
+    if (definitions.source) section.append(el("p", { class: "muted" }, "From ", el("code", {}, display(definitions.source))));
+    return section;
+  }
+
+  function sqlSection(sql, label) {
+    return el("section", {}, el("details", { id: "sql" }, el("summary", {}, label),
+      el("span", { class: "query-kind", title: "Query language" }, "SQL"), el("pre", {}, display(sql))));
+  }
+
+  function receiptFooter(receipt) {
+    const provenance = el("span");
+    if (receipt && receipt.id) {
+      provenance.append("Receipt ", el("code", {}, display(receipt.id)));
+      if (receipt.model) provenance.append(" · model ", el("code", {}, display(receipt.model)));
+    } else {
+      provenance.append("No receipt was returned.");
+    }
+    const mark = document.getElementById("logo-mark").content.firstElementChild.cloneNode(true);
+    return el("footer", { id: "receipt" }, provenance, mark);
+  }
+
+  // --- Charts: positions are scaled, but every printed figure is a served value ----------
+  const present = (value) => value !== null && value !== undefined && value !== "";
+  // Only a plain decimal has a position; NULL or "1,234.50" is left out, never drawn as zero.
+  const plottable = (value) => (typeof value === "number" && Number.isFinite(value))
+    || (typeof value === "string" && DECIMAL.test(value.trim()));
+  const byValue = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const textWidth = (text) => [...text].length * CHART.font * CHART.glyph;
+
+  // The request names the time dimension, and a column is it when it carries that name,
+  // qualified or not. Only without a request does the card guess from the values, and a guess
+  // is never certain enough to stack a metric that may not be summed across time.
+  // How the time axis reads its dates. A grain the server or request names is used as given;
+  // without one, two or more periods that all start a month read as months. That changes only
+  // the labels: the subtitle claims no grain and no period is called partial.
+  function timeAxis(body, columns, rows, measures) {
+    const time = servedTimeAxis(body, columns, rows, measures);
+    if (time.grain || time.index === undefined) return { ...time, labels: time.grain };
+    const times = timesOf(rows, time.index);
+    const months = times.length > 1 && times.every((value) => typeof value === "string" && MONTH_START.test(value));
+    return { ...time, labels: months ? "month" : null };
+  }
+
+  function servedTimeAxis(body, columns, rows, measures) {
+    const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
+    const served = body.time;
+    const partial = new Set(served && Array.isArray(served.partial_periods) ? served.partial_periods.map(display) : []);
+    const unknown = { index: undefined, certain: false, grain: null, partial };
+    if (served && typeof served.column === "string") {
+      const index = columns.indexOf(served.column);
+      if (index < 0 || !dimensions.includes(index)) return unknown;
+      return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null, partial };
+    }
+    const requested = state.request && state.request.time;
+    const named = requested && typeof requested.dimension === "string"
+      ? dimensions.filter((index) => columns[index] === requested.dimension || columns[index] === requested.dimension.split(".").pop())
+      : [];
+    const requestedGrain = (index) => (named.length === 1 && named[0] === index && typeof requested.grain === "string" ? requested.grain : null);
+    // Grouped by its time dimension without a grain, the answer still says which column it is.
+    const declared = dimensions.filter((index) => (((body.column_info || {})[columns[index]]) || {}).kind === "time_dimension");
+    if (declared.length === 1) return { index: declared[0], certain: true, grain: requestedGrain(declared[0]), partial };
+    if (state.request) {
+      if (named.length !== 1) return unknown;
+      return { index: named[0], certain: true, grain: requestedGrain(named[0]), partial };
+    }
+    const guessed = dimensions.find((index) => {
+      const dated = rows.filter((row) => present(row[index]));
+      return dated.length > 0 && dated.every((row) => typeof row[index] === "string" && ISO_DATE.test(row[index]));
+    });
+    return { ...unknown, index: guessed };
+  }
+
+  function chartLayout(columns, rows, measures, metric, time) {
+    const measureIndex = columns.indexOf(metric);
+    if (measureIndex < 0 || !rows.length) return null;
+    const dimensions = columns.map((_, index) => index).filter((index) => !measures.has(columns[index]));
+    const timeIndex = time.index;
+    const xIndex = timeIndex !== undefined ? timeIndex : dimensions[0];
+    const series = dimensions.filter((index) => index !== xIndex);
+    return { measureIndex, dimensions, timeIndex, timeCertain: time.certain, grain: time.labels, partial: time.partial, xIndex, series };
+  }
+
+  // A stack adds up the series at each x, so it is drawn only where the server says the metric
+  // may be summed across those dimensions. Summing only across non-time dimensions needs the
+  // time column known for certain and on the x axis, so no series is a period.
+  function stackRule(body, columns, layout) {
+    if (!layout.series.length) return { allowed: false, reason: null };
+    const metric = columns[layout.measureIndex];
+    const operations = (body.operations || {})[metric];
+    const across = layout.series.map((index) => columns[index]).join(", ");
+    if (!operations) {
+      return { allowed: false, reason: `The server gave no additivity for ${metric}, so its rows are not stacked.` };
+    }
+    const may = operations.rows_may || [];
+    if (may.includes("sum_across_dimensions")) return { allowed: true, reason: null };
+    if (may.includes("sum_across_non_time")) {
+      if (layout.timeCertain && layout.xIndex === layout.timeIndex) return { allowed: true, reason: null };
+      return { allowed: false, reason: `${metric} adds up only across dimensions other than time, and the card cannot tell for certain which column is time, so its rows are not stacked.` };
+    }
+    return { allowed: false, reason: `${metric} does not add up across ${across} (${display(operations.additivity)}), so its rows are not stacked.` };
+  }
+
+  const chartNote = (id, text) => el("p", { id, class: "muted chart-note" }, text);
+  const CUT_NOTE = "The chart is hidden because the result is cut at the row limit, so its last values may be incomplete. The table shows the rows served.";
+
+  // One switch, in the title's row, picks the view: the chart views the answer allows, and the table of every served
+  // row. The chart draws one metric at a time; with several, the person picks which in the
+  // title, and the chart is redrawn from the rows already served. A cut result's last period is
+  // incomplete, so it is not charted at all.
+  function chartArea(body, columns, rows, measures, cut) {
+    const area = el("div", { id: "chart" });
+    const table = tableView(body, columns, rows, measures);
+    const metrics = columns.filter((column) => measures.has(column));
+    if (!metrics.length || !rows.length) {
+      area.append(table);
+      return area;
+    }
+    const time = timeAxis(body, columns, rows, measures);
+    const switchSlot = el("div", { class: "view-switch" });
+    const notes = el("div", { class: "view-notes" });
+    const title = el("h2", { id: "chart-title" });
+    const subtitle = chartSubtitle(body, columns, rows, time);
+    const canvas = el("div", { id: "chart-canvas" });
+    const picker = metrics.length > 1 ? metricPicker(body, metrics) : null;
+    let metric = metrics[0];
+    let plan = null;
+    let shown = null;
+    let drawnWidth = chartWidth();
+    const paint = () => {
+      if (plan.draw && shown !== "table") canvas.replaceChildren(plan.draw(shown, drawnWidth));
+    };
+    const showView = (view) => {
+      shown = view;
+      for (const button of switchSlot.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      table.hidden = view !== "table";
+      canvas.hidden = view === "table";
+      if (view === "table") canvas.replaceChildren(); else paint();
+      title.replaceChildren(...chartTitle(body, columns, measures, time, view === "table" ? metrics : [metric], picker));
+    };
+    const choose = () => {
+      plan = cut ? { draw: null, why: chartNote("chart-cut", CUT_NOTE) } : chartPlan(body, columns, rows, measures, metric, time);
+      const next = !plan.draw || shown === "table" ? "table"
+        : shown === "stacked" && plan.rule.allowed ? "stacked" : plan.plain;
+      const why = plan.why || (plan.rule && plan.rule.reason ? el("p", { id: "no-stack", class: "muted" }, plan.rule.reason) : null);
+      switchSlot.replaceChildren(...[viewSwitch(plan, (view) => { showView(view); reportSize(); })].filter(Boolean));
+      notes.replaceChildren(...[why].filter(Boolean));
+      showView(next);
+    };
+    if (picker) {
+      picker.addEventListener("change", () => {
+        metric = picker.value;
+        choose();
+        reportSize();
+      });
+    }
+    // The SVG's units are the container's pixels, so its text renders at its CSS size; a new
+    // width redraws the chart instead of scaling the text with it.
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(() => {
+        if (!canvas.isConnected) { observer.disconnect(); return; }
+        const width = Math.round(canvas.getBoundingClientRect().width);
+        if (width > 0 && width !== drawnWidth) {
+          drawnWidth = Math.max(width, CHART.minWidth);
+          paint();
+          reportSize();
+        }
+      });
+      observer.observe(canvas);
+    }
+    choose();
+    const heading = el("div", { class: "chart-heading" }, title, subtitle, noGrainNote(time));
+    area.append(el("div", { class: "chart-header" }, heading, switchSlot), notes, canvas, table);
+    return area;
+  }
+
+  // Without a chart to draw, the switch still says why: its chart button is disabled and
+  // described by the note that explains it.
+  function viewSwitch(plan, pick) {
+    if (!plan.draw && !plan.why) return null;
+    const options = plan.draw
+      ? [[plan.plain, plan.plain === "lines" ? "Lines" : "Bars"], ...(plan.rule.allowed ? [["stacked", "Stacked"]] : []), ["table", "Table"]]
+      : [["chart", "Chart"], ["table", "Table"]];
+    const group = el("div", { id: "views", role: "group", "aria-label": "View" });
+    for (const [view, label] of options) {
+      const button = el("button", { type: "button", "data-view": view, "aria-pressed": "false" }, label);
+      if (view === "chart") {
+        button.disabled = true;
+        button.setAttribute("aria-describedby", plan.why.id);
+      }
+      button.addEventListener("click", () => pick(view));
+      group.append(button);
+    }
+    return group;
+  }
+
+  function metricPicker(body, metrics) {
+    const picker = el("select", { id: "chart-metric-picker", "aria-label": "Metric in the chart" });
+    for (const metric of metrics) picker.append(el("option", { value: metric }, columnHeading(body, metric)));
+    return picker;
+  }
+
+  // The title names what the view shows with the server's labels: the metric, or every metric
+  // in the table, split by the dimensions other than time.
+  function chartTitle(body, columns, measures, time, metrics, picker) {
+    const named = picker && metrics.length === 1 ? picker : metrics.map((metric) => columnHeading(body, metric)).join(", ");
+    const splits = columns.filter((column, index) => index !== time.index && !measures.has(column))
+      .map((column) => columnHeading(body, column));
+    return [el("span", { id: "chart-metric" }, named), splits.length ? ` by ${splits.join(", ")}` : null];
+  }
+
+  // The periods served, first to last, and their grain; the served values only, never a count.
+  function chartSubtitle(body, columns, rows, time) {
+    if (time.index === undefined) return null;
+    const times = timesOf(rows, time.index);
+    if (!times.length) return null;
+    const first = axisText(times[0], time.labels);
+    const last = axisText(times[times.length - 1], time.labels);
+    const span = times.length > 1 ? `${first} – ${last}` : first;
+    const grain = time.grain ? ` · ${time.grain} grain` : "";
+    return el("p", { id: "chart-subtitle", class: "muted" }, `${columnHeading(body, columns[time.index])}: ${span}${grain}`);
+  }
+
+  // Months read from the dates carry no grain, so the server marked no period partial.
+  const noGrainNote = (time) => (time.labels && !time.grain
+    ? el("p", { id: "no-grain", class: "muted" }, "The answer names no grain, so the card cannot tell whether the last period is complete.")
+    : null);
+
+  function chartWidth() {
+    const body = document.getElementById("body");
+    const width = body ? Math.round(body.clientWidth) : 0;
+    return width > 0 ? Math.max(width, CHART.minWidth) : CHART.fallbackWidth;
+  }
+
+  // What the chart can show for one metric: a drawing with its plain view and stack rule, or
+  // no drawing and the note that says why.
+  function chartPlan(body, columns, rows, measures, metric, time) {
+    const layout = chartLayout(columns, rows, measures, metric, time);
+    if (!layout) return { draw: null, why: null };
+    layout.unit = columnUnit(body, metric);
+    if (!rows.some((row) => plottable(row[layout.measureIndex]))) {
+      return { draw: null, why: chartNote("chart-gaps", "No chart: none of the values is a number. The table shows the rows served.") };
+    }
+    const overTime = layout.timeIndex !== undefined && timesOf(rows, layout.timeIndex).length > 1;
+    // One colour token per series: past that, two series would share a colour.
+    const crowded = seriesOf(rows, layout.series, metric).length > MAX_SERIES;
+    if (crowded && overTime) {
+      return { draw: null, why: chartNote("chart-crowded", "Too many series to chart (more than six); the table has them all.") };
+    }
+    const rule = crowded
+      ? { allowed: false, reason: "Too many series to stack (more than six); the table has them all." }
+      : stackRule(body, columns, layout);
+    const draw = (view, width) => (view === "stacked"
+      ? stackedChart(columns, rows, layout, width)
+      : overTime ? lineChart(columns, rows, layout, width) : barChart(columns, rows, layout, width));
+    return { draw, why: null, rule, plain: overTime ? "lines" : "bars" };
+  }
+
+  // Distinct periods in time order; a row with no period has no place on a time axis.
+  function timesOf(rows, timeIndex) {
+    return [...new Set(rows.map((row) => row[timeIndex]).filter(present))].sort(byValue);
+  }
+
+  const seriesName = (row, seriesIndexes, fallback) => (seriesIndexes.length
+    ? seriesIndexes.map((index) => display(row[index])).join(" · ")
+    : display(fallback));
+
+  // Colours follow the series' names, not the row order, so a series keeps its colour however
+  // the rows arrive.
+  function seriesOf(rows, seriesIndexes, fallback) {
+    const groups = new Map();
+    for (const row of rows) {
+      const name = seriesName(row, seriesIndexes, fallback);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(row);
+    }
+    return [...groups.keys()].sort((a, b) => a.localeCompare(b))
+      .map((name, index) => ({ name, colour: `var(--series-${index})`, rows: groups.get(name) }));
+  }
+
+  // A served date at month grain reads as its month; anything else is shown as served.
+  function axisText(value, grain) {
+    const text = cellText(value).text;
+    const month = grain === "month" ? text.match(MONTH_START) : null;
+    const name = month ? MONTH_NAMES[Number(month[2]) - 1] : undefined;
+    return name ? `${name} ${month[1]}` : text;
+  }
+
+  const isPartial = (layout, value) => layout.timeIndex !== undefined && layout.partial.has(display(value));
+
+  // A partial period's axis label carries an asterisk that the chart note explains.
+  const periodLabel = (layout, value, grain) => `${axisText(value, grain)}${isPartial(layout, value) ? "*" : ""}`;
+
+  function fitted(text, room) {
+    const glyphs = [...text];
+    const fits = Math.max(2, Math.floor(room / (CHART.font * CHART.glyph)));
+    return glyphs.length <= fits ? text : `${glyphs.slice(0, fits - 1).join("")}…`;
+  }
+
+  // A cut label keeps its full text as a tooltip.
+  function chartLabel(item, kind) {
+    const text = svgText(item.x.toFixed(1), item.y.toFixed(1), item.shown, item.anchor);
+    text.setAttribute("class", kind);
+    if (item.shown === item.full) return text;
+    const group = svgEl("g");
+    const title = svgEl("title");
+    title.textContent = item.full;
+    group.append(title, text);
+    return group;
+  }
+
+  function extent(item) {
+    const width = textWidth(item.shown);
+    if (item.anchor === "start") return [item.x, item.x + width];
+    if (item.anchor === "end") return [item.x - width, item.x];
+    return [item.x - width / 2, item.x + width / 2];
+  }
+
+  // Labels along one line are kept only where none can overlap; the first and last stay.
+  function placeLabels(svg, items, kind, room) {
+    for (const item of items) item.shown = room === null ? item.full : fitted(item.full, room);
+    let kept = items;
+    if (items.length > 2) {
+      const last = items[items.length - 1];
+      kept = [items[0]];
+      for (const item of items.slice(1, -1)) {
+        const [low, high] = extent(item);
+        if (low >= extent(kept[kept.length - 1])[1] + CHART.gap && high <= extent(last)[0] - CHART.gap) kept.push(item);
+      }
+      kept.push(last);
+    }
+    for (const item of kept) svg.append(chartLabel(item, kind));
+  }
+
+  function plotArea(width, left, right, bottom) {
+    return { width, height: CHART.height, left, right: width - right, top: CHART.top, bottom: CHART.height - bottom };
+  }
+
+  // --- Value axis: round ticks the card chooses. They mark the scale and are never a figure:
+  // every number printed as data is a served value. -----------------------------------------
+  const stepSize = (step) => step.mantissa * 10 ** step.exponent;
+  const tickRange = (low, high, size) => [Math.floor(low / size + AXIS.fuzz), Math.ceil(high / size - AXIS.fuzz)];
+
+  // Of the 1-2-5 steps near the span, the one whose tick count comes closest to the target;
+  // between two equally close, the coarser one.
+  function niceStep(low, high) {
+    const exponent = Math.floor(Math.log10((high - low) / AXIS.ticks));
+    let best = null;
+    for (let e = exponent - 1; e <= exponent + 1; e++) {
+      for (const mantissa of AXIS.mantissas) {
+        const step = { mantissa, exponent: e };
+        const [first, last] = tickRange(low, high, stepSize(step));
+        const miss = Math.abs(last - first + 1 - AXIS.ticks);
+        if (!best || miss < best.miss || (miss === best.miss && stepSize(step) > stepSize(best.step))) best = { step, miss };
+      }
+    }
+    return best.step;
+  }
+
+  // Excel's long-standing rule: a line keeps 0 on its axis when its values reach or cross 0, or
+  // when they spread over more than a sixth of their largest size; otherwise 0 would flatten it.
+  function holdsZero(min, max) {
+    if (min <= 0 && max >= 0) return true;
+    return min > 0 ? max - min > max / 6 : max - min > -min / 6;
+  }
+
+  // A tick is k steps from 0; its label is built from those integers, so float drift never
+  // shows. One unit serves the whole axis.
+  function tickLabel(k, step, power) {
+    const digits = k * step.mantissa;
+    const shift = step.exponent - power;
+    const text = shift >= 0 ? String(Math.abs(digits) * 10 ** shift)
+      : (Math.abs(digits) / 10 ** -shift).toFixed(-shift).replace(/\.?0+$/, "");
+    const unit = TICK_UNITS.find((each) => each.power === power);
+    const sign = digits < 0 ? MINUS_SIGN : "";
+    return digits === 0 ? "0" : `${sign}${unit ? text : groupDigits(text)}${unit ? unit.suffix : ""}`;
+  }
+
+  function valueScale(values, area, fromZero) {
+    const min = Math.min(...values), max = Math.max(...values);
+    const zero = fromZero || holdsZero(min, max);
+    let low = zero ? Math.min(0, min) : min;
+    let high = zero ? Math.max(0, max) : max;
+    if (low === high) {
+      const pad = Math.abs(high) / 10 || 1;
+      if (!(zero && low === 0)) low -= pad;
+      high += pad;
+    }
+    const step = niceStep(low, high);
+    const size = stepSize(step);
+    let [first, last] = tickRange(low, high, size);
+    // A cut axis leaves room beyond the values on its cut side, so no value seems to sit on 0.
+    if (!zero && min > 0 && min - first * size < size / 2) first = Math.max(0, first - 1);
+    if (!zero && max < 0 && last * size - max < size / 2) last = Math.min(0, last + 1);
+    const top = Math.max(Math.abs(first), Math.abs(last)) * size;
+    const unit = TICK_UNITS.find((each) => top >= 10 ** (each.power + 1));
+    const power = unit ? unit.power : 0;
+    const ticks = [];
+    for (let k = first; k <= last; k++) ticks.push({ value: k * size, label: tickLabel(k, step, power) });
+    const lowest = first * size, span = (last - first) * size;
+    return {
+      ticks,
+      cut: first > 0 ? "Scale does not start at 0" : last < 0 ? "Scale does not reach 0" : null,
+      y: (value) => area.bottom - ((value - lowest) / span) * (area.bottom - area.top),
+    };
+  }
+
+  const axisWidth = (scale) => Math.max(CHART.compactLeft, ...scale.ticks.map((tick) => textWidth(tick.label) + CHART.gap + 4));
+
+  // Gridlines run across the plot at every tick; the one at 0 is the stronger zero line.
+  function valueAxis(svg, scale, area) {
+    const axis = svgEl("g", { class: "y-axis", "aria-hidden": "true" });
+    for (const tick of scale.ticks) {
+      const at = scale.y(tick.value).toFixed(1);
+      axis.append(svgEl("line", { class: tick.value === 0 ? "axis zero" : "grid", x1: area.left, x2: area.right, y1: at, y2: at }));
+      const label = svgText(area.left - CHART.gap, (Number(at) + 4).toFixed(1), tick.label, "end");
+      label.setAttribute("class", "y-tick");
+      axis.append(label);
+    }
+    svg.append(axis);
+  }
+
+  function frame(kind, columns, measureIndex, area) {
+    const svg = svgEl("svg", { viewBox: `0 0 ${area.width} ${area.height}`, role: "img", "data-kind": kind });
+    const title = svgEl("title");
+    title.textContent = `${display(columns[measureIndex])} (${kind} chart)`;
+    svg.append(title);
+    return svg;
+  }
+
+  // Counts of rows left out are counts of what the table shows, not figures from the data.
+  function gapNotes(parts, rows, layout, needsDate) {
+    const { measureIndex, timeIndex } = layout;
+    const unreadable = rows.filter((row) => !plottable(row[measureIndex])).length;
+    if (unreadable) parts.append(chartNote("chart-gaps", `${unreadable} ${unreadable === 1 ? "value" : "values"} not charted: no number`));
+    if (!needsDate) return;
+    const undated = rows.filter((row) => plottable(row[measureIndex]) && !present(row[timeIndex])).length;
+    if (undated) parts.append(chartNote("chart-undated", `${undated} ${undated === 1 ? "row" : "rows"} not charted: no date`));
+  }
+
+  function partialChartNote(parts, layout, values, how) {
+    const shown = [...new Set(values.filter((value) => isPartial(layout, value)).map(display))];
+    if (!shown.length) return;
+    const names = shown.map((value) => axisText(value, layout.grain)).join(", ");
+    parts.append(chartNote("chart-partial", `* ${names}: partial period, ${how}`));
+  }
+
+  // A key names each series beside a swatch shaped like its mark, in the order the marks
+  // appear, so position as well as colour ties a name to its mark.
+  function keyOf(groups, mark) {
+    const key = el("div", { class: "legend" });
+    for (const group of groups) {
+      key.append(el("span", { class: "legend-item", "data-mark": mark, title: group.name },
+        el("span", { class: "legend-swatch", style: `--swatch: ${group.colour}` }), group.name));
+    }
+    return key;
+  }
+
+  const servedText = (row, measureIndex) => (row && present(row[measureIndex]) ? groupDigits(display(row[measureIndex])) : "no value");
+
+  // --- Exploring a chart: one tooltip lists the served values at the period or bar under the
+  // pointer or the keyboard. Its text is built from text nodes like every other value. -------
+  let shownTip = null;
+
+  // A copied figure leaves without its grouping separator, so a spreadsheet reads it as a
+  // number; the selection's table parts go with it, so cells paste as cells.
+  const TABLE_PARTS = new Set(["TABLE", "THEAD", "TBODY", "TR", "TH", "TD"]);
+  document.addEventListener("copy", (event) => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || !event.clipboardData) return;
+    const holder = document.createElement("div");
+    for (let i = 0; i < selection.rangeCount; i++) {
+      const range = selection.getRangeAt(i);
+      let copied = range.cloneContents();
+      for (let node = range.commonAncestorContainer; node && node !== document.body; node = node.parentNode) {
+        if (node.nodeType !== Node.ELEMENT_NODE || !TABLE_PARTS.has(node.tagName)) continue;
+        const shell = node.cloneNode(false);
+        shell.append(copied);
+        copied = shell;
+      }
+      holder.append(copied);
+    }
+    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      node.nodeValue = node.nodeValue.replaceAll(DIGIT_GROUP_SEPARATOR, "");
+    }
+    event.clipboardData.setData("text/plain", selection.toString().replaceAll(DIGIT_GROUP_SEPARATOR, ""));
+    // Serialising only writes the copied nodes out, escaping their text; nothing is parsed back.
+    event.clipboardData.setData("text/html", [...holder.childNodes].map((node) => new XMLSerializer().serializeToString(node)).join(""));
+    event.preventDefault();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (shownTip && !shownTip.figure.contains(event.target)) shownTip.hide();
+  });
+
+  function tipParts(entry, unit) {
+    const period = el("p", { class: "chart-tip-period" }, entry.partial ? `${entry.period} · partial` : entry.period);
+    const list = el("ol");
+    for (const row of entry.rows) {
+      const key = el("span", { class: "chart-key", "data-mark": row.mark, style: `--key: ${row.colour}` });
+      if (entry.partial) key.setAttribute("data-partial", "true");
+      list.append(el("li", {}, key, el("b", {}, row.value), unit ? ` ${unit} ` : " ", row.name));
+    }
+    return [period, list];
+  }
+
+  function placeTip(tip, figure, svg, area, x, reach) {
+    const box = svg.getBoundingClientRect();
+    const frameBox = figure.getBoundingClientRect();
+    const scale = box.width / area.width;
+    const at = box.left - frameBox.left + x * scale;
+    const width = tip.offsetWidth;
+    const room = figure.clientWidth;
+    const clear = reach * scale + CHART.tipOffset;
+    let left = at + clear;
+    if (left + width > room) left = at - clear - width;
+    tip.style.left = `${Math.max(0, Math.min(left, room - width)).toFixed(0)}px`;
+    tip.style.top = `${(box.top - frameBox.top + area.top * scale).toFixed(0)}px`;
+  }
+
+  // The probe is the chart's own description of its stops: how many, where each sits and how
+  // far its mark reaches either side, which stop a point falls in, what the tooltip lists there
+  // and what marks the stop on the plot.
+  function explorable(svg, area, probe, label) {
+    const figure = el("div", { class: "chart-figure", tabindex: "0", role: "group", "aria-label": label });
+    const tip = el("div", { class: "chart-tip", role: "status", hidden: "" });
+    const marker = svgEl("g", { class: "crosshair", visibility: "hidden" });
+    svg.querySelector(".y-axis").after(marker);
+    let index = probe.count - 1;
+    const hide = () => {
+      tip.hidden = true;
+      marker.setAttribute("visibility", "hidden");
+      if (shownTip && shownTip.figure === figure) shownTip = null;
+    };
+    const show = (next) => {
+      index = Math.max(0, Math.min(probe.count - 1, next));
+      tip.replaceChildren(...tipParts(probe.entry(index), probe.unit));
+      tip.hidden = false;
+      marker.replaceChildren(...probe.marks(index));
+      marker.setAttribute("visibility", "visible");
+      placeTip(tip, figure, svg, area, probe.x(index), probe.reach);
+      shownTip = { figure, hide };
+    };
+    const fromPointer = (event) => {
+      if (!svg.contains(event.target)) return;
+      const box = svg.getBoundingClientRect();
+      show(probe.indexAt(((event.clientX - box.left) * area.width) / box.width));
+    };
+    figure.addEventListener("pointermove", fromPointer);
+    figure.addEventListener("pointerdown", fromPointer);
+    figure.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hide(); });
+    figure.addEventListener("focus", () => show(index));
+    figure.addEventListener("blur", hide);
+    figure.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { hide(); return; }
+      const steps = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: probe.count - 1 };
+      if (!(event.key in steps)) return;
+      event.preventDefault();
+      show(steps[event.key]);
+    });
+    figure.append(svg, tip);
+    return figure;
+  }
+
+  const figureLabel = (columns, measureIndex, kind, stops) =>
+    `${display(columns[measureIndex])}, ${kind} chart. Arrow keys step through ${stops}; Escape hides the values.`;
+
+  // Names stack a line apart from where their marks end, then back up so the lowest stays in
+  // the plot; a name moved off its mark's end is tied to it by a leader line.
+  function stackNames(ends, area) {
+    ends.sort((a, b) => a.y - b.y);
+    ends.forEach((end, i) => { if (i) end.y = Math.max(end.y, ends[i - 1].y + CHART.labelGap); });
+    for (let i = ends.length - 1; i >= 0; i--) {
+      const floor = i === ends.length - 1 ? area.bottom + 4 : ends[i + 1].y - CHART.labelGap;
+      ends[i].y = Math.min(ends[i].y, floor);
+    }
+    return ends.some((end) => Math.abs(end.y - end.markY - 4) > 1);
+  }
+
+  // Points sit at even steps along the periods served; a series with no number for a period
+  // has a break there, never a line bridging the gap. A line into a partial period is dashed.
+  function lineChart(columns, rows, layout, width) {
+    const { measureIndex, timeIndex, series: seriesIndexes, grain } = layout;
+    const times = timesOf(rows, timeIndex);
+    const groups = seriesOf(rows, seriesIndexes, columns[measureIndex]);
+    const named = seriesIndexes.length > 0;
+    const values = rows.filter((row) => present(row[timeIndex]) && plottable(row[measureIndex])).map((row) => Number(row[measureIndex]));
+    const vertical = plotArea(width, 0, 0, CHART.bottom);
+    const scale = valueScale(values, vertical, false);
+    const lines = groups.map((group) => {
+      const at = new Map();
+      for (const row of group.rows) if (present(row[timeIndex]) && !at.has(row[timeIndex])) at.set(row[timeIndex], row);
+      const points = times.map((time) => {
+        const row = at.get(time);
+        return row && plottable(row[measureIndex]) ? scale.y(Number(row[measureIndex])) : null;
+      });
+      const lastIndex = points.findLastIndex((y) => y !== null);
+      return { ...group, at, points, lastIndex };
+    });
+    const drawn = lines.filter((line) => line.lastIndex >= 0);
+    const widest = Math.max(...groups.map((group) => textWidth(group.name)));
+    const direct = named && groups.length <= CHART.directLabels && width >= CHART.directMinWidth && widest <= CHART.endLabel;
+    const ends = direct ? drawn.map((line) => ({ line, markY: line.points[line.lastIndex], y: line.points[line.lastIndex] + 4, full: line.name, anchor: "start" })) : [];
+    const leaders = direct && stackNames(ends, vertical);
+    const room = direct ? widest + CHART.gap + (leaders ? CHART.leader : 0) : 0;
+    const area = plotArea(width, axisWidth(scale), CHART.right + room, CHART.bottom);
+    const svg = frame("line", columns, measureIndex, area);
+    valueAxis(svg, scale, area);
+    const span = area.right - area.left;
+    const x = (index) => area.left + (times.length === 1 ? span / 2 : (index / (times.length - 1)) * span);
+    const partialAt = times.map((time) => isPartial(layout, time));
+    for (const line of drawn) {
+      const solid = [], dashed = [];
+      let segment = null;
+      line.points.forEach((y, index) => {
+        if (y === null || partialAt[index]) { segment = null; } else {
+          if (!segment) { segment = []; solid.push(segment); }
+          segment.push([x(index), y]);
+        }
+        if (y !== null && partialAt[index] && index > 0 && line.points[index - 1] !== null) {
+          dashed.push([[x(index - 1), line.points[index - 1]], [x(index), y]]);
+        }
+      });
+      const pathOf = (segments) => segments.map((points) => points.map(([px, py], i) => `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`).join(" ")).join(" ");
+      if (solid.length) svg.append(svgEl("path", { d: pathOf(solid), fill: "none", stroke: line.colour, "stroke-width": 2, "data-series": line.name }));
+      if (dashed.length) svg.append(svgEl("path", { class: "partial", d: pathOf(dashed), fill: "none", stroke: line.colour, "stroke-width": 2, "stroke-dasharray": CHART.dash, "data-partial-series": line.name }));
+      for (const points of solid) {
+        if (points.length === 1) svg.append(svgEl("circle", { cx: points[0][0].toFixed(1), cy: points[0][1].toFixed(1), r: 2.5, fill: line.colour }));
+      }
+      line.points.forEach((y, index) => {
+        if (y !== null && partialAt[index]) svg.append(svgEl("circle", { class: "partial-point", cx: x(index).toFixed(1), cy: y.toFixed(1), r: 3, stroke: line.colour }));
+      });
+    }
+    for (const end of ends) {
+      const endX = x(end.line.lastIndex);
+      end.x = endX + CHART.gap + (leaders ? CHART.leader : 0);
+      if (Math.abs(end.y - end.markY - 4) > 1) {
+        svg.append(svgEl("line", { class: "leader", x1: (endX + 3).toFixed(1), y1: end.markY.toFixed(1), x2: (end.x - 2).toFixed(1), y2: (end.y - 4).toFixed(1) }));
+      }
+      end.shown = fitted(end.full, width - end.x - 2);
+      svg.append(chartLabel(end, "series-label"));
+    }
+    const ticks = times.map((time, index) => ({
+      x: x(index), y: CHART.height - 10, full: periodLabel(layout, time, grain),
+      anchor: times.length === 1 ? "middle" : index === 0 ? "start" : index === times.length - 1 ? "end" : "middle",
+    }));
+    placeLabels(svg, ticks, "tick", span / 2);
+    const probe = {
+      count: times.length,
+      unit: layout.unit,
+      x,
+      reach: 0,
+      indexAt: (px) => (times.length === 1 ? 0 : Math.round(((px - area.left) / span) * (times.length - 1))),
+      entry: (index) => ({
+        period: axisText(times[index], grain),
+        partial: partialAt[index],
+        // Highest first, as the lines sit on the plot; series without a number come last.
+        rows: lines.map((line) => ({ line, y: line.points[index] }))
+          .sort((a, b) => (a.y === null) - (b.y === null) || a.y - b.y)
+          .map(({ line }) => ({ name: line.name, colour: line.colour, mark: "line", value: servedText(line.at.get(times[index]), measureIndex) })),
+      }),
+      marks: (index) => [
+        svgEl("line", { class: "crosshair-line", x1: x(index).toFixed(1), x2: x(index).toFixed(1), y1: area.top, y2: area.bottom }),
+        ...lines.filter((line) => line.points[index] !== null).map((line) =>
+          svgEl("circle", { class: "crosshair-point", cx: x(index).toFixed(1), cy: line.points[index].toFixed(1), r: 4, fill: line.colour })),
+      ],
+    };
+    const parts = document.createDocumentFragment();
+    const figure = explorable(svg, area, probe, figureLabel(columns, measureIndex, "line", "periods"));
+    if (named && !direct) {
+      const order = [...drawn].sort((a, b) => a.points[a.lastIndex] - b.points[b.lastIndex]);
+      figure.prepend(keyOf(order, "line"));
+    }
+    parts.append(figure);
+    if (scale.cut) parts.append(chartNote("chart-scale", scale.cut));
+    partialChartNote(parts, layout, times, "drawn dashed");
+    gapNotes(parts, rows, layout, true);
+    return parts;
+  }
+
+  // Bars and stack segments for a partial period are outlined with a light fill.
+  function barMark(attributes, colour, partialMark) {
+    const mark = svgEl("rect", { ...attributes, fill: colour });
+    if (partialMark) {
+      mark.setAttribute("data-partial", "true");
+      mark.setAttribute("class", "partial");
+      mark.setAttribute("stroke", colour);
+    }
+    return mark;
+  }
+
+  const bandMark = (centre, slot, area) => svgEl("rect", { class: "crosshair-band", x: (centre - slot / 2).toFixed(1), y: area.top, width: slot.toFixed(1), height: area.bottom - area.top });
+
+  // Bars keep the server's row order: a ranking stays a ranking. Each bar carries its own
+  // served value, where the value fits without touching its neighbour's.
+  function barChart(columns, rows, layout, width) {
+    const { measureIndex, dimensions, timeIndex, grain } = layout;
+    const bars = rows.map((row, index) => ({ row, index })).filter(({ row }) => plottable(row[measureIndex]));
+    const values = bars.map(({ row }) => Number(row[measureIndex]));
+    const below = values.some((value) => value < 0) ? CHART.lineGap + 4 : 0;
+    const scale = valueScale(values, plotArea(width, 0, 0, CHART.bottom + below), true);
+    const area = plotArea(width, axisWidth(scale), CHART.right, CHART.bottom + below);
+    const svg = frame("bar", columns, measureIndex, area);
+    valueAxis(svg, scale, area);
+    const slot = (area.right - area.left) / bars.length;
+    const barWidth = Math.max(2, slot * 0.7);
+    // A dimension every bar shares (the one quarter, say) says nothing on the axis.
+    const varying = dimensions.filter((d) => new Set(rows.map((row) => display(row[d]))).size > 1);
+    const labelled = varying.length ? varying : dimensions;
+    const zero = scale.y(0);
+    const centreOf = (i) => area.left + i * slot + slot / 2;
+    const labelOf = (row, mark) => labelled.map((d) => (d === timeIndex ? (mark ? periodLabel(layout, row[d], grain) : axisText(row[d], grain)) : axisText(row[d], null))).join(" · ");
+    const marks = [], ticks = [];
+    bars.forEach(({ row, index }, i) => {
+      const value = Number(row[measureIndex]);
+      const top = Math.min(scale.y(value), zero);
+      const height = Math.abs(scale.y(value) - zero);
+      const centre = centreOf(i);
+      svg.append(barMark({ x: (centre - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), "data-row": index },
+        "var(--series-0)", isPartial(layout, row[timeIndex])));
+      marks.push({ x: centre, y: value < 0 ? top + height + CHART.lineGap : top - 4, full: groupDigits(display(row[measureIndex])), anchor: "middle" });
+      ticks.push({ x: centre, y: CHART.height - 10, full: labelOf(row, true), anchor: "middle" });
+    });
+    placeLabels(svg, marks, "value", null);
+    placeLabels(svg, ticks, "tick", Math.max(slot - CHART.gap, 4 * CHART.font * CHART.glyph));
+    const probe = {
+      count: bars.length,
+      unit: layout.unit,
+      x: centreOf,
+      reach: barWidth / 2,
+      indexAt: (px) => Math.floor((px - area.left) / slot),
+      entry: (i) => ({
+        period: labelOf(bars[i].row, false),
+        partial: isPartial(layout, bars[i].row[timeIndex]),
+        rows: [{ name: display(columns[measureIndex]), colour: "var(--series-0)", mark: "bar", value: servedText(bars[i].row, measureIndex) }],
+      }),
+      marks: (i) => [bandMark(centreOf(i), slot, area)],
+    };
+    const parts = document.createDocumentFragment();
+    parts.append(explorable(svg, area, probe, figureLabel(columns, measureIndex, "bar", "bars")));
+    partialChartNote(parts, layout, timeIndex === undefined ? [] : bars.map(({ row }) => row[timeIndex]), "drawn outlined");
+    gapNotes(parts, rows, layout, false);
+    return parts;
+  }
+
+  function stackedChart(columns, rows, layout, width) {
+    const { measureIndex, xIndex, series, timeIndex, grain } = layout;
+    const byTime = xIndex !== undefined && xIndex === timeIndex;
+    const groups = seriesOf(rows, series, columns[measureIndex]);
+    // A series' served total only orders the stack, largest at the bottom; it is never shown.
+    const totals = new Map(groups.map((group) => [group.name,
+      group.rows.reduce((sum, row) => (plottable(row[measureIndex]) ? sum + Number(row[measureIndex]) : sum), 0)]));
+    const stacked = [...groups].sort((a, b) => totals.get(b.name) - totals.get(a.name) || a.name.localeCompare(b.name));
+    const order = new Map(stacked.map((group, index) => [group.name, index]));
+    const colourOf = new Map(groups.map((group) => [group.name, group.colour]));
+    const nameOf = (row) => seriesName(row, series, columns[measureIndex]);
+    // Segments stack in series order, so each series sits at the same place in every bar.
+    const pieces = rows.map((row, index) => ({ row, index }))
+      .filter(({ row }) => plottable(row[measureIndex]) && (!byTime || present(row[xIndex])))
+      .sort((a, b) => order.get(nameOf(a.row)) - order.get(nameOf(b.row)));
+    const xs = byTime ? timesOf(rows, xIndex) : [...new Set(rows.map((row) => row[xIndex]))];
+    // Stack heights scale the axis only; no stack height is ever printed.
+    const reach = new Map(xs.map((x) => [x, { up: 0, down: 0 }]));
+    for (const { row } of pieces) {
+      const value = Number(row[measureIndex]);
+      const extentAt = reach.get(row[xIndex]);
+      if (value >= 0) extentAt.up += value; else extentAt.down += value;
+    }
+    const scale = valueScale([...reach.values()].flatMap((extentAt) => [extentAt.up, extentAt.down]), plotArea(width, 0, 0, CHART.bottom), true);
+    const area = plotArea(width, axisWidth(scale), CHART.right, CHART.bottom);
+    const svg = frame("stacked", columns, measureIndex, area);
+    valueAxis(svg, scale, area);
+    const slot = (area.right - area.left) / xs.length;
+    const barWidth = Math.max(2, slot * 0.6);
+    const centreOf = (i) => area.left + i * slot + slot / 2;
+    const partialX = (value) => byTime && isPartial(layout, value);
+    const offsets = new Map(xs.map((x) => [x, { up: 0, down: 0 }]));
+    for (const { row, index } of pieces) {
+      const value = Number(row[measureIndex]);
+      const offset = offsets.get(row[xIndex]);
+      const base = value >= 0 ? offset.up : offset.down;
+      const end = base + value;
+      if (value >= 0) offset.up = end; else offset.down = end;
+      const top = Math.min(scale.y(base), scale.y(end));
+      const height = Math.abs(scale.y(end) - scale.y(base));
+      svg.append(barMark({ x: (centreOf(xs.indexOf(row[xIndex])) - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), "data-row": index, "data-series": nameOf(row) },
+        colourOf.get(nameOf(row)), partialX(row[xIndex])));
+    }
+    const ticks = xs.map((x, i) => ({ x: centreOf(i), y: CHART.height - 10, full: byTime ? periodLabel(layout, x, grain) : axisText(x, null), anchor: "middle" }));
+    placeLabels(svg, ticks, "tick", Math.max(slot - CHART.gap, 4 * CHART.font * CHART.glyph));
+    const probe = {
+      count: xs.length,
+      unit: layout.unit,
+      x: centreOf,
+      reach: barWidth / 2,
+      indexAt: (px) => Math.floor((px - area.left) / slot),
+      entry: (i) => {
+        const here = pieces.filter(({ row }) => row[xIndex] === xs[i]);
+        // Top down, as the segments sit: positive ones from the top, then negative ones from 0.
+        const listed = [...here.filter(({ row }) => Number(row[measureIndex]) >= 0).reverse(), ...here.filter(({ row }) => Number(row[measureIndex]) < 0)];
+        return {
+          period: axisText(xs[i], byTime ? grain : null),
+          partial: partialX(xs[i]),
+          rows: listed.map(({ row }) => ({ name: nameOf(row), colour: colourOf.get(nameOf(row)), mark: "bar", value: servedText(row, measureIndex) })),
+        };
+      },
+      marks: (i) => [bandMark(centreOf(i), slot, area)],
+    };
+    const parts = document.createDocumentFragment();
+    const figure = explorable(svg, area, probe, figureLabel(columns, measureIndex, "stacked", "periods"));
+    figure.prepend(keyOf([...stacked].reverse(), "bar"));
+    parts.append(figure);
+    partialChartNote(parts, layout, byTime ? xs : [], "drawn outlined");
+    gapNotes(parts, rows, layout, byTime);
+    return parts;
+  }
+
+  // --- Start: the host answers ui/initialize before it sends any tool data ---------------
+  request("ui/initialize", {
+    protocolVersion: PROTOCOL_VERSION,
+    appInfo: { name: "vecten-answer-card", version: "1" },
+    appCapabilities: {},
+  }).then((result) => {
+    applyContext(result && result.hostContext);
+    notify("ui/notifications/initialized", {});
+  }, () => {
+    document.getElementById("body").replaceChildren(
+      el("div", { "data-state": "error" }, el("div", { class: "problem", id: "error" }, "The host did not start the answer card.")));
+  });
+})();
+</script>
+</body>
+</html>

@@ -6,6 +6,7 @@
     ],
     "requires": "dataset grain and requested time grain"
   },
+  "message": "These metrics cannot be added up across time: account_balance. The request needs a time grain, and their dataset needs a grain in the model. Next step: add time.grain to the request; if it is still refused, the model needs the dataset's grain.",
   "reason": "rollup_not_allowed",
   "skeleton": "SELECT /* complete the requested calculation */ * FROM (SELECT account_id, region, balance_month, balance FROM marts.balances WHERE region NOT LIKE 'test%') AS \"balances\""
 }

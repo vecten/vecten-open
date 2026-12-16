@@ -133,6 +133,15 @@ SETTINGS: dict[str, SettingSpec] = {
             "does not: revoke it, or only list it in access health."
         ),
     },
+    "mcp_apps": {
+        "default": False,
+        "minimum": None,
+        "maximum": None,
+        "description": (
+            "Offer answer panels (MCP Apps) to clients that declare support; others keep the "
+            "text answer."
+        ),
+    },
 }
 DBT_MARTS = "dbt/models/marts/"
 
@@ -357,7 +366,7 @@ class AdminService:
             or (spec["minimum"] is not None and not spec["minimum"] <= value <= spec["maximum"])
             or value not in spec.get("choices", (value,))
         ):
-            raise ValueError("setting is outside the permitted range")
+            raise ValueError(f"setting {key} cannot be {value!r:.80}: outside the permitted range")
         pools = getattr(self.runtime, "pools", None)
         # Writes run on worker threads; the live pool must end on the value that was stored.
         with SETTINGS_LOCK:

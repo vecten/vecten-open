@@ -107,3 +107,22 @@ def test_postgres_escapes_literal_percents_only_when_values_are_bound():
     conn.execute.reset_mock()
     query.execute(caller, "SELECT 'a%' AS pattern", [], receipt("abc"))
     assert "'a%'" in sent_statement(conn)
+
+
+@pytest.mark.parametrize(
+    ("sql", "row_limit", "reached"),
+    [
+        ("SELECT amount FROM marts.orders", 1000, False),
+        ("SELECT amount FROM marts.orders LIMIT 2", 2, True),
+        ("SELECT amount FROM marts.orders LIMIT 5000", 1000, False),
+        ("EXPLAIN SELECT amount FROM marts.orders LIMIT 2", 1000, False),
+        ("SHOW TIME ZONE", 1000, False),
+    ],
+)
+def test_result_states_the_limit_it_ran_under_and_whether_it_was_reached(sql, row_limit, reached):
+    from vecten_mcp.audit import receipt
+
+    query, _, cursor, _, caller = fixture()
+    plain = query.execute(caller, sql, [], receipt("abc"))
+    assert (plain["row_limit"], plain["limit_reached"]) == (row_limit, reached)
+    cursor.fetchmany.assert_called_once_with(1000)

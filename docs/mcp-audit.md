@@ -59,7 +59,7 @@ primary key is `(id, at)`. The server generates a fresh ID for each invocation.
 | `id`, `at` | Receipt ID and invocation time. |
 | `principal_id`, `principal_kind` | Authenticated [principal](GLOSSARY.md#principal), and `human` or `service`. |
 | `client_id`, `session_id` | OAuth client and authenticated session. |
-| `request_chain_id` | Correlation ID linking a compiler refusal to its SQL fallback. |
+| `request_chain_id` | Correlation ID linking a compiler refusal to its SQL fallback, and an answer to the re-queries made from its answer panel. |
 | `tool`, `plugin` | Tool name and installed extension distribution name; manually registered tools use their entry name. Unknown tools have a null plugin. |
 | `arguments`, `question` | Supplied arguments and optional `question` argument, subject to redaction. |
 | `sql`, `sql_sha256` | Prepared SQL with parameters substituted, or attempted SQL for a rejected statement; execution hash as described above. Stored SQL may be redacted. |
@@ -84,6 +84,10 @@ not consume it. Pending associations are in memory, limited to 1,024 sessions wi
 evicted first; restarting the server clears them. Concurrent refusals in one session associate
 the next SQL call with the most recently completed refusal, so this is correlation evidence,
 not proof that two calls express the same user intent.
+
+An `answer_card_query` call takes the request chain ID of the answer its `parent_receipt`
+names, so an answer and every change made from its panel share one ID. A refused card query
+keeps its own.
 
 ## Delivery and access events
 

@@ -5,6 +5,39 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Added
+
+- The MCP tells every client's agent to answer the organisation's metric questions with
+  `search`, `describe` and `query_metrics` rather than another connector, file or ad hoc SQL,
+  to give the receipt id, and to leave the chart and table to the answer card where it shows.
+  `search`, `describe` and `query_metrics` ask clients to load them at the start of a session.
+- `vecten mcp plugin --env <env>` writes a plugin for that environment into the project: the MCP
+  connection and an `ask` skill. Installing it from the project repository connects Claude
+  Code, claude.ai or Claude Desktop in one step. See [the MCP](docs/mcp.md#connecting-a-client).
+- Answer panels (MCP Apps): with the new `mcp_apps` setting on, `query_metrics` and `sql-exec`
+  answers can show as an answer card in clients that render MCP Apps, such as Claude Desktop.
+  The card charts and tabulates only figures the server returned, shows the receipt and
+  definitions, changes an answer through the new app-only `answer_card_query` tool with a new
+  receipt, and reports a wrong answer. Off by default; clients without MCP Apps get the same
+  text as before. See [answer panels](docs/mcp-apps.md).
+- `query_metrics` answers say how to present them: `column_info` (each column's kind, and the
+  `label` and `unit` the model declares with the new Vecten extension keys), and with a time
+  grain, `time` naming the time column, its grain, the as-of instant and the periods the
+  answer does not cover whole, such as the running month. Refusals carry a plain-language
+  `message` with a next step. `query_metrics` and `sql-exec` answers carry `row_limit` and
+  `limit_reached`.
+- dbt projects set a field's label and unit on the mart column, as `meta.osi.label` and
+  `meta.osi.unit` in `schema.yml`; the generated `osi/datasets.json` carries them in the
+  field's Vecten extension.
+
+### Fixed
+
+- `query_metrics` sorting by a field or metric that exists but is not selected is still
+  refused as `unknown_field`, and now says so: the context adds `selected: false` and the
+  request's `output` columns (#295).
+- An `unknown_metric` refusal suggests only metrics, matched on metric names and synonyms, and
+  no longer offers a field or a name that shares only a few letters (#296).
+
 ## [0.2.1] - 2026-12-09
 
 ### Added
