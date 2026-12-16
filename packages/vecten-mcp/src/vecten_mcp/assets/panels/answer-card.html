@@ -1230,7 +1230,8 @@ function groupDigits(text) {
       node.nodeValue = node.nodeValue.replaceAll(DIGIT_GROUP_SEPARATOR, "");
     }
     event.clipboardData.setData("text/plain", selection.toString().replaceAll(DIGIT_GROUP_SEPARATOR, ""));
-    event.clipboardData.setData("text/html", holder.innerHTML);
+    // Serialising only writes the copied nodes out, escaping their text; nothing is parsed back.
+    event.clipboardData.setData("text/html", [...holder.childNodes].map((node) => new XMLSerializer().serializeToString(node)).join(""));
     event.preventDefault();
   });
   document.addEventListener("pointerdown", (event) => {
