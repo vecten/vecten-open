@@ -252,7 +252,7 @@ def test_hovering_a_stack_lists_its_segments_top_down(host):
     card.locator(TIP).wait_for(state="visible", timeout=5000)
     assert tip_header(card) == "Nov 2026"
     names = [row.rsplit(" ", 1)[1] for row in tip_rows(card)]
-    assert names == list(reversed(COUNTRIES))
+    assert names == COUNTRIES
 
 
 # --- 4. Partial periods are drawn as partial ----------------------------------------------
@@ -314,10 +314,39 @@ def test_a_key_mirrors_the_mark_and_follows_the_stack_order(host):
     card = deliver(host, body([list(row) for row in ANSWER["rows"]]), REQUEST)
     card.locator("#views button[data-view='stacked']").click()
     items = card.locator("#chart .legend .legend-item")
-    assert items.evaluate_all("is => is.map(i => i.textContent.trim())") == list(
-        reversed(COUNTRIES)
-    )
+    assert items.evaluate_all("is => is.map(i => i.textContent.trim())") == COUNTRIES
     assert items.evaluate_all("is => is.map(i => i.dataset.mark)") == ["bar"] * len(COUNTRIES)
+
+
+def stacked_tops(card) -> dict[str, float]:
+    """Each series' top edge in a stack, by series name; every period holds the same values."""
+    return card.locator("#chart svg[data-kind='stacked'] rect").evaluate_all(
+        "rs => Object.fromEntries(rs.map(r => [r.dataset.series, Number(r.getAttribute('y'))]))"
+    )
+
+
+def test_a_stack_puts_the_largest_served_total_at_the_bottom(host):
+    totals = {"app": "100.00", "store": "200.00", "web": "300.00"}
+    card = deliver(host, body(series_rows({k: [v, v, v] for k, v in totals.items()})), REQUEST)
+    card.locator("#views button[data-view='stacked']").click()
+    tops = stacked_tops(card)
+    assert tops["web"] > tops["store"] > tops["app"]
+    items = card.locator("#chart .legend .legend-item")
+    assert items.evaluate_all("is => is.map(i => i.textContent.trim())") == ["app", "store", "web"]
+
+
+def test_a_series_keeps_its_colour_when_its_place_in_the_stack_changes(host):
+    def fills(values: dict[str, str]) -> dict[str, str]:
+        rows = series_rows({k: [v, v, v] for k, v in values.items()})
+        card = deliver(host, body(rows), REQUEST)
+        card.locator("#views button[data-view='stacked']").click()
+        return card.locator("#chart svg[data-kind='stacked'] rect").evaluate_all(
+            "rs => Object.fromEntries(rs.map(r => [r.dataset.series, r.getAttribute('fill')]))"
+        )
+
+    before = fills({"app": "100.00", "web": "300.00"})
+    after = fills({"app": "300.00", "web": "100.00"})
+    assert before == after
 
 
 def test_six_lines_get_a_key_ordered_like_their_ends(host):

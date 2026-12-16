@@ -413,9 +413,10 @@ function groupDigits(text) {
       bar.append(el("label", {}, "Grain ", select));
     }
     for (const dimension of request.dimensions || []) {
-      const drop = el("button", { type: "button", "data-drop": dimension, "aria-label": `Stop grouping by ${dimension}` }, "×");
+      const name = dimensionLabel(bodyOf(state.current), dimension);
+      const drop = el("button", { type: "button", "data-drop": dimension, "aria-label": `Stop grouping by ${name}` }, "×");
       drop.addEventListener("click", () => change(withoutDimension(request, dimension)));
-      bar.append(el("span", { class: "chip" }, dimension, drop));
+      bar.append(el("span", { class: "chip" }, name, drop));
     }
     if (state.current !== state.original) {
       const back = el("button", { type: "button", id: "original" }, "Back to original answer");
@@ -646,9 +647,26 @@ function groupDigits(text) {
 
   // The server's label and unit for a column; without them the column's own name is shown.
   function columnHeading(body, column) {
-    const info = ((body && body.column_info) || {})[column] || {};
-    const label = typeof info.label === "string" && info.label ? info.label : column;
-    return typeof info.unit === "string" && info.unit ? `${label} (${info.unit})` : label;
+    const unit = columnUnit(body, column);
+    return unit ? `${columnLabel(body, column)} (${unit})` : columnLabel(body, column);
+  }
+
+  const columnInfo = (body, column) => ((body && body.column_info) || {})[column] || {};
+
+  function columnLabel(body, column) {
+    const label = columnInfo(body, column).label;
+    return typeof label === "string" && label ? label : column;
+  }
+
+  // A request names a field qualified by its dataset; its column is the field's own name.
+  function dimensionLabel(body, dimension) {
+    const column = [dimension, dimension.split(".").pop()].find((name) => typeof columnInfo(body, name).label === "string");
+    return column ? columnLabel(body, column) : dimension;
+  }
+
+  function columnUnit(body, column) {
+    const unit = columnInfo(body, column).unit;
+    return typeof unit === "string" && unit ? unit : null;
   }
 
   // A served instant in UTC reads as its date and minute; any other text is shown as served.
@@ -779,16 +797,17 @@ function groupDigits(text) {
       if (index < 0 || !dimensions.includes(index)) return unknown;
       return { index, certain: true, grain: typeof served.grain === "string" ? served.grain : null, partial };
     }
+    const requested = state.request && state.request.time;
+    const named = requested && typeof requested.dimension === "string"
+      ? dimensions.filter((index) => columns[index] === requested.dimension || columns[index] === requested.dimension.split(".").pop())
+      : [];
+    const requestedGrain = (index) => (named.length === 1 && named[0] === index && typeof requested.grain === "string" ? requested.grain : null);
     // Grouped by its time dimension without a grain, the answer still says which column it is.
     const declared = dimensions.filter((index) => (((body.column_info || {})[columns[index]]) || {}).kind === "time_dimension");
-    if (declared.length === 1) return { index: declared[0], certain: true, grain: null, partial };
+    if (declared.length === 1) return { index: declared[0], certain: true, grain: requestedGrain(declared[0]), partial };
     if (state.request) {
-      const time = state.request.time;
-      if (!time || typeof time.dimension !== "string") return unknown;
-      const short = time.dimension.split(".").pop();
-      const matches = dimensions.filter((index) => columns[index] === time.dimension || columns[index] === short);
-      if (matches.length !== 1) return unknown;
-      return { index: matches[0], certain: true, grain: typeof time.grain === "string" ? time.grain : null, partial };
+      if (named.length !== 1) return unknown;
+      return { index: named[0], certain: true, grain: requestedGrain(named[0]), partial };
     }
     const guessed = dimensions.find((index) => {
       const dated = rows.filter((row) => present(row[index]));
@@ -895,7 +914,7 @@ function groupDigits(text) {
       observer.observe(canvas);
     }
     choose();
-    const heading = el("div", { class: "chart-heading" }, title, subtitle);
+    const heading = el("div", { class: "chart-heading" }, title, subtitle, noGrainNote(time));
     area.append(el("div", { class: "chart-header" }, heading, switchSlot), notes, canvas, table);
     return area;
   }
@@ -947,6 +966,11 @@ function groupDigits(text) {
     return el("p", { id: "chart-subtitle", class: "muted" }, `${columnHeading(body, columns[time.index])}: ${span}${grain}`);
   }
 
+  // Months read from the dates carry no grain, so the server marked no period partial.
+  const noGrainNote = (time) => (time.labels && !time.grain
+    ? el("p", { id: "no-grain", class: "muted" }, "The answer names no grain, so the card cannot tell whether the last period is complete.")
+    : null);
+
   function chartWidth() {
     const body = document.getElementById("body");
     const width = body ? Math.round(body.clientWidth) : 0;
@@ -958,6 +982,7 @@ function groupDigits(text) {
   function chartPlan(body, columns, rows, measures, metric, time) {
     const layout = chartLayout(columns, rows, measures, metric, time);
     if (!layout) return { draw: null, why: null };
+    layout.unit = columnUnit(body, metric);
     if (!rows.some((row) => plottable(row[layout.measureIndex]))) {
       return { draw: null, why: chartNote("chart-gaps", "No chart: none of the values is a number. The table shows the rows served.") };
     }
@@ -1181,17 +1206,45 @@ function groupDigits(text) {
   // --- Exploring a chart: one tooltip lists the served values at the period or bar under the
   // pointer or the keyboard. Its text is built from text nodes like every other value. -------
   let shownTip = null;
+
+  // A copied figure leaves without its grouping separator, so a spreadsheet reads it as a
+  // number; the selection's table parts go with it, so cells paste as cells.
+  const TABLE_PARTS = new Set(["TABLE", "THEAD", "TBODY", "TR", "TH", "TD"]);
+  document.addEventListener("copy", (event) => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || !event.clipboardData) return;
+    const holder = document.createElement("div");
+    for (let i = 0; i < selection.rangeCount; i++) {
+      const range = selection.getRangeAt(i);
+      let copied = range.cloneContents();
+      for (let node = range.commonAncestorContainer; node && node !== document.body; node = node.parentNode) {
+        if (node.nodeType !== Node.ELEMENT_NODE || !TABLE_PARTS.has(node.tagName)) continue;
+        const shell = node.cloneNode(false);
+        shell.append(copied);
+        copied = shell;
+      }
+      holder.append(copied);
+    }
+    const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      node.nodeValue = node.nodeValue.replaceAll(DIGIT_GROUP_SEPARATOR, "");
+    }
+    event.clipboardData.setData("text/plain", selection.toString().replaceAll(DIGIT_GROUP_SEPARATOR, ""));
+    // Serialising only writes the copied nodes out, escaping their text; nothing is parsed back.
+    event.clipboardData.setData("text/html", [...holder.childNodes].map((node) => new XMLSerializer().serializeToString(node)).join(""));
+    event.preventDefault();
+  });
   document.addEventListener("pointerdown", (event) => {
     if (shownTip && !shownTip.figure.contains(event.target)) shownTip.hide();
   });
 
-  function tipParts(entry) {
+  function tipParts(entry, unit) {
     const period = el("p", { class: "chart-tip-period" }, entry.partial ? `${entry.period} · partial` : entry.period);
     const list = el("ol");
     for (const row of entry.rows) {
       const key = el("span", { class: "chart-key", "data-mark": row.mark, style: `--key: ${row.colour}` });
       if (entry.partial) key.setAttribute("data-partial", "true");
-      list.append(el("li", {}, key, el("b", {}, row.value), " ", row.name));
+      list.append(el("li", {}, key, el("b", {}, row.value), unit ? ` ${unit} ` : " ", row.name));
     }
     return [period, list];
   }
@@ -1226,7 +1279,7 @@ function groupDigits(text) {
     };
     const show = (next) => {
       index = Math.max(0, Math.min(probe.count - 1, next));
-      tip.replaceChildren(...tipParts(probe.entry(index)));
+      tip.replaceChildren(...tipParts(probe.entry(index), probe.unit));
       tip.hidden = false;
       marker.replaceChildren(...probe.marks(index));
       marker.setAttribute("visibility", "visible");
@@ -1339,6 +1392,7 @@ function groupDigits(text) {
     placeLabels(svg, ticks, "tick", span / 2);
     const probe = {
       count: times.length,
+      unit: layout.unit,
       x,
       reach: 0,
       indexAt: (px) => (times.length === 1 ? 0 : Math.round(((px - area.left) / span) * (times.length - 1))),
@@ -1416,6 +1470,7 @@ function groupDigits(text) {
     placeLabels(svg, ticks, "tick", Math.max(slot - CHART.gap, 4 * CHART.font * CHART.glyph));
     const probe = {
       count: bars.length,
+      unit: layout.unit,
       x: centreOf,
       reach: barWidth / 2,
       indexAt: (px) => Math.floor((px - area.left) / slot),
@@ -1437,7 +1492,12 @@ function groupDigits(text) {
     const { measureIndex, xIndex, series, timeIndex, grain } = layout;
     const byTime = xIndex !== undefined && xIndex === timeIndex;
     const groups = seriesOf(rows, series, columns[measureIndex]);
-    const order = new Map(groups.map((group, index) => [group.name, index]));
+    // A series' served total only orders the stack, largest at the bottom; it is never shown.
+    const totals = new Map(groups.map((group) => [group.name,
+      group.rows.reduce((sum, row) => (plottable(row[measureIndex]) ? sum + Number(row[measureIndex]) : sum), 0)]));
+    const stacked = [...groups].sort((a, b) => totals.get(b.name) - totals.get(a.name) || a.name.localeCompare(b.name));
+    const order = new Map(stacked.map((group, index) => [group.name, index]));
+    const colourOf = new Map(groups.map((group) => [group.name, group.colour]));
     const nameOf = (row) => seriesName(row, series, columns[measureIndex]);
     // Segments stack in series order, so each series sits at the same place in every bar.
     const pieces = rows.map((row, index) => ({ row, index }))
@@ -1468,13 +1528,14 @@ function groupDigits(text) {
       if (value >= 0) offset.up = end; else offset.down = end;
       const top = Math.min(scale.y(base), scale.y(end));
       const height = Math.abs(scale.y(end) - scale.y(base));
-      svg.append(barMark({ x: (centreOf(xs.indexOf(row[xIndex])) - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), "data-row": index },
-        groups[order.get(nameOf(row))].colour, partialX(row[xIndex])));
+      svg.append(barMark({ x: (centreOf(xs.indexOf(row[xIndex])) - barWidth / 2).toFixed(1), y: top.toFixed(1), width: barWidth.toFixed(1), height: Math.max(1, height).toFixed(1), "data-row": index, "data-series": nameOf(row) },
+        colourOf.get(nameOf(row)), partialX(row[xIndex])));
     }
     const ticks = xs.map((x, i) => ({ x: centreOf(i), y: CHART.height - 10, full: byTime ? periodLabel(layout, x, grain) : axisText(x, null), anchor: "middle" }));
     placeLabels(svg, ticks, "tick", Math.max(slot - CHART.gap, 4 * CHART.font * CHART.glyph));
     const probe = {
       count: xs.length,
+      unit: layout.unit,
       x: centreOf,
       reach: barWidth / 2,
       indexAt: (px) => Math.floor((px - area.left) / slot),
@@ -1485,14 +1546,14 @@ function groupDigits(text) {
         return {
           period: axisText(xs[i], byTime ? grain : null),
           partial: partialX(xs[i]),
-          rows: listed.map(({ row }) => ({ name: nameOf(row), colour: groups[order.get(nameOf(row))].colour, mark: "bar", value: servedText(row, measureIndex) })),
+          rows: listed.map(({ row }) => ({ name: nameOf(row), colour: colourOf.get(nameOf(row)), mark: "bar", value: servedText(row, measureIndex) })),
         };
       },
       marks: (i) => [bandMark(centreOf(i), slot, area)],
     };
     const parts = document.createDocumentFragment();
     const figure = explorable(svg, area, probe, figureLabel(columns, measureIndex, "stacked", "periods"));
-    figure.prepend(keyOf([...groups].reverse(), "bar"));
+    figure.prepend(keyOf([...stacked].reverse(), "bar"));
     parts.append(figure);
     partialChartNote(parts, layout, byTime ? xs : [], "drawn outlined");
     gapNotes(parts, rows, layout, byTime);

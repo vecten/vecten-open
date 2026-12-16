@@ -263,3 +263,88 @@ def test_without_a_grain_one_month_start_is_not_enough_to_read_it_as_a_month(hos
     card = without_grain(host, [["DE", "2026-10-01", "1.00"], ["FR", "2026-10-01", "2.00"]])
     assert "Oct 2026" not in " ".join(svg_texts(card.locator("#chart svg text")))
     assert "Oct 2026" not in card.locator("#chart-subtitle").inner_text()
+
+
+def test_without_a_grain_the_card_says_it_cannot_tell_whether_the_last_period_is_complete(host):
+    card = without_grain(host, copy.deepcopy(ANSWER["rows"]))
+    note = card.locator("#no-grain").inner_text()
+    assert "names no grain" in note and "last period is complete" in note
+    assert card.locator("#partial").count() == 0
+    assert card.locator("table tbody tr.partial").count() == 0
+
+
+def test_with_a_grain_the_card_does_not_say_the_answer_names_none(host):
+    card = deliver(host, presented(time={"column": "order_month", "grain": "month"}))
+    assert card.locator("#no-grain").count() == 0
+
+
+LABELLED: dict[str, ColumnInfo] = {
+    "country": {"kind": "dimension", "label": "Country"},
+    "order_month": {"kind": "time_dimension"},
+    "net_revenue": {"kind": "metric", "label": "Net revenue", "unit": "EUR"},
+}
+
+
+def test_the_tooltip_follows_each_value_with_the_declared_unit(host):
+    card = deliver(host, presented(column_info=LABELLED))
+    card.locator("#chart .chart-figure").focus()
+    lines = card.locator("#chart .chart-tip li").evaluate_all(
+        "ls => ls.map(l => l.textContent.trim())"
+    )
+    assert f"1{GROUPED}032.50 EUR PL" in lines
+
+
+def test_the_tooltip_shows_no_unit_where_none_is_declared(host):
+    card = deliver(host, presented(column_info=NO_GRAIN_INFO))
+    card.locator("#chart .chart-figure").focus()
+    lines = card.locator("#chart .chart-tip li").evaluate_all(
+        "ls => ls.map(l => l.textContent.trim())"
+    )
+    assert f"1{GROUPED}032.50 PL" in lines
+
+
+def test_a_chip_names_its_dimension_by_the_servers_label(host):
+    card = deliver(host, presented(column_info=LABELLED), with_request=True)
+    chips = card.locator("#controls .chip")
+    assert chips.first.evaluate("c => c.firstChild.textContent") == "Country"
+    assert chips.first.locator("button").get_attribute("aria-label") == "Stop grouping by Country"
+
+
+def test_a_chip_without_a_declared_label_names_the_requested_field(host):
+    card = deliver(host, presented(column_info=NO_GRAIN_INFO), with_request=True)
+    chip = card.locator("#controls .chip").first
+    assert chip.evaluate("c => c.firstChild.textContent") == "sales_order.country"
+
+
+# The copy handler is driven with a synthetic event, so the test needs no clipboard permission.
+COPY = """table => {
+  const range = table.ownerDocument.createRange();
+  range.selectNodeContents(table.querySelector("tbody tr"));
+  const selection = table.ownerDocument.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const data = new DataTransfer();
+  const event = new ClipboardEvent("copy",
+    { clipboardData: data, bubbles: true, cancelable: true });
+  table.dispatchEvent(event);
+  return { cancelled: event.defaultPrevented,
+    text: data.getData("text/plain"), html: data.getData("text/html") };
+}"""
+
+
+def test_copied_figures_carry_no_grouping_separator(host):
+    card = deliver(host, presented())
+    card.locator("#views button[data-view='table']").click()
+    first = card.locator("table tbody tr").first.locator("td").nth(2).inner_text()
+    assert first == f"1{GROUPED}000.50"
+    copied = card.locator("table").evaluate(COPY)
+    assert copied["cancelled"]
+    assert "1000.50" in copied["text"] and GROUPED not in copied["text"]
+    assert "1000.50" in copied["html"] and GROUPED not in copied["html"]
+    assert "<td" in copied["html"]
+
+
+def test_a_grain_the_request_names_counts_when_the_answer_carries_no_time(host):
+    card = deliver(host, presented(column_info=NO_GRAIN_INFO), with_request=True)
+    assert card.locator("#no-grain").count() == 0
+    assert "month grain" in card.locator("#chart-subtitle").inner_text()

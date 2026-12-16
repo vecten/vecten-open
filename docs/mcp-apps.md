@@ -57,16 +57,20 @@ it gets with `mcp_apps` off.
 
 - **Only figures the server returned.** The card never totals, rounds or derives a number.
   It groups the digits of a figure for reading ("64 236.50", with a narrow no-break space)
-  and keeps the exact served value as the cell's tooltip.
+  and keeps the exact served value as the cell's tooltip. A copied figure leaves without the
+  separator, so a spreadsheet reads it as a number.
 - **A chart it can draw truthfully.** It stacks a metric only where the answer's additivity
   says the metric may be summed across those dimensions. It does not chart a result cut at
   the row limit or one with more than six series, leaves out values that are not numbers,
   breaks a line where a period is missing, and says when a line's scale does not start at 0.
-- **The answer as the server describes it.** Column headings take the label and unit a model
-  declares (`Net revenue (EUR)`); see the `label` and `unit` keys of
+  A stack puts the series with the largest served total at the bottom; a series keeps its
+  colour wherever it sits.
+- **The answer as the server describes it.** Column headings, the chart's tooltips and the
+  grouping controls take the label and unit a model declares (`Net revenue (EUR)`); see the `label` and `unit` keys of
   [the Vecten extension](semantic-model.md#the-vecten-extension). With a time grain, the
   card names the periods the answer does not cover whole, such as the running month, and
-  marks their rows.
+  marks their rows. Without one, it may read month-start dates as months, and it says it
+  cannot tell whether the last period is complete.
 - **Where the answer came from.** The receipt, the model commit, the definitions with a "Not
   verified" mark where a metric is unverified, and the SQL.
 

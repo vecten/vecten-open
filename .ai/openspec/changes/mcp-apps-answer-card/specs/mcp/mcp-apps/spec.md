@@ -167,10 +167,13 @@ served date such as `2026-10-01` as `Oct 2026`.
 The card SHALL name each series in a line chart at its line end when there are at most four
 series whose names fit and the card is at least 560 px wide, tying a name moved off its line
 end to it with a leader line, and SHALL otherwise show a key above the plot in the order the
-marks sit. A stacked chart SHALL show a key in stack order. Key swatches SHALL mirror the mark
+marks sit. A stacked chart SHALL stack its series by served total, the largest at the bottom,
+and SHALL show a key in stack order, top first; the totals only order the stack and are never
+shown. A series' colour SHALL follow its name, whatever its place. Key swatches SHALL mirror the mark
 and key text SHALL be set in text ink, so colour is never the only key. Pointing at, tapping or
 dragging across a chart SHALL show one tooltip, built from text only and kept inside the frame,
-that lists each series' served value with its name at the nearest period or bar. The chart SHALL
+that lists each series' served value, followed by the metric's `column_info` unit when one is
+declared, with its name at the nearest period or bar. The chart SHALL
 be one tab stop with an accessible name; the arrow keys, Home and End SHALL move between periods
 or bars, and Escape SHALL hide the tooltip.
 
@@ -178,6 +181,16 @@ or bars, and Escape SHALL hide the tooltip.
 
 - **WHEN** the person points at Nov 2026 on a line chart of four countries
 - **THEN** a crosshair marks Nov 2026 and a tooltip lists each country's served value for Nov 2026, highest first, digits grouped
+
+#### Scenario: Unit in the tooltip
+
+- **WHEN** `column_info` gives `net_revenue` the unit `EUR` and the person points at a period where Poland's served value is `1032.50`
+- **THEN** the tooltip line reads `1 032.50 EUR Poland`
+
+#### Scenario: Stack order
+
+- **WHEN** a stacked chart's served totals are 900 for `web`, 300 for `app` and 600 for `store`
+- **THEN** `web` sits at the bottom, then `store`, then `app`, and the key reads app, store, web
 
 #### Scenario: Keyboard
 
@@ -197,9 +210,13 @@ otherwise, and as the heading's title), whether the result was cut from `limit_r
 `row_limit`, and a refusal's explanation from `message`. It SHALL name the periods in
 `time.partial_periods` with `time.as_of` and mark their rows. It SHALL fall back to its own
 reading only for an answer without these keys, and it SHALL group a printed figure's digits
-without changing any digit. Without a grain from `time` or the request, the card MAY label two
+without changing any digit. Copying from the card SHALL put each figure on the clipboard, as
+plain text and as HTML, with the grouping separator removed and every digit unchanged. The
+regrouping controls SHALL name a dimension by its `column_info` label, the column name
+otherwise. Without a grain from `time` or the request, the card MAY label two
 or more served periods that all start a month as months; that reading SHALL change only the
-labels, never claim a grain or call a period partial.
+labels, never claim a grain or call a period partial, and the card SHALL then say that the
+answer names no grain, so it cannot tell whether the last period is complete.
 
 #### Scenario: Partial month
 
@@ -209,7 +226,17 @@ labels, never claim a grain or call a period partial.
 #### Scenario: Month starts without a grain
 
 - **WHEN** an answer grouped by `order_month` without a grain serves `2026-10-01`, `2026-11-01` and `2026-12-01`
-- **THEN** the chart's axis and subtitle read Oct 2026 to Dec 2026, the subtitle names no grain, no period is called partial, and the table shows the dates as served
+- **THEN** the chart's axis and subtitle read Oct 2026 to Dec 2026, the subtitle names no grain, no period is called partial, a note says the answer names no grain so the card cannot tell whether the last period is complete, and the table shows the dates as served
+
+#### Scenario: Copying figures
+
+- **WHEN** the person selects a table row showing `1 032.50` and copies it
+- **THEN** the clipboard's text and HTML hold `1032.50`
+
+#### Scenario: Labelled dimension
+
+- **WHEN** `column_info` labels `country` "Country" and the answer is grouped by it
+- **THEN** the regrouping chip reads "Country" and its button says "Stop grouping by Country"
 
 #### Scenario: Labelled metric
 
