@@ -206,7 +206,12 @@ def test_repository_ci_uses_the_table_actions_and_runner():
     uses = [line.split("uses:", 1)[1].strip() for line in lines if "uses:" in line]
     runners = [line.split("runs-on:", 1)[1].strip() for line in lines if "runs-on:" in line]
     assert uses and runners
-    assert set(uses) <= {*VERSIONS.github_actions.values(), VERSIONS.ci_cache_action}
+    assert set(uses) <= {
+        *VERSIONS.github_actions.values(),
+        VERSIONS.ci_cache_action,
+        VERSIONS.ci_upload_artifact,
+        VERSIONS.ci_download_artifact,
+    }
     assert set(runners) == {VERSIONS.github_runner}
 
 

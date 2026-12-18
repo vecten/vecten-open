@@ -70,10 +70,42 @@ jobs:
       - run: uv python install 3.14
       - run: uv sync --locked --all-packages
       # --shard deals every sixth test to this job, and loadgroup keeps an xdist_group on one
-      # worker, as the shard keeps it in one job.
+      # worker, as the shard keeps it in one job. pytest-randomly shuffles before the shard
+      # deals, so every shard of a run takes the run's seed: the six slices then partition the
+      # same order. Each shard writes its own coverage data; the coverage job combines and
+      # enforces the threshold, which a single shard cannot meet.
       - run: >-
           uv run pytest -m "not docker and not network and not terraform and not browser and not snowflake_live"
           -q -n auto --dist loadgroup --shard ${{ matrix.shard }}/6
+          --randomly-seed=${{ github.run_id }} --cov --cov-report= --cov-fail-under=0
+        env:
+          COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: .coverage.shard-${{ matrix.shard }}
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+  coverage:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - run: uv python install 3.14
+      - run: uv sync --locked --all-packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-shard-*
+          merge-multiple: true
+      - run: uv run coverage combine .coverage.shard-*
+      - run: uv run coverage report
   browser-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -91,7 +123,7 @@ jobs:
           enable-cache: true
       - run: uv python install 3.14
       - run: uv sync --locked --all-packages --group browser
-      - run: uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q
+      - run: uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q -p no:randomly
 
   render-matrix:
     runs-on: ubuntu-24.04
@@ -118,7 +150,7 @@ jobs:
       # The unmarked tests of these modules run in the test shards. Each terraform test inits
       # its own root and downloads its providers, so the tests wait on the network side by side.
       - run: >-
-          uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4
+          uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 -p no:randomly
           --shard ${{ matrix.shard }}/2 --durations=20
 
   laptop-e2e:
@@ -234,7 +266,11 @@ jobs:
       - name: Load the systemd test image
         if: steps.systemd-image.outputs.cache-hit == 'true'
         run: docker load -i "$RUNNER_TEMP/systemd-image.tar"
-      - run: uv run pytest -m "docker or network" -q -x --timeout 2400 --durations=20 ${{ matrix.tests }}
+      # One rerun absorbs an infrastructure hiccup; -rR lists every rerun in the summary, so a
+      # test that needed one is visible rather than hidden.
+      - run: >-
+          uv run pytest -m "docker or network" -q -x --timeout 2400 --durations=20
+          -p no:randomly --reruns 1 --reruns-delay 5 -rR ${{ matrix.tests }}
       # The cache step saves the file when the job ends; only the quarter that built it has one.
       - name: Keep the systemd test image for the cache
         if: startsWith(matrix.part, 'rest-') && steps.systemd-image.outputs.cache-hit != 'true'
@@ -287,7 +323,7 @@ jobs:
   # matrix entry. `always()` makes it run after a failed job, where a skipped check would pass.
   required:
     if: always()
-    needs: [lint, test, browser-auth, render-matrix, laptop-e2e, secrets]
+    needs: [lint, test, coverage, browser-auth, render-matrix, laptop-e2e, secrets]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

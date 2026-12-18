@@ -32,6 +32,9 @@ dev = [
     "markdown-it-py>=4.2,<5",
     "windbag>=0.2,<0.3",
     "ty>=0.0.114,<0.0.115",
+    "pytest-randomly>=4,<5",
+    "pytest-rerunfailures>=16,<17",
+    "pytest-cov>=7,<8",
 ]
 
 [tool.ruff]
@@ -61,6 +64,22 @@ timeout = 600
 filterwarnings = [
     "error",
 ]
+
+[tool.coverage.run]
+source = [
+    "packages/vecten/src",
+    "packages/vecten-platform/src",
+    "packages/vecten-mcp/src",
+    "packages/vecten-shared/src",
+]
+# CI combines one data file per shard; paths must match across runners.
+relative_files = true
+
+[tool.coverage.report]
+# A floor for the unit tier's line coverage: raise it as tests are added, never lower it.
+fail_under = 93.0
+precision = 1
+skip_covered = true
 
 [tool.ty.environment]
 python-version = "3.14"
