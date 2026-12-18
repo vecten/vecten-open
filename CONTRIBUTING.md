@@ -46,8 +46,9 @@ are out of sync.
 test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
 
 `make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, ty, the comment
-lint on what your branch adds, the wheel and versions checks, and the unit suite. `make help`
-lists the other targets, one per command below.
+lint on what your branch adds, the wheel and versions checks, and the unit suite. It first
+checks that your branch has every commit of the open release branch, since CI checks the merge
+with it. `make help` lists the other targets, one per command below.
 
 Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with
 `uv run ty check`, which CI runs and which must report nothing. Fix the type rather than

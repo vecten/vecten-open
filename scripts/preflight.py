@@ -42,9 +42,12 @@ class Step:
     title: str
 
 
-# Sync comes first: every later step runs in the environment it installs.
+# Sync comes first: every later step runs in the environment it installs. The base check
+# comes next because every other step checks this branch alone, while CI checks its merge with
+# the base, so a branch missing the base's commits can pass here and fail there.
 STEPS = (
     Step("sync", "Sync the lock"),
+    Step("base", "Branch has its base's commits"),
     Step("lint", "Ruff lint and format"),
     Step("types", "ty type check"),
     Step("comments", "Comment lint on this branch"),
