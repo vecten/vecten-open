@@ -124,6 +124,10 @@ The human who opens the pull request is responsible for it: they have read the d
 tests, and can answer questions about it. `AGENTS.md` at the root holds the commands and rules
 an agent needs in this repository.
 
+A maintainer may ask an OpenAI Codex model to review a pull request, with the `codex-review`
+label or a `/codex-review` comment; [docs/codex-review.md](docs/codex-review.md) says how. Its
+comment is advice to the reviewer, not an approval.
+
 ## Branches
 
 Work for the next version lands on its release branch, `release/<version>`; with 0.1.0

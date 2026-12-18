@@ -47,6 +47,7 @@ PUBLIC_DOCS = {
     "docs/agentic-flow.md",
     "docs/analytics-apps.md",
     "docs/cli.md",
+    "docs/codex-review.md",
     "docs/connectors.md",
     "docs/deploy-aws.md",
     "docs/deploy-scaleway.md",

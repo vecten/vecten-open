@@ -35,6 +35,7 @@ are for running, building on and looking things up.
 
 - [MCP tool reference](mcp-tools.md), [MCP identity and access](mcp-identity.md), [MCP audit records](mcp-audit.md).
 - [Exit codes](exit-codes.md) and the [glossary](GLOSSARY.md).
+- [Codex pull request review](codex-review.md): the maintainers' automated review, who can start it and what protects its key.
 - The requirements the software is built to are published with it under `.ai/openspec/specs/`,
   one folder per capability (`cli/`, `platform/`, `mcp/`, `shared/`); each `spec.md` holds
   requirements with scenarios. They are the source of truth; [CONTRIBUTING](../CONTRIBUTING.md)
