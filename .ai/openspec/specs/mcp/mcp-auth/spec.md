@@ -300,7 +300,12 @@ The server SHALL advertise HTTPS client metadata document support, validate the 
 #### Scenario: Matching the redirect
 
 - **WHEN** the client requests a redirect
-- **THEN** it must match a registered URI exactly except for the port on HTTP loopback IP literals (127.0.0.1 or ::1)
+- **THEN** it must match a registered URI exactly except for the port on an HTTP loopback host (127.0.0.1, ::1 or localhost), whose scheme, host, path and query must still match
+
+#### Scenario: Claude Code's runtime port
+
+- **WHEN** a client whose document registers `http://localhost/callback` requests `http://localhost:50945/callback`
+- **THEN** the redirect matches, and `http://127.0.0.1:50945/callback` against that same registration does not
 
 #### Scenario: Grants available to the client
 

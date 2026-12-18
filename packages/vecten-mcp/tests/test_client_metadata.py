@@ -141,10 +141,27 @@ def test_checked_ip_receives_one_bounded_request_with_original_tls_name(
         ("http://127.0.0.1/cb", "http://127.0.0.1:53124/other", False),
         ("http://127.0.0.1/cb?x=1", "http://127.0.0.1:53124/cb?x=2", False),
         ("https://127.0.0.1/cb", "https://127.0.0.1:53124/cb", False),
-        ("http://localhost/cb", "http://localhost:53124/cb", False),
+        ("http://localhost/cb", "http://localhost:53124/cb", True),
+        ("http://localhost:8080/cb", "http://localhost:53124/cb", True),
+        ("http://localhost/cb", "http://127.0.0.1:53124/cb", False),
+        ("http://localhost/cb", "http://localhost:53124/other", False),
+        ("https://localhost/cb", "https://localhost:53124/cb", False),
+        ("http://localhost/cb", "http://user@localhost:53124/cb", False),
+        ("http://localhost/cb", "http://localhost.example.com:53124/cb", False),
+        ("http://LOCALHOST/cb", "http://localhost:53124/cb", False),
     ],
 )
 def test_metadata_redirect_port_exception(registered, requested, expected):
     from vecten_mcp.auth.client_metadata import metadata_redirect_matches
 
     assert metadata_redirect_matches(requested, [registered]) is expected
+
+
+def test_claude_code_metadata_accepts_its_runtime_port():
+    from vecten_mcp.auth.client_metadata import metadata_redirect_matches
+
+    # The redirect URIs Claude Code's published client metadata document registers.
+    registered = ["http://localhost/callback", "http://127.0.0.1/callback"]
+
+    assert metadata_redirect_matches("http://localhost:50945/callback", registered)
+    assert metadata_redirect_matches("http://127.0.0.1:50945/callback", registered)
