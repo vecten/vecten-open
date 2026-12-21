@@ -208,4 +208,5 @@ history, and the next release would conflict in every file the bump edits.
 ## What to expect
 
 We read every new issue and pull request within five working days. Releases are cut by the
-maintainers; the [changelog](CHANGELOG.md) says what shipped.
+maintainers; the [changelog](CHANGELOG.md) says what shipped, and [changes/](changes/) holds
+what has merged for the next release.

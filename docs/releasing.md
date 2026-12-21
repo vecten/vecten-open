@@ -2174,6 +2174,8 @@ finished OpenSpec change is archived (`packages/vecten/tests/test_openspec.py` p
    without `DRY_RUN`. It moves the fragments in `changes/` and any entries under
    `## [Unreleased]` into a new `## [<version>] - <YYYY-MM-DD>` below it, removes the
    fragments and updates the compare links at the changelog's foot.
+   Fragments land in each section sorted by file name, not by importance or merge order: reorder
+   the entries within each section, using the dry run's output, before committing.
 3. Before bumping the version, check that the platform and MCP deployment bundles match
    their expected SHA-256 hashes. From the repository root, keep the archives under
    `.claude/bundle-check-<version>/` so they can be compared after the bump. Confirm the
