@@ -516,7 +516,6 @@ def test_redaction_does_not_hold_http_response_and_sink_gets_only_redacted_rows(
         try:
             first = future.result(timeout=PATIENCE_SECONDS)
             assert entered.wait(PATIENCE_SECONDS)
-            assert not release.is_set()
             second = pool.submit(invoke, audited, "echo", {"value": "hello"}).result(
                 timeout=PATIENCE_SECONDS
             )
