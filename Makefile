@@ -21,7 +21,7 @@ BROWSERS =
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync lint types format comments wheels versions test e2e terraform browser images plugin preflight hooks
+.PHONY: help setup sync lint types format comments wheels versions test e2e terraform browser images plugin preflight hooks labels
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -84,6 +84,9 @@ plugin: ## Render the plugin and docs/agent-guide.md from the skills
 
 # Setting core.hooksPath would silently stop a developer's own hooks (a global hooksPath, or
 # hooks in .git/hooks) from running, so with either present it only prints what to add.
+labels: ## List the label changes from .github/labels.yml; APPLY=1 creates or updates them on GitHub (needs triage access)
+	uv run --no-project python scripts/sync_labels.py $(if $(APPLY),--apply)
+
 hooks: ## Enable the repository's pre-commit hook, unless this clone already runs other hooks
 	@set -euo pipefail; \
 	current=$$(git config core.hooksPath || true); \
