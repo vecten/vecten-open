@@ -1,61 +1,86 @@
-# Proposed replacement for PowerUserAccess
+# A deploy role scoped to its environment
 
-Bootstrap should give the GitHub deploy role enough authority to apply the selected environment and ship bundles to its hosts. Its session still has substantial authority *inside* that environment, including the ability to change host code via SSM. The boundary to prove is the one around other environments, unrelated workloads and account administration. [Current security limitation](../../../../SECURITY.md) · [Permissions inventory](inventory.md)
+`vecten bootstrap --env <env>` gives the GitHub deploy role what one environment's Terraform apply and ship need, and nothing in another environment of the account. The session stays fully trusted inside its own environment: it runs commands as root on its hosts. The boundary this change draws is the one around sibling environments, unrelated workloads and account administration. [Inventory](inventory.md) · [Current limitation](../../../../SECURITY.md)
 
-## Policy construction
+## Policies
 
-Have the operator's `vecten bootstrap --env <env>` derive policy documents from the verified AWS account, environment tfvars, configured project, enabled components, exact resource names and public hosted-zone ID. A bootstrap preflight should fail on ambiguous zones, conflicting ownership, invalid names or missing prerequisites before changing attachments. Validate lengths and characters before interpolating ARN or IAM condition patterns.
+Bootstrap writes the deploy role's policies from values it has already verified: the AWS account, the region, the project, the environment, its exact resource names, the hosted zone ID and the environment's domain. Each statement allows a service's actions, with the resource scoped wherever AWS takes a resource for them.
 
-1. Separate regional read-only discovery, resource creation, changes to existing resources, object/secret values and command execution. Keep EC2 and RDS discovery to the named Describe/List calls that the pinned provider uses. Constrain wildcard-resource calls to the selected region wherever supported. DNS is global and needs its own statements. Prevent broader list permissions from implicitly granting data reads.
-2. On EC2, require both ownership tags on new resources where the API supports request tags. For resources that already exist, require both resource tags on every authorized side of an association. For EC2 APIs supporting tags at creation, require exact `aws:RequestTag/vecten:project` and `aws:RequestTag/vecten:env` values, then permit `ec2:CreateTags` with `ec2:CreateAction` restricted to the required operations. [EC2 tag-on-create authorization](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/supported-iam-actions-tagging.html) For later retagging, limit edits to already-owned resources and protect both ownership keys from removal or reassignment. A caller must never gain control of a sibling by tagging it first. A create permission on a new child must not authorize using an unrelated parent. Check the AWS action tables per resource type. Some provider calls act on untaggable associations or AWS-created defaults. If an operation cannot be safely expressed using tags, bind it to a verified parent/resource ID or move that operation to operator bootstrap. Record any residual exposure before accepting a broader grant. [EC2 authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html)
-3. Use exact bucket names, RDS identifiers and the slash-delimited secret prefix wherever names are available. For `RunInstances`, separate image and existing network inputs from new tagged resources. Resolve the supported public AMI family through the existing SSM parameter and restrict allowable image ownership. RDS may need service-mediated operations against dynamically named secrets when a new DB has no known resource ID yet. Verify authorization context and independent denial of direct access before choosing a condition. Retain dedicated-account guidance for any unproven exception.
-4. Bind DNS writes to the single zone ARN and the exact normalized record names from the desired environment configuration. For a rename or removal, bootstrap authorizes the union of previously managed and desired records for one apply, then reconciles down to the desired list. Record the last operator-authorized zone IDs and normalized names in the bootstrap-owned policy statements. Treat that list as the ceiling for old records. Terraform state, which CI can write, cannot expand it. During initial adoption obtain old names from the operator-approved deployment configuration and verify the live A records point to its known host addresses. Require explicit ownership resolution for a collision. A deploy job cannot widen its own list. Adding, renaming or removing a service hostname therefore requires an operator to rerun `vecten bootstrap --env <env>` with the desired configuration before apply. Have deploy compare the planned records with the operator-authorized list before applying and name the bootstrap command on mismatch. Include this prerequisite in the generated runbook and AWS guide. A hosted-zone or domain move requires operator reconciliation covering the old and new targets. The extension label `@` means the environment domain itself. It is allowed only when that domain is below the DNS zone, so an extension cannot claim the zone apex. Preserve the enabled-component and reserved-label checks. [Input validation](../../../../terraform/aws/variables.tf)
-5. Keep `vecten-deploy-iam` (the conditioned IAM policy allowing Terraform to manage this environment's host roles), the OIDC trust rules and the PR plan policy. Narrow the host permissions boundary as described below. Use operator-managed customer policies split by service group if necessary. Test the 63-character project name, 32-character environment name, both supported components, 63-character DNS labels and enough bound names to reach each policy size limit. Count the rendered characters and attachments. [Module input limits](../../../../terraform/aws/variables.tf) IAM limits a customer-managed policy to 6,144 characters excluding whitespace. For a project with more DNS records than fit, report the failing limit before changing policies. AWS's policy generator, Access Analyzer and policy simulator can check syntax and individual decisions, but they cannot exercise a Terraform apply. [IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html) · [IAM policy validation](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-policy-validation.html)
+| Capability | Scope |
+| --- | --- |
+| Secrets | Read and write under `vecten/<project>/<env>/`; the trailing `*` covers the six-character ARN suffix. Creating a database with a managed master needs `CreateSecret` and `TagResource` on `rds!*` and `kms:DescribeKey`, made by RDS on the caller's behalf. |
+| State | Objects `<env>/aws.tfstate`, `<env>/snowflake.tfstate`, `<env>/outputs.json` and their `.tflock`, in the state bucket bootstrap made; listing limited to those keys. |
+| Artifacts | The one exact artifacts bucket: its configuration, and objects under `bundles/` for ship. |
+| Databases | `db:`, `subgrp:` and `pg:` ARNs of `<prefix>-state` and `<prefix>-warehouse`, their subnet groups and their `-pg17` parameter groups. |
+| Commands on hosts | `ssm:SendCommand` on `AWS-RunShellScript` and on instances tagged with this environment; `GetCommandInvocation` takes no resource and is pinned to the region. |
+| DNS | `ChangeResourceRecordSets` on the zone, `ForAllValues:StringLike` on the record names `<domain>` and `*.<domain>`, type `A`, with a `Null` check so an empty request cannot pass. Reads of the zone, its tags, records and change status. |
+| Compute and network | EC2 creation with both ownership tags required on the request; changes to existing resources only where both `vecten:project` and `vecten:env` match, on every side of an association; the Amazon Linux image read through its public SSM parameter. |
+| Host roles | The existing conditioned IAM policy, unchanged: Terraform manages and passes only the environment's host roles and profiles, each carrying the environment's boundary. |
 
-## Limit what CI can grant a host
+The role keeps region-wide EC2 reads, resource creation, and the calls AWS cannot scope by tag. The implementation lists each, with its reason, next to the policy it lives in, and a test fails when a wildcard resource has no entry.
 
-The GitHub deploy role can update the inline policy of its environment’s EC2 host role
-and send commands to that host. Its
-effective reach therefore includes anything the operator-managed host permissions
-boundary allows. Change the boundary at bootstrap as part of the same migration.
+The documents are written per service, not per action traced from the provider's source, so a provider upgrade that adds a read inside a service needs no change. A missing action shows as an `AccessDenied` naming it in the apply, and is added to the service's statement in the release that finds it.
 
-- **RDS-managed master secrets.** Only the current state database and, when configured,
-  the managed warehouse database belong in this environment's master-read allowance.
-  Prefer a condition tying a secret to the exact owning DB instance ARNs only if an
-  approved sandbox verifies that AWS supplies an immutable ownership attribute on a
-  previously deployed database, a newly created database and a restored database. Test
-  actual authorization and ensure CI cannot change the ownership association. The
-  existence of a tag in a listing does not establish that IAM enforces it.
-- **When ownership cannot be proved at request time**, bootstrap limits the boundary to
-  exact master secret ARNs. The operator compares the DB identifier against the project and environment’s
-  [configured state and warehouse identifiers](../../../../terraform/aws/postgres.tf)
-  in the expected AWS account and region, and reads its secret ARN from RDS metadata. CI-controlled Terraform outputs cannot
-  authorize a new ARN. On first creation, pause after provisioning RDS and before the host runs
-  database setup. Direct the operator to run `vecten bootstrap --env <env>` to
-  authorize the verified ARN, then retry `vecten deploy --env <env>` to finish setup
-  and ship. After a restore,
-  bootstrap must replace the old ARN with the verified replacement before shipping.
-  Leave master reads denied until authorization succeeds. Test that the retired ARN is
-  denied after cutover.
-- **CloudWatch Logs.** Remove unused host log writes. For any required write, document
-  its caller and limit the boundary to the verified group and its streams in this
-  account and region. Deny writes to the sibling's log group.
+## DNS by suffix
 
-The deploy role retains its existing right to update a host's inline policy within that
-boundary. Operator bootstrap alone can change the boundary. Apply the same master-read
-limit to the setup host in the [setup/runtime identity design](https://github.com/vecten/vecten-open/pull/149).
+The previous design bound record writes to the exact record names, so every new hostname needed a `vecten bootstrap` run before deploy. Binding to the zone and the environment's domain means only a change of domain or zone does. Proved on 2026-12-08 with `terraform/aws/dns.tf`'s record resource and AWS provider 6.69.1:
 
-## Reconcile new and existing environments
+| Case | Result |
+| --- | --- |
+| Three records at and under the domain | created |
+| `airflow.other.<zone>` and `x<domain>` | `AccessDenied` |
+| Two records removed and one added inside the domain, no policy change | applied |
+| Destroy | applied |
 
-- **Fresh bootstrap.** Install the narrowed host boundary and only the scoped non-IAM policies plus the existing IAM rules on the environment deploy role. Read back the role and expected policy versions. The plan role, host profiles and operator credentials serve their existing purposes.
-- **Existing role.** Quiesce CI operations against the environment. Inventory the exact legacy attachment, Vecten-managed documents and other grants. Check existing resource tags, adopted databases and DNS records before reducing permissions. Have the operator verify any missing ownership tags before repairing them. A deployment session must never be allowed to claim an untagged resource. Report unknown attachments/inline policies for operator review and leave them intact. If they preserve broad access, report an incomplete migration.
-- **Cut over.** Stage and read back the new documents first. Detach only the exact AWS-managed PowerUserAccess ARN from this deploy role, then verify the final attachment set, effective policy versions and unchanged conditioned IAM rules. A test under both grants proves nothing about the new policy. Obtain a new OIDC session after detachment and allow for IAM propagation before running acceptance checks.
-- **Handle interruption.** An interrupted migration may still have PowerUserAccess attached. Report its actual state, retry idempotently and serialize operator bootstrap runs for the same environment. An interrupted update of a customer-managed policy must leave a valid default version. Give each policy a deterministic environment-specific path and name. Include project, environment and a deploy-policy purpose tag in the IAM CreatePolicy request. IAM then holds the ownership record from the moment the policy exists. A retry adopts that exact ARN only if all ownership tags match and it is attached solely to the intended role or is still unattached. Refuse conflicting tags or other attached principals and report the ARN for operator resolution. Only operator bootstrap has permission to create or tag these policies. Check ownership again before retiring a version or attachment. The AWS-managed legacy attachment is identified by its exact ARN. On an unexpected denial, keep evidence of the action, resource type, phase and caller, repair the specific grant and rerun. Bootstrap must never silently reattach PowerUserAccess.
+Where one environment's domain is the parent of another's, the parent's deploy role can write the child's records. Bootstrap does not prevent that layout; the AWS guide says to avoid it.
+
+## Master reads by tag
+
+RDS tags each master secret it manages with `aws:rds:primaryDBInstanceArn`, a tag no caller can set or remove. The instance ARN is built from the identifier, which the module names exactly, so the boundary can name it before the instance exists, and neither a first deploy nor a restore waits for bootstrap. Proved on 2026-12-08:
+
+| Case | Result |
+| --- | --- |
+| Master secret of the named instance, newly created | read allowed |
+| Master secret of a sibling instance | `GetSecretValue` and `DescribeSecret` denied |
+| An account administrator sets or removes the tag | refused (`InvalidParameterException`) |
+| The instance renamed to `-old`, as the restore runbook does | the tag follows the rename, so the retired instance's secret falls out of the allowance |
+| An instance restored from a snapshot under the original name, managed master enabled | its new secret carries the original ARN and is readable; the retired instance's secret is denied |
+
+## The host boundary
+
+The deploy role can update its hosts' inline policies, so a host's reach is whatever the boundary allows. In the same bootstrap run the boundary:
+
+- allows master reads only on secrets whose `aws:rds:primaryDBInstanceArn` is one of the environment's two instance ARNs;
+- drops CloudWatch Logs, which nothing on a host writes;
+- pins every regional action to the environment's region.
+
+Narrowing the boundary alone would change nothing today: a host's own policy already names exact ARNs, and the way to another environment's master runs through the deploy role.
+
+## Reconciling a role
+
+Each scoped policy has a deterministic name, `<prefix>-deploy-<service group>`, and is reconciled as bootstrap reconciles the boundary today: created when absent, given a new default version when its document changed, old versions pruned. On every run bootstrap attaches the scoped policies first and detaches `PowerUserAccess` last, so an interrupted run leaves the role with both and a rerun converges. Bootstrap reports the role's attachments at the end. It leaves alone any attachment it did not make and names it in the report.
+
+`--keep-broad-deploy-role` keeps `PowerUserAccess` attached beside the scoped policies and says so in the report. A later run without the flag detaches it. Bootstrap never reattaches it on its own.
+
+## Sharing an account
+
+Before it changes anything, bootstrap lists the account's boundary policies. Each one's description names its project and environment, so bootstrap can say, for example, "this AWS account also holds staging of acme". It does not refuse: one account per environment stays the recommended layout, which `docs/deploy-aws.md` describes, and this change is the floor for installs that share one.
+
+## One requirement for every cloud
+
+`shared/deploy` states the bound once: an environment's deploy identity reaches only that environment's resources. This change adds it with AWS's scenarios. Google Cloud's change adds its own scenarios to the same requirement. On Google Cloud the bound is the project, so there is no broad role to keep and no flag. The capability table above is the shared inventory: a capability added on one cloud is added on the other in the same pull request.
+
+## Verification
+
+The aws-postgres release live check runs end to end under the scoped role. One denial probe reads a sibling environment's master secret from the deploy session and expects `AccessDenied`. A restore or a tier change runs when its own path changes, as the runbook already requires. Unit tests cover the documents: names, size against IAM's 6,144-character limit at the longest project and environment names, every wildcard resource listed with its reason, and the reconciliation order on fresh, repeated and interrupted runs.
+
+## What stays open
+
+- The role keeps region-wide EC2 reads, resource creation and the calls AWS cannot scope by tag.
+- It can write any `A` record under its environment's domain, a child environment's domain included.
+- It stays fully trusted inside its environment: it runs commands as root on its hosts.
+- Environments bootstrapped with `--keep-broad-deploy-role`, and those not yet bootstrapped again, keep `PowerUserAccess`.
 
 ## Relationship to #9
 
-The scoped deploy policy and narrowed host boundary can be constructed and tested against the existing release. The proposed #9 host-to-runtime STS call is made by a host role. Its runtime role and permission ceiling would be owned by operator bootstrap. Neither creates a deploy-role requirement for general AssumeRole or PassRole. Before release, rebase on the accepted #9 design and run the AWS lifecycle against the resulting host roles, SSM delivery and setup path. If #9 changes the caller of an AWS operation, update its inventory row and tests explicitly. [#9 design under review](https://github.com/vecten/vecten-open/pull/149)
-
-## Limits of the design evidence
-
-The [inventory](inventory.md) traces code and configurations. The exact dependent actions for RDS-managed passwords, EC2 compound operations, first-use service-linked roles, and provider refresh/teardown remain implementation and sandbox proof points. Keep the current user-facing AWS limitation until the replacement and authorized live checks are complete. The [task list](tasks.md) identifies the evidence needed to close #11.
+Issue #9 splits each host into a setup and a runtime identity. It adds host roles and changes no deploy-role capability: the conditioned IAM policy already covers any role carrying the environment's boundary. When it lands, its host roles take the boundary written here.
