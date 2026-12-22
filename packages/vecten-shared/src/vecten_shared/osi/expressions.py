@@ -1,7 +1,11 @@
 """Expression safety shared by the server, CLI validator and compiler."""
 
+from typing import assert_never
+
 import sqlglot
 from sqlglot import exp
+
+from vecten_shared.config import WarehouseKind
 
 FUNCTIONS = frozenset(
     {
@@ -64,12 +68,18 @@ def parse_expression(text, dialect=None):
     return tree
 
 
-def selected_expression(element, kind):
+def selected_expression(element, kind: WarehouseKind):
     by_dialect = {
         entry["dialect"]: entry["expression"] for entry in element["expression"]["dialects"]
     }
-    if kind == "snowflake" and "SNOWFLAKE" in by_dialect:
-        return parse_expression(by_dialect["SNOWFLAKE"], "snowflake")
+    match kind:
+        case "snowflake":
+            if "SNOWFLAKE" in by_dialect:
+                return parse_expression(by_dialect["SNOWFLAKE"], "snowflake")
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     if "ANSI_SQL" not in by_dialect:
         raise DialectMissing(element.get("name"))
     return parse_expression(by_dialect["ANSI_SQL"])

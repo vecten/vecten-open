@@ -5,12 +5,14 @@ import tempfile
 from collections.abc import Sequence
 from importlib import resources
 from pathlib import Path
+from typing import assert_never
 
 from copier import run_copy
 
 from vecten.knowhow.render import vendor_skills
 from vecten.scaffold.baseline import BASELINE, write_baseline
 from vecten.scaffold.params import ScaffoldParams
+from vecten_shared.config import WarehouseKind
 
 OWNER_FILES = frozenset({"osi/metrics.json", "evals/semantic.yaml"})
 
@@ -21,12 +23,21 @@ def template_root() -> Path:
     return Path(str(resources.files("vecten.scaffold")))
 
 
-def DEPLOY_LAYER_PATHS(cloud: str, warehouse: str, components: Sequence[str]) -> list[str]:
+def DEPLOY_LAYER_PATHS(
+    cloud: str, warehouse: WarehouseKind, components: Sequence[str]
+) -> list[str]:
     paths = ["deploy/envs/prod.tfvars"]
     modules = ("main", "variables", "backend", "outputs")
     paths += [f"deploy/terraform/{cloud}/{n}.tf" for n in modules]
-    if warehouse == "snowflake" and "platform" in components:
-        paths += [f"deploy/terraform/snowflake/{n}.tf" for n in ("main", "variables", "backend")]
+    match warehouse:
+        case "snowflake":
+            if "platform" in components:
+                snowflake = ("main", "variables", "backend")
+                paths += [f"deploy/terraform/snowflake/{n}.tf" for n in snowflake]
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     paths += [f".github/workflows/{w}" for w in DEPLOY_WORKFLOWS]
     return paths
 

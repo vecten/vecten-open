@@ -4,8 +4,10 @@ import json
 import re
 from collections import defaultdict
 from importlib import resources
+from typing import assert_never
 from urllib.parse import urlparse
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi import OSI_VERSION
 from vecten_shared.osi.generate import classify
 
@@ -347,7 +349,7 @@ _POSTGRES_HEADER = (
 
 
 def provisioner_script(
-    kind, *, issuer, database=None, public_key=None, names=None, source_areas=()
+    kind: WarehouseKind, *, issuer, database=None, public_key=None, names=None, source_areas=()
 ):
     """The administrator's setup SQL: Postgres takes the warehouse's `database`, Snowflake
     every name from `names`."""
@@ -355,11 +357,12 @@ def provisioner_script(
         raise ValueError("MCP issuer must be an HTTPS URL")
     if not all(re.fullmatch(r"[a-z][a-z0-9]{0,52}", area) for area in source_areas):
         raise ValueError("invalid source layer area")
-    if kind == "postgres":
-        areas = ",".join(source_areas)
-        return (
-            _POSTGRES_HEADER
-            + f"""\\set ON_ERROR_STOP on
+    match kind:
+        case "postgres":
+            areas = ",".join(source_areas)
+            return (
+                _POSTGRES_HEADER
+                + f"""\\set ON_ERROR_STOP on
 \\getenv provisioner_password MCP_PROVISIONER_PASSWORD
 \\getenv impersonator_password MCP_IMPERSONATOR_PASSWORD
 SELECT 'CREATE ROLE analyst NOLOGIN'
@@ -379,15 +382,14 @@ SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I '
               r.rolname,n.nspname)
 FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname IN ('core','marts') \\gexec
 """
-            + f"SELECT set_config('vecten.source_layer_areas', '{areas}', false);\n"
-            + postgres_access_helpers()
-        )
-    if (
-        kind != "snowflake"
-        or names is None
-        or not names.account
-        or not re.fullmatch(r"[A-Za-z0-9_.-]+", names.account)
-    ):
+                + f"SELECT set_config('vecten.source_layer_areas', '{areas}', false);\n"
+                + postgres_access_helpers()
+            )
+        case "snowflake":
+            pass
+        case unreachable:
+            assert_never(unreachable)
+    if names is None or not names.account or not re.fullmatch(r"[A-Za-z0-9_.-]+", names.account):
         raise ValueError("Snowflake setup needs an account locator")
     if public_key is not None and not re.fullmatch(r"[A-Za-z0-9+/=]+", public_key):
         raise ValueError("invalid provisioner public key")
@@ -505,8 +507,14 @@ def _leftover_grants(names):
     )
 
 
-def introspection_document(rows, kind):
-    dialect = "SNOWFLAKE" if kind == "snowflake" else "ANSI_SQL"
+def introspection_document(rows, kind: WarehouseKind):
+    match kind:
+        case "snowflake":
+            dialect = "SNOWFLAKE"
+        case "postgres":
+            dialect = "ANSI_SQL"
+        case unreachable:
+            assert_never(unreachable)
     tables = defaultdict(list)
     for database, schema, table, column, data_type in rows:
         if schema.lower() in {"information_schema", "pg_catalog"}:

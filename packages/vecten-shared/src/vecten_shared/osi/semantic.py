@@ -9,6 +9,7 @@ from functools import cached_property
 
 from sqlglot import exp
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi.documents import list_documents, load_document, merge
 from vecten_shared.osi.expressions import selected_expression
 from vecten_shared.osi.extensions import read_vecten_extension
@@ -42,12 +43,12 @@ class SemanticModel:
     metrics: dict
     relationships: dict
     homes: dict
-    kind: str
+    kind: WarehouseKind
     commit: str
     report: dict
 
     @classmethod
-    def load(cls, directory, *, kind="postgres", commit="local"):
+    def load(cls, directory, *, kind: WarehouseKind = "postgres", commit="local"):
         report = validate_osi(directory, warehouse_kind=kind)
         if not report.ok:
             raise ModelError(report.errors)

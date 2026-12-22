@@ -20,7 +20,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, assert_never
 from urllib.parse import quote
 
 from vecten.deploy.expiry import RENEW_WITHIN
@@ -28,7 +28,7 @@ from vecten.deploy.names import name_prefix, scaleway_bucket_name, scaleway_proj
 from vecten.deploy.scaleway import clients
 from vecten.deploy.scaleway.clients import LOGIN_HINT, ApiError, Credentials
 from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
-from vecten_shared.config import CLOUD_ID_EXPIRY_PREFIX
+from vecten_shared.config import CLOUD_ID_EXPIRY_PREFIX, WarehouseKind
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import scope_for
 from vecten_shared.provider.scaleway import scaleway_resource_name, scaleway_secret_path
@@ -126,7 +126,7 @@ class Layout:
 
     components: tuple[str, ...]
     profile: str
-    warehouse: str
+    warehouse: WarehouseKind
 
     @property
     def ordered(self) -> list[str]:
@@ -146,7 +146,13 @@ class Layout:
 
     def generated_names(self) -> list[str]:
         """The credentials the setup host creates; mirrors the module's `generated_secrets`."""
-        managed = "platform" in self.components and self.warehouse == "postgres"
+        match self.warehouse:
+            case "postgres":
+                managed = "platform" in self.components
+            case "snowflake":
+                managed = False
+            case unreachable:
+                assert_never(unreachable)
         names = []
         if "platform" in self.components:
             names.append("AIRFLOW_DB_PASSWORD")

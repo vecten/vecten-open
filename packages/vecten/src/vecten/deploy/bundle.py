@@ -20,7 +20,7 @@ import tempfile
 from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 
 import certifi
 import yaml
@@ -391,8 +391,14 @@ def _write_postgres_authorities(
             shutil.copyfile(RDS_ROOTS, target)
         else:
             shutil.copyfile(certifi.where(), target)
-    if config.warehouse.kind == "postgres" and config.warehouse.existing:
-        shutil.copyfile(external_ca(project_root), directory / "external.pem")
+    match config.warehouse.kind:
+        case "postgres":
+            if config.warehouse.existing:
+                shutil.copyfile(external_ca(project_root), directory / "external.pem")
+        case "snowflake":
+            pass
+        case unreachable:
+            assert_never(unreachable)
 
 
 def content_mtime(data: bytes) -> int:

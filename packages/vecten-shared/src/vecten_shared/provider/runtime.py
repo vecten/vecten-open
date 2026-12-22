@@ -7,6 +7,7 @@ because code on the VMs never holds the credentials they need.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import assert_never
 
 from vecten_shared.config import VectenConfig, load_config
 from vecten_shared.output import ExitCode, Failure
@@ -99,10 +100,14 @@ class OutputsRuntimeProvider:
         self._check_env(env)
         if db == "warehouse":
             warehouse = self.config().warehouse
-            if warehouse.kind == "snowflake":
-                return self._snowflake_warehouse()
-            if warehouse.existing:
-                return self._existing_postgres_warehouse()
+            match warehouse.kind:
+                case "snowflake":
+                    return self._snowflake_warehouse()
+                case "postgres":
+                    if warehouse.existing:
+                        return self._existing_postgres_warehouse()
+                case unreachable:
+                    assert_never(unreachable)
         for key, instance in self.outputs().postgres.items():
             if db in instance.databases:
                 return ConnectionSpec(

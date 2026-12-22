@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Literal
+from typing import Literal, assert_never
 
 import yaml
 
@@ -590,11 +590,15 @@ def generate_compose(
     """
     hosts = _hosts(mode, hosts)
     # Each environment names its own Snowflake account in its tfvars, which the hosts lack.
-    account_env = (
-        {SNOWFLAKE_ACCOUNT_VAR: snowflake_account}
-        if mode == "vm" and config.warehouse.kind == "snowflake" and snowflake_account
-        else {}
-    )
+    account_env: dict[str, str] = {}
+    match config.warehouse.kind:
+        case "snowflake":
+            if mode == "vm" and snowflake_account:
+                account_env = {SNOWFLAKE_ACCOUNT_VAR: snowflake_account}
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     services: dict[str, dict] = {}
     volumes: dict[str, dict] = {}
     with_platform = "platform" in host_components

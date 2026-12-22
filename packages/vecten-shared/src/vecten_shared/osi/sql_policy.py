@@ -2,10 +2,13 @@
 
 import re
 from dataclasses import dataclass
+from typing import assert_never
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
+
+from vecten_shared.config import WarehouseKind
 
 EXPLAIN_OPTIONS = frozenset(
     {
@@ -52,7 +55,7 @@ def _references(tree, kind):
     return sorted(tables), sorted(columns)
 
 
-def read_statement(text, *, kind, row_cap=1000):
+def read_statement(text, *, kind: WarehouseKind, row_cap=1000):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("SQL must be a nonempty string")
     if row_cap is not None and (type(row_cap) is not int or row_cap < 1):
@@ -80,14 +83,21 @@ def read_statement(text, *, kind, row_cap=1000):
             return ReadStatement(
                 "EXPLAIN " + options + inner.sql, inner.tree, inner.tables, inner.columns
             )
-        if first == "SHOW" and kind == "postgres":
-            if not re.fullmatch(
-                r"SHOW\s+(?:[A-Za-z_][A-Za-z0-9_.]*|TIME ZONE|TRANSACTION ISOLATION LEVEL)\s*;?",
-                text,
-                re.IGNORECASE,
-            ):
-                raise ValueError("SHOW must name one setting")
-            return ReadStatement(text.rstrip(";"), None, [], [])
+        if first == "SHOW":
+            match kind:
+                case "postgres":
+                    if not re.fullmatch(
+                        r"SHOW\s+(?:[A-Za-z_][A-Za-z0-9_.]*|TIME ZONE"
+                        r"|TRANSACTION ISOLATION LEVEL)\s*;?",
+                        text,
+                        re.IGNORECASE,
+                    ):
+                        raise ValueError("SHOW must name one setting")
+                    return ReadStatement(text.rstrip(";"), None, [], [])
+                case "snowflake":
+                    pass
+                case unreachable:
+                    assert_never(unreachable)
         statements = [
             tree
             for tree in sqlglot.parse(text, read=kind, error_message_context=0)

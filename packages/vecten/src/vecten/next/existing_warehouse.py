@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import assert_never
 
 from vecten.next.items import Item
 from vecten.secrets import provisioner_secret_names
@@ -20,14 +21,19 @@ def existing_warehouse_items(root: Path, config: VectenConfig, env: str) -> list
     items = []
     present = set(LocalProvider(root, inside_compose=False).list_secrets())
     missing = [name for name in provisioner_secret_names(config) if name not in present]
-    # On Snowflake the provisioner script generates the provisioner's key pair itself.
-    if missing and config.warehouse.kind == "postgres":
-        command = " && ".join(f"vecten secret set {name}" for name in missing)
-        items.append(Item("command", "Store the provisioner credentials locally", command))
-    # The script names the deployed issuer, which only the deploy layer gives; Snowflake's
-    # External OAuth cannot do without it, so its script waits for the deploy questions.
-    if config.deploy is None and config.warehouse.kind == "snowflake":
-        return items
+    match config.warehouse.kind:
+        case "postgres":
+            if missing:
+                command = " && ".join(f"vecten secret set {name}" for name in missing)
+                items.append(Item("command", "Store the provisioner credentials locally", command))
+        case "snowflake":
+            # The provisioner script generates the provisioner's key pair itself, and names the
+            # deployed issuer, which only the deploy layer gives; Snowflake's External OAuth
+            # cannot do without it, so its script waits for the deploy questions.
+            if config.deploy is None:
+                return items
+        case unreachable:
+            assert_never(unreachable)
     if not script_runs(root, config, env):
         command = "vecten mcp provisioner-script" + (f" --env {env}" if config.deploy else "")
         items.append(Item("command", "Prepare the existing warehouse for the MCP", command))
@@ -41,10 +47,13 @@ def script_runs(root: Path, config: VectenConfig, env: str) -> list[tuple[int, l
     installed, 1 where the run recorded none."""
     # Postgres grants on the one existing warehouse whichever environment the script was run
     # for. Snowflake's External OAuth names an issuer: `env`'s own, or prod's for the laptop.
-    if config.warehouse.kind == "postgres":
-        names = [*config.environments, "local"]
-    else:
-        names = [env, "local"] if env == "prod" else [env]
+    match config.warehouse.kind:
+        case "postgres":
+            names = [*config.environments, "local"]
+        case "snowflake":
+            names = [env, "local"] if env == "prod" else [env]
+        case unreachable:
+            assert_never(unreachable)
     runs = []
     for name in dict.fromkeys([env, *names]):
         facts = config.environments.get(name) or EnvironmentFacts()
@@ -66,8 +75,14 @@ def script_runs(root: Path, config: VectenConfig, env: str) -> list[tuple[int, l
 def access_rerun_item(root: Path, config: VectenConfig, env: str) -> Item | None:
     """The provisioner script again while the access procedures it installed for `env` are
     older than the ones this release's MCP needs; only Snowflake's procedures carry a version."""
-    if config.warehouse.kind != "snowflake" or not config.has("mcp"):
-        return None
+    match config.warehouse.kind:
+        case "snowflake":
+            if not config.has("mcp"):
+                return None
+        case "postgres":
+            return None
+        case unreachable:
+            assert_never(unreachable)
     runs = script_runs(root, config, env)
     if not runs:
         return None

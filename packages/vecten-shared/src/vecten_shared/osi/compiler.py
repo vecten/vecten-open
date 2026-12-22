@@ -2,9 +2,11 @@
 
 import copy
 import datetime
+from typing import assert_never
 
 from sqlglot import exp
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi.expressions import DialectMissing, selected_expression
 from vecten_shared.osi.extensions import read_vecten_extension
 from vecten_shared.osi.validate import GRAINS
@@ -197,7 +199,14 @@ class Compiler:
         if not isinstance(value, (str, int, float, bool, type(None))):
             raise ValueError("filter values must be scalar")
         self.parameters.append(value)
-        return "%s" if self.model.kind == "postgres" else "?"
+        kind: WarehouseKind = self.model.kind
+        match kind:
+            case "postgres":
+                return "%s"
+            case "snowflake":
+                return "?"
+            case unreachable:
+                assert_never(unreachable)
 
     def metric_expression(self, name):
         metric = self.model.metrics[name]

@@ -15,11 +15,11 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import assert_never
 from unittest import mock
 
 from vecten_platform.dbt.profile import profile_env
-from vecten_shared.config import VectenConfig
+from vecten_shared.config import VectenConfig, WarehouseKind
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import ConnectionSpec
 from vecten_shared.versions import VERSIONS
@@ -32,7 +32,7 @@ CONTAINER_ENV = "VECTEN_LOCAL_PG_CONTAINER"
 
 @dataclass(frozen=True)
 class LocalTarget:
-    kind: Literal["postgres", "snowflake"]
+    kind: WarehouseKind
     spec: ConnectionSpec
     password: str
     env: dict[str, str]
@@ -247,9 +247,14 @@ def local_target(config: VectenConfig, workdir: Path) -> Generator[LocalTarget]:
 
     workdir.mkdir(parents=True, exist_ok=True)
     database = dataset_database(config)
-    if config.warehouse.kind == "snowflake":
-        with snowflake_emulation(workdir, database=database) as target:
-            yield target
-    else:
-        with disposable_postgres(config.project.name, database=database, workdir=workdir) as target:
-            yield target
+    match config.warehouse.kind:
+        case "snowflake":
+            with snowflake_emulation(workdir, database=database) as target:
+                yield target
+        case "postgres":
+            with disposable_postgres(
+                config.project.name, database=database, workdir=workdir
+            ) as target:
+                yield target
+        case unreachable:
+            assert_never(unreachable)

@@ -12,7 +12,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 
 from vecten.deploy.guards import in_actions, require_bootstrapped, require_deployed
 from vecten.deploy.run import control_plane, current_outputs
@@ -169,12 +169,17 @@ def add_admin(
             "the admin already has an account on the existing warehouse; vecten creates no "
             "account there",
         )
-    if config.warehouse.kind == "snowflake":
-        raise Failure(
-            ExitCode.REFUSED,
-            "create the admin user in Snowflake; vecten user add-admin covers Postgres "
-            "warehouses in this release",
-        )
+    match config.warehouse.kind:
+        case "snowflake":
+            raise Failure(
+                ExitCode.REFUSED,
+                "create the admin user in Snowflake; vecten user add-admin covers Postgres "
+                "warehouses in this release",
+            )
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     provider = control_plane(config, project_root, env)
     require_bootstrapped(config, env)
     require_deployed(config, env)

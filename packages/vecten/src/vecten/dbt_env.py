@@ -14,6 +14,7 @@ import tempfile
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from typing import assert_never
 
 from vecten.deploy.snowflake import LOADER_PRIVATE_KEY, environment_names
 from vecten.secrets import cloud_store
@@ -364,8 +365,13 @@ def environment_dbt_env(
     root: Path, config: VectenConfig, env: str, args: list[str]
 ) -> Generator[dict[str, str]]:
     """Keep target-specific Ossie documents available through the preflight and command."""
-    if config.warehouse.kind != "snowflake":
-        raise _refuse_postgres(env)
+    match config.warehouse.kind:
+        case "snowflake":
+            pass
+        case "postgres":
+            raise _refuse_postgres(env)
+        case unreachable:
+            assert_never(unreachable)
     store = cloud_store(root, env)
     command = check_prod_command(args) if env == PROD_ENV else ()
     spec = _loader_spec(root, config, env)

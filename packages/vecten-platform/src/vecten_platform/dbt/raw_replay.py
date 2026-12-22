@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import assert_never
 
 from vecten_platform.dbt.local_warehouse import LocalTarget
 
@@ -30,13 +31,18 @@ def _destination(target: LocalTarget):
 
     from vecten_platform.sync.destination import build_destination
 
-    if target.kind == "snowflake":
-        # The emulation keeps the target's database in this file, and DuckDB resolves identifiers
-        # case-insensitively, so `raw_demo.company` answers the emulation's RAW_DEMO.COMPANY.
-        return dlt.destinations.duckdb(
-            str(target.workdir / "fakesnow" / f"{target.spec.database}.db")
-        )
-    return build_destination(target.spec, target.password)
+    match target.kind:
+        case "snowflake":
+            # The emulation keeps the target's database in this file, and DuckDB resolves
+            # identifiers case-insensitively, so `raw_demo.company` answers the emulation's
+            # RAW_DEMO.COMPANY.
+            return dlt.destinations.duckdb(
+                str(target.workdir / "fakesnow" / f"{target.spec.database}.db")
+            )
+        case "postgres":
+            return build_destination(target.spec, target.password)
+        case unreachable:
+            assert_never(unreachable)
 
 
 def _top_level_tables(pipeline) -> list[str]:

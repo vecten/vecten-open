@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+from typing import get_args
+
 import typer
 
 from vecten.cli.context import CliContext
 from vecten.cli.runner import JsonFlag, run_command
 from vecten.knowhow import GUIDES, guide_name, load_costs, load_guide
+from vecten_shared.config import WarehouseKind
 from vecten_shared.output import ExitCode, Failure, Result
 
 VALID_SIZES = ("small", "medium", "large")
 VALID_PROFILES = ("standard", "minimal")
 VALID_COMPONENTS = ("platform", "mcp")
-VALID_WAREHOUSES = ("postgres", "snowflake")
+VALID_WAREHOUSES: tuple[WarehouseKind, ...] = get_args(WarehouseKind)
 
 
 def register(app: typer.Typer) -> None:

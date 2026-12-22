@@ -8,7 +8,7 @@ import re
 import tomllib
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import tomli_w
@@ -608,8 +608,13 @@ class VectenConfig(Strict):
         # Only the platform's Snowflake root creates the per-environment database, warehouse
         # and roles the shared account's names separate environments by.
         if self.warehouse.shared_account:
-            if self.warehouse.kind != "snowflake":
-                raise ValueError("[warehouse] shared_account needs a Snowflake warehouse")
+            match self.warehouse.kind:
+                case "snowflake":
+                    pass
+                case "postgres":
+                    raise ValueError("[warehouse] shared_account needs a Snowflake warehouse")
+                case unreachable:
+                    assert_never(unreachable)
             if not self.has("platform"):
                 raise ValueError("[warehouse] shared_account needs the platform component")
         return self

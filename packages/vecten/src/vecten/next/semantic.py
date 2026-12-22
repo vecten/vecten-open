@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import assert_never
 
 from vecten.next.items import Item
 from vecten.next.modelling import BUILD_COMMAND, BUILD_RECORD, sha256_of
@@ -101,9 +102,15 @@ def _mcp_only_items(root: Path, config: VectenConfig) -> list[Item]:
     items: list[Item] = []
     # Snowflake introspection signs in with a key pair it generates, so only Postgres asks.
     stored = LocalProvider(root, inside_compose=False).list_secrets()
-    if config.warehouse.kind == "postgres" and ADMIN_SECRET not in stored:
-        title = "Store the warehouse admin credential"
-        items.append(Item("command", title, f"vecten secret set {ADMIN_SECRET}"))
+    match config.warehouse.kind:
+        case "postgres":
+            if ADMIN_SECRET not in stored:
+                title = "Store the warehouse admin credential"
+                items.append(Item("command", title, f"vecten secret set {ADMIN_SECRET}"))
+        case "snowflake":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     refine = Item("skill", "Refine the drafted datasets", "semantic")
     if not _count(root / "osi" / "datasets.json", "datasets"):
         title = "Draft osi/datasets.json from the warehouse"

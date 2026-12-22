@@ -6,9 +6,11 @@ import tomllib
 from dataclasses import dataclass
 from datetime import date
 from importlib import resources
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 import yaml
+
+from vecten_shared.config import WarehouseKind
 
 GuideName = Literal["guide", "cloud", "domain", "github"]
 GUIDES: tuple[GuideName, ...] = ("guide", "cloud", "domain", "github")
@@ -107,18 +109,24 @@ class Costs:
         size: str,
         components: list[str],
         profile: str,
-        warehouse: str = "postgres",
+        warehouse: WarehouseKind = "postgres",
     ) -> Estimate:
         t = self.table[cloud]
         components = list(dict.fromkeys(components))
         both = set(components) == {"platform", "mcp"}
+        match warehouse:
+            case "postgres":
+                builds_warehouse = "platform" in components
+            case "snowflake":
+                builds_warehouse = False
+            case unreachable:
+                assert_never(unreachable)
         lines: list[CostLine] = []
         if profile == "minimal":
             # Every cloud's module puts the one host, `main`, on its minimal VM, whatever the
             # components it runs.
             label = "VM (both components)" if both else f"VM ({components[0]})"
             lines.append(CostLine(label, t["vm"]["minimal"]))
-            builds_warehouse = "platform" in components and warehouse == "postgres"
             if builds_warehouse:
                 # A cloud whose minimal instance class differs from the tier's warehouse
                 # class prices it under `postgres_minimal`.
@@ -132,7 +140,7 @@ class Costs:
             if "mcp" in components:
                 lines.append(CostLine("MCP VM", t["vm"][size]))
             lines.append(CostLine("state Postgres", t["postgres"]["state"]))
-            if "platform" in components and warehouse != "snowflake":
+            if builds_warehouse:
                 lines.append(CostLine("warehouse Postgres", t["postgres"][size]))
         lines.append(CostLine("object storage and DNS", t["fixed"]["storage_dns"]))
         return Estimate(monthly_usd=round(sum(line.usd for line in lines), 2), lines=lines)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 
 from vecten.deploy.sizing import TIERS
 from vecten_shared.config import APEX, VectenConfig
@@ -43,7 +43,13 @@ _TEMPLATE = ("${", "%{")
 def has_snowflake_root(config: VectenConfig) -> bool:
     # `init` renders deploy/terraform/snowflake under exactly this condition: the platform
     # builds the warehouse, so an MCP over an existing Snowflake account has no root.
-    return config.warehouse.kind == "snowflake" and "platform" in config.components
+    match config.warehouse.kind:
+        case "snowflake":
+            return "platform" in config.components
+        case "postgres":
+            return False
+        case unreachable:
+            assert_never(unreachable)
 
 
 def env_tfvars_path(project_root: Path, env: str) -> Path:
@@ -136,7 +142,13 @@ def check_tfvars(project_root: Path, config: VectenConfig, env: str) -> dict[str
     if not path.is_file():
         raise no_tfvars(env)
     values = read_tfvars(path)
-    snowflake = config.warehouse.kind == "snowflake"
+    match config.warehouse.kind:
+        case "snowflake":
+            snowflake = True
+        case "postgres":
+            snowflake = False
+        case unreachable:
+            assert_never(unreachable)
     required = REQUIRED + (("snowflake_account",) if snowflake else ())
     missing = [k for k in required if values.get(k) in (None, "")]
     if missing:

@@ -9,6 +9,7 @@ import copy
 import json
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import assert_never, get_args
 
 import sqlglot
 from jsonschema import Draft202012Validator
@@ -16,14 +17,25 @@ from jsonschema.protocols import Validator
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi import OSI_VERSION, load_schema
 from vecten_shared.osi.documents import Document, Model, list_documents, load_document, merge
 from vecten_shared.osi.extensions import read_vecten_extension
 from vecten_shared.osi.issues import Issue, ModelError
 
-DIALECT_FOR: dict[str, tuple[str, ...]] = {
-    "postgres": ("ANSI_SQL",),
-    "snowflake": ("SNOWFLAKE", "ANSI_SQL"),
+
+def _dialects(kind: WarehouseKind) -> tuple[str, ...]:
+    match kind:
+        case "postgres":
+            return ("ANSI_SQL",)
+        case "snowflake":
+            return ("SNOWFLAKE", "ANSI_SQL")
+        case unreachable:
+            assert_never(unreachable)
+
+
+DIALECT_FOR: dict[WarehouseKind, tuple[str, ...]] = {
+    kind: _dialects(kind) for kind in get_args(WarehouseKind)
 }
 READ_DIALECT: dict[str, str | None] = {"ANSI_SQL": None, "SNOWFLAKE": "snowflake"}
 SOURCE_SKIPPED = "source existence skipped: no warehouse connection"
@@ -56,7 +68,7 @@ class Report:
         }
 
 
-def _chosen(element: dict, warehouse_kind: str) -> tuple[str, str] | None:
+def _chosen(element: dict, warehouse_kind: WarehouseKind) -> tuple[str, str] | None:
     entries = (element.get("expression") or {}).get("dialects") or []
     by_dialect = {e.get("dialect"): e.get("expression") for e in entries if isinstance(e, dict)}
     for dialect in DIALECT_FOR[warehouse_kind]:
@@ -65,7 +77,7 @@ def _chosen(element: dict, warehouse_kind: str) -> tuple[str, str] | None:
     return None
 
 
-def expression_for(element: dict, warehouse_kind: str) -> str | None:
+def expression_for(element: dict, warehouse_kind: WarehouseKind) -> str | None:
     chosen = _chosen(element, warehouse_kind)
     return chosen[1] if chosen else None
 
@@ -193,7 +205,7 @@ def _check_fields(model: Model, report: Report) -> None:
             )
 
 
-def _check_dialects(model: Model, warehouse_kind: str, report: Report) -> None:
+def _check_dialects(model: Model, warehouse_kind: WarehouseKind, report: Report) -> None:
     wanted = " or ".join(DIALECT_FOR[warehouse_kind])
     for ds_name, (dataset, path) in model.datasets.items():
         for f in dataset.get("fields") or []:
@@ -340,7 +352,7 @@ def _warnings(name: str, tree: exp.Expr, snapshot: bool, home: str, document: st
 
 
 def _check_metrics(
-    model: Model, fields: dict[str, set[str]], warehouse_kind: str, report: Report
+    model: Model, fields: dict[str, set[str]], warehouse_kind: WarehouseKind, report: Report
 ) -> None:
     snapshot = {
         ds: bool(
@@ -372,7 +384,7 @@ def _check_metrics(
             report.warnings += _warnings(name, tree, snapshot[home], home, document)
 
 
-def validate_osi(osi_dir: Path, *, warehouse_kind: str) -> Report:
+def validate_osi(osi_dir: Path, *, warehouse_kind: WarehouseKind) -> Report:
     report = Report(notes=[SOURCE_SKIPPED])
     if not osi_dir.is_dir():
         message = f"no Ossie directory at {osi_dir}; every project keeps its model under osi/"
