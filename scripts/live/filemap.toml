@@ -14,6 +14,9 @@ paths = ["terraform/scaleway/**", "packages/vecten/src/vecten/deploy/scaleway/**
 scope = "cloud:azure"
 paths = ["terraform/azure/**", "packages/vecten/src/vecten/deploy/azure/**"]
 [[rule]]
+scope = "cloud:gcp"
+paths = ["terraform/gcp/**", "packages/vecten/src/vecten/deploy/gcp/**"]
+[[rule]]
 scope = "warehouse:snowflake"
 paths = ["terraform/snowflake/**", "**/*snowflake*", "**/*snowflake*/**"]
 [[rule]]

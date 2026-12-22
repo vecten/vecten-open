@@ -159,6 +159,39 @@ def test_a_signal_to_preflight_takes_the_running_steps_process_tree_down(tmp_pat
     assert not alive(child)
 
 
+def test_a_signal_while_a_step_starts_takes_its_process_tree_down(preflight, tmp_path, monkeypatch):
+    pidfile = tmp_path / "child.pid"
+    fake_make = tmp_path / "make"
+    fake_make.write_text('#!/bin/sh\nsleep 60 &\necho $! > "$PIDFILE"\nwait\n')
+    fake_make.chmod(0o755)
+    monkeypatch.setenv("PIDFILE", str(pidfile))
+    popen = subprocess.Popen
+
+    # The signal lands once the child runs and before the runner holds its process object.
+    def interrupted_popen(*args, **kwargs):
+        process = popen(*args, **kwargs)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (pidfile.exists() and pidfile.read_text()):
+            time.sleep(0.01)
+        signal.raise_signal(signal.SIGINT)
+        return process
+
+    monkeypatch.setattr(preflight.subprocess, "Popen", interrupted_popen)
+    runner = preflight.MakeTargetRunner(make=str(fake_make), timeout_seconds=30.0)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            runner(preflight.STEPS[0], tmp_path / "sync.log", lambda elapsed: None)
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    child = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and alive(child):
+        time.sleep(0.05)
+    assert not alive(child)
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)

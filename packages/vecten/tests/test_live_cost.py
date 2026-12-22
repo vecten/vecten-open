@@ -29,10 +29,11 @@ def mod():
 
 @pytest.fixture(autouse=True)
 def wrapped(monkeypatch):
-    """Every test runs as the wrapper runs it with Azure verified, but those that remove a
-    marker."""
+    """Every test runs as the wrapper runs it with Azure and Google Cloud verified, but those
+    that remove a marker."""
     monkeypatch.setenv("VECTEN_LIVE", "1")
     monkeypatch.setenv("VECTEN_LIVE_AZURE", "1")
+    monkeypatch.setenv("VECTEN_LIVE_GCP", "1")
 
 
 def entry(project="acme", env="prod", combination="aws-postgres", destroyed_at=None, **extra):
@@ -84,11 +85,13 @@ def test_profiles_follow_the_cloud():
         calls.append((cloud, profile, warehouse))
         return 0.0
 
-    mod().estimate(["aws-snowflake", "scaleway-postgres", "azure-snowflake"], 1, monthly)
+    combinations = ["aws-snowflake", "scaleway-postgres", "azure-snowflake", "gcp-postgres"]
+    mod().estimate(combinations, 1, monthly)
     assert calls == [
         ("aws", "standard", "snowflake"),
         ("scaleway", "minimal", "postgres"),
         ("azure", "minimal", "snowflake"),
+        ("gcp", "minimal", "postgres"),
     ]
 
 
@@ -977,3 +980,249 @@ def test_without_a_verified_azure_identity_a_purge_is_refused(tmp_path, monkeypa
     assert code == m.REFUSED
     assert purged == []
     assert "allow.toml has no [azure]" in capsys.readouterr().err
+
+
+# `gcloud ... --format json` output as the Resource Manager, Cloud Asset, IAM and Cloud SQL
+# references document it, with made-up IDs.
+GCP_ACME = {"vecten_project": "acme", "vecten_env": "prod"}
+GCP_GONE = {"vecten_project": "gone", "vecten_env": "prod"}
+
+
+def gcp(template, project_id):
+    return tuple(part.format(project_id=project_id) for part in template)
+
+
+def gcp_outputs(m):
+    return {
+        tuple(m.GCP_PROJECTS): [
+            {"projectId": "example-pg", "projectNumber": "123456789012", "labels": GCP_ACME},
+            {"projectId": "example-bq", "projectNumber": "210987654321", "labels": GCP_GONE},
+            {"projectId": "example-free", "projectNumber": "111111111111"},
+        ],
+        gcp(m.GCP_RESOURCES, "example-pg"): [
+            {
+                "name": "//compute.googleapis.com/projects/example-pg/zones/z/disks/labelled",
+                "assetType": "compute.googleapis.com/Disk",
+                "project": "projects/123456789012",
+                "labels": GCP_GONE,
+            },
+            {
+                "name": "//cloudresourcemanager.googleapis.com/projects/123456789012",
+                "assetType": "cloudresourcemanager.googleapis.com/Project",
+                "project": "projects/123456789012",
+                "labels": GCP_ACME,
+            },
+        ],
+        gcp(m.GCP_RESOURCES, "example-bq"): [],
+        gcp(m.GCP_RESOURCES, "example-free"): [],
+        gcp(m.GCP_ACCOUNTS, "example-pg"): [
+            {"email": "vecten-deploy@example-pg.iam.gserviceaccount.com"},
+            {"email": "vecten-livecheck@example-pg.iam.gserviceaccount.com"},
+            {"email": "123456789012-compute@developer.gserviceaccount.com"},
+        ],
+        gcp(m.GCP_ACCOUNTS, "example-bq"): [],
+        gcp(m.GCP_ACCOUNTS, "example-free"): [
+            {"email": "vecten-plan@example-free.iam.gserviceaccount.com"}
+        ],
+        gcp(m.GCP_INSTANCES, "example-pg"): [{"name": "vecten-acme-prod-main"}],
+        gcp(m.GCP_INSTANCES, "example-bq"): [],
+        gcp(m.GCP_INSTANCES, "example-free"): [],
+        gcp(m.GCP_BACKUPS, "example-pg"): [
+            {"name": "live-backup", "instance": "vecten-acme-prod-main"},
+        ],
+        gcp(m.GCP_BACKUPS, "example-bq"): [
+            {"name": "final-snapshot", "instance": "vecten-gone-prod-main"},
+        ],
+        gcp(m.GCP_BACKUPS, "example-free"): [],
+    }
+
+
+def gcp_real(monkeypatch, outputs, environments=()):
+    m = mod()
+    envs = [m.Environment.parse(e) for e in environments]
+
+    def run(cmd, **kw):
+        value = outputs[tuple(cmd)]
+        if isinstance(value, Fail):
+            return Run(returncode=1, stderr=value.message)
+        return Run(stdout=json.dumps(value))
+
+    monkeypatch.setattr(m.subprocess, "run", run)
+    return m.real_listers(m.owner_of(envs), envs)
+
+
+def test_gcp_resources_accounts_and_backups_are_found(monkeypatch):
+    table = gcp_real(monkeypatch, gcp_outputs(mod()))
+    assert table[("gcp", "resource")]() == [
+        found(
+            "resource",
+            "//compute.googleapis.com/projects/example-pg/zones/z/disks/labelled",
+            "gone",
+            "prod",
+        )
+    ]
+    assert table[("gcp", "service-account")]() == [
+        found(
+            "service-account", "vecten-deploy@example-pg.iam.gserviceaccount.com", "acme", "prod"
+        ),
+        found("service-account", "vecten-plan@example-free.iam.gserviceaccount.com", "unknown"),
+    ]
+    assert table[("gcp", "backup")]() == [
+        found("backup", "projects/example-bq/backups/final-snapshot", "gone", "prod")
+    ]
+    assert table[("gcp", "project-label")]() == [
+        found("project-label", "example-pg", "acme", "prod"),
+        found("project-label", "example-bq", "gone", "prod"),
+    ]
+
+
+def test_gcp_labels_name_the_environment_as_the_created_file_writes_it(monkeypatch):
+    m = mod()
+    outputs = gcp_outputs(m)
+    outputs[tuple(m.GCP_PROJECTS)] = [
+        {"projectId": "example-pg", "labels": {"vecten_project": "acme-demo", "vecten_env": "qa"}}
+    ]
+    table = gcp_real(
+        monkeypatch, outputs, [entry(project="Acme Demo", env="QA", combination="gcp-postgres")]
+    )
+    assert table[("gcp", "project-label")]() == [
+        found("project-label", "example-pg", "Acme Demo", "QA")
+    ]
+    result = m.sweep(
+        [m.Environment.parse(entry(project="Acme Demo", env="QA", combination="gcp-postgres"))],
+        {("gcp", "project-label"): table[("gcp", "project-label")]},
+    )
+    assert result.leftovers == []
+
+
+def test_a_failing_gcp_listing_is_a_failed_listing(monkeypatch):
+    m = mod()
+    outputs = gcp_outputs(m)
+    outputs[gcp(m.GCP_RESOURCES, "example-bq")] = Fail("ERROR: (gcloud.asset) PERMISSION_DENIED")
+    table = gcp_real(monkeypatch, outputs)
+    result = sweep([entry()], {("gcp", "resource"): table[("gcp", "resource")]})
+    assert result.failed == [
+        "could not list gcp resource: project example-bq:"
+        " gcloud exited 1: ERROR: (gcloud.asset) PERMISSION_DENIED"
+    ]
+    assert [item.name for item in result.leftovers] == [
+        "//compute.googleapis.com/projects/example-pg/zones/z/disks/labelled"
+    ]
+
+
+def test_when_the_gcp_projects_cannot_be_listed_every_gcp_listing_fails(monkeypatch):
+    m = mod()
+    table = gcp_real(monkeypatch, {tuple(m.GCP_PROJECTS): Fail("ERROR: unauthenticated")})
+    kinds = ("resource", "service-account", "backup", "project-label")
+    result = sweep([entry()], {("gcp", kind): table[("gcp", kind)] for kind in kinds})
+    assert len(result.failed) == 4
+    assert all("gcloud exited 1: ERROR: unauthenticated" in line for line in result.failed)
+
+
+def backup_deletes(monkeypatch, outputs, failing=()):
+    m = mod()
+    deleted = []
+
+    def run(cmd, **kw):
+        if cmd[: len(m.GCP_BACKUP_DELETE)] == m.GCP_BACKUP_DELETE:
+            deleted.append(cmd)
+            name = cmd[len(m.GCP_BACKUP_DELETE)]
+            return Run(returncode=1, stderr="ERROR: in use") if name in failing else Run()
+        return Run(stdout=json.dumps(outputs[tuple(cmd)]))
+
+    monkeypatch.setattr(m.subprocess, "run", run)
+    return deleted
+
+
+def gcp_backups_only(m, environments):
+    envs = [m.Environment.parse(e) for e in environments]
+    return listers(**{"gcp:backup": m.real_listers(m.owner_of(envs), envs)[("gcp", "backup")]})
+
+
+def test_delete_requests_only_the_backups_of_the_runs_destroyed_environments(
+    tmp_path, monkeypatch, capsys
+):
+    m = mod()
+    outputs = gcp_outputs(m)
+    outputs[gcp(m.GCP_BACKUPS, "example-free")] = [{"name": "stray", "instance": "gone-too"}]
+    deleted = backup_deletes(monkeypatch, outputs)
+    environments = [
+        entry(combination="gcp-postgres"),
+        entry(project="gone", combination="gcp-postgres", destroyed_at=DESTROYED),
+    ]
+    table = gcp_backups_only(m, environments)
+    created = write_created(tmp_path, *environments)
+    code = m.main(["sweep", "--created", str(created), "--delete-retained-backups"], listers=table)
+    out = capsys.readouterr().out
+    assert deleted == [
+        [*m.GCP_BACKUP_DELETE, "final-snapshot", "--project", "example-bq", "--quiet"]
+    ]
+    assert "delete requested: projects/example-bq/backups/final-snapshot" in out
+    assert "leftover: gcp backup projects/example-free/backups/stray (project unknown)" in out
+    assert code == 1
+
+
+def test_a_failed_backup_delete_exits_4_and_names_the_backup(tmp_path, monkeypatch, capsys):
+    m = mod()
+    backup_deletes(monkeypatch, gcp_outputs(m), failing={"final-snapshot"})
+    environments = [entry(project="gone", combination="gcp-postgres", destroyed_at=DESTROYED)]
+    created = write_created(tmp_path, *environments)
+    code = m.main(
+        ["sweep", "--created", str(created), "--delete-retained-backups", "--json"],
+        listers=gcp_backups_only(m, environments),
+    )
+    document = json.loads(capsys.readouterr().out)
+    assert code == m.LISTING_FAILED
+    assert document["delete_requested"] == []
+    assert document["failed"] == [
+        "could not delete gcp backup projects/example-bq/backups/final-snapshot:"
+        " gcloud exited 1: ERROR: in use"
+    ]
+
+
+def test_without_the_flag_no_backup_is_deleted(tmp_path, monkeypatch):
+    m = mod()
+    deleted = backup_deletes(monkeypatch, gcp_outputs(m))
+    environments = [entry(project="gone", combination="gcp-postgres", destroyed_at=DESTROYED)]
+    created = write_created(tmp_path, *environments)
+    table = gcp_backups_only(m, environments)
+    assert m.main(["sweep", "--created", str(created)], listers=table) == 1
+    assert deleted == []
+
+
+def test_without_the_gcp_marker_the_gcp_listers_are_skipped(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("VECTEN_LIVE_GCP")
+
+    def never():
+        raise AssertionError("a Google Cloud listing ran")
+
+    kinds = ("resource", "service-account", "backup", "project-label")
+    table = listers(**{f"gcp:{kind}": never for kind in kinds})
+    created = write_created(tmp_path, entry())
+    assert mod().main(["sweep", "--created", str(created), "--json"], listers=table) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == ["gcp"]
+    assert mod().main(["sweep", "--created", str(created)], listers=table) == 0
+    assert "gcp not swept: allow.toml has no [gcp]" in capsys.readouterr().out
+
+
+def test_a_skipped_gcp_sweep_of_a_run_with_gcp_environments_is_a_failed_listing(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.delenv("VECTEN_LIVE_GCP")
+    m = mod()
+    created = write_created(tmp_path, entry(combination="gcp-postgres"))
+    assert m.main(["sweep", "--created", str(created)], listers=listers()) == m.LISTING_FAILED
+    assert "could not list gcp: the created file has gcp environments" in capsys.readouterr().out
+
+
+def test_without_a_verified_gcp_identity_a_backup_delete_is_refused(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("VECTEN_LIVE_GCP")
+    m = mod()
+    deleted = backup_deletes(monkeypatch, gcp_outputs(m))
+    created = write_created(
+        tmp_path, entry(project="gone", combination="gcp-postgres", destroyed_at=DESTROYED)
+    )
+    code = m.main(["sweep", "--created", str(created), "--delete-retained-backups"])
+    assert code == m.REFUSED
+    assert deleted == []
+    assert "allow.toml has no [gcp]" in capsys.readouterr().err

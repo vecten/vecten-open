@@ -23,14 +23,21 @@ COMBOS = (
     "scaleway-snowflake",
     "azure-postgres",
     "azure-snowflake",
+    "gcp-postgres",
 )
-DEFAULT = {"aws": "aws-snowflake", "scaleway": "scaleway-postgres", "azure": "azure-postgres"}
+DEFAULT = {
+    "aws": "aws-snowflake",
+    "scaleway": "scaleway-postgres",
+    "azure": "azure-postgres",
+    "gcp": "gcp-postgres",
+}
 SCOPES = (
     "none",
     "shared",
     "cloud:aws",
     "cloud:scaleway",
     "cloud:azure",
+    "cloud:gcp",
     "warehouse:snowflake",
     "warehouse:postgres",
 )

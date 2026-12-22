@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -25,6 +26,10 @@ SUB = "bbbbbbbb-0000-0000-0000-000000000000"
 AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 AZ_APP = "cccccccc-0000-0000-0000-000000000000"
 AZ_SECRET = "Az8Q~exampleClientSecretValue0000000000"
+GCP_ACCOUNT = "live@example-pg.iam.gserviceaccount.com"
+GCP_PRIVATE_KEY = (
+    "-----BEGIN PRIVATE KEY-----\nMIIEexamplePrivateKeyBody0000\n-----END PRIVATE KEY-----\n"
+)
 
 ALLOW_TOML = f"""\
 [aws]
@@ -34,6 +39,9 @@ organization_id = "{ORG}"
 [azure]
 tenant_id = "{TENANT}"
 subscription_id = "{SUB}"
+[gcp]
+projects = ["example-pg", "example-bq"]
+service_account = "live@example-pg.iam.gserviceaccount.com"
 [snowflake]
 account = "EXAMPLE"
 [github]
@@ -44,6 +52,7 @@ ALLOW = {
     "aws": {"account_id": "111111111111"},
     "scaleway": {"organization_id": ORG},
     "azure": {"tenant_id": TENANT, "subscription_id": SUB},
+    "gcp": {"projects": ["example-pg", "example-bq"]},
     "snowflake": {"account": "EXAMPLE"},
     "github": {"sandbox_org": "example-sandbox", "upstream_repo": "vecten/vecten-open"},
 }
@@ -51,6 +60,7 @@ GOOD = {
     "aws": "111111111111",
     "scaleway": [ORG],
     "azure": [f"{TENANT}/{SUB}"],
+    "gcp": ["example-bq", "example-pg"],
     "snowflake": "EXAMPLE",
     "github": ["example-sandbox/demo-aws-postgres"],
 }
@@ -161,7 +171,8 @@ DENIED_TEXT = (
     ' (subpath "/Users/example/.config/vecten-livecheck/home-plain")'
     ' (subpath "/Users/example/.config/vecten-livecheck/snowflake/logs")'
     ' (subpath "/Users/example/.config/vecten-livecheck/github/gh")'
-    ' (subpath "/Users/example/.config/vecten-livecheck/azure/cli"))'
+    ' (subpath "/Users/example/.config/vecten-livecheck/azure/cli")'
+    ' (subpath "/Users/example/.config/vecten-livecheck/gcp/cli"))'
     '(deny file-write* (literal "/Users/example/.zshrc") (literal "/Users/example/.zprofile")'
     ' (literal "/Users/example/.zshenv") (literal "/Users/example/.bashrc")'
     ' (literal "/Users/example/.bash_profile") (literal "/Users/example/.profile")'
@@ -205,7 +216,15 @@ CREDENTIAL_VARIABLES = {
     "ARM_CLIENT_SECRET",
     "ARM_TENANT_ID",
     "ARM_SUBSCRIPTION_ID",
+    "CLOUDSDK_CONFIG",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_OAUTH_ACCESS_TOKEN",
+    "GOOGLE_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "GCLOUD_PROJECT",
+    "CLOUDSDK_CORE_PROJECT",
     "VECTEN_LIVE",
+    "VECTEN_LIVE_GCP",
 }
 LAUNCHER = REPO / "scripts/live/live"
 IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
@@ -241,6 +260,7 @@ def home(tmp_path):
         ),
         "azure/cli/azureProfile.json": az_profile(),
         "azure/cli/service_principal_entries.json": az_stored((AZ_APP, TENANT)),
+        "gcp/livecheck.json": gcp_key(),
         "github/sandbox.toml": 'app_id = "12345"\ninstallation_id = "987654"\nkey = "app.pem"\n',
         "github/upstream.toml": 'app_id = "12345"\ninstallation_id = "987655"\nkey = "app.pem"\n',
     }
@@ -249,7 +269,20 @@ def home(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     (root / "github/gh").mkdir()
+    (root / "gcp/cli").mkdir()
     return root
+
+
+def gcp_key(**changes):
+    key = {
+        "type": "service_account",
+        "project_id": "example-pg",
+        "private_key_id": "0123456789abcdef0123456789abcdef01234567",
+        "private_key": GCP_PRIVATE_KEY,
+        "client_email": GCP_ACCOUNT,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    return json.dumps({k: v for k, v in (key | changes).items() if v is not None})
 
 
 def script(path, body):
@@ -269,6 +302,11 @@ def fake_clis(tmp_path, **overrides):
         "aws": printing(AWS_OUTPUT),
         "scw": printing(SCW_OUTPUT),
         "az": printing(AZ_OUTPUT),
+        "gcloud": """case "$1" in
+          auth) echo '[{"account":"live@example-pg.iam.gserviceaccount.com","status":"ACTIVE"}]';;
+          projects) echo '[{"projectId":"example-pg"},{"projectId":"example-bq"}]';;
+          *) exit 2;;
+        esac""",
         "snow": printing(SNOW_OUTPUT),
         "gh": (
             'case "$GH_TOKEN" in\n'
@@ -355,11 +393,19 @@ def test_inherited_credentials_never_reach_the_command(tmp_path):
         "GIT_CONFIG_GLOBAL": "/Users/example/.gitconfig",
         "DOCKER_CONFIG": "/Users/example/.docker",
         "XDG_CONFIG_HOME": "/Users/example/.config",
+        "CLOUDSDK_CONFIG": "/Users/example/.config/gcloud",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/Users/example/personal.json",
+        "GOOGLE_OAUTH_ACCESS_TOKEN": "ya29.personal",
+        "GOOGLE_CREDENTIALS": "{}",
+        "GOOGLE_CLOUD_PROJECT": "personal",
+        "GCLOUD_PROJECT": "personal",
+        "CLOUDSDK_CORE_PROJECT": "personal",
+        "CLOUDSDK_CORE_ACCOUNT": "me@example.com",
         "HOME": str(tmp_path / "real"),
         "PATH": "/bin",
     }
     root = home(tmp_path)
-    env = mod().tool_env(root, base, github_token="ghs_minted", azure=True)
+    env = mod().tool_env(root, base, github_token="ghs_minted", azure=True, gcp=True)
     assert env["AWS_PROFILE"] == "livecheck" and env["GH_TOKEN"] == "ghs_minted"
     assert (
         not {
@@ -396,6 +442,13 @@ def test_inherited_credentials_never_reach_the_command(tmp_path):
             "TF_TOKEN_app_terraform_io",
             "VECTEN_GH_RUNNER",
             "XDG_CONFIG_HOME",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_OAUTH_ACCESS_TOKEN",
+            "GOOGLE_CREDENTIALS",
+            "GOOGLE_CLOUD_PROJECT",
+            "GCLOUD_PROJECT",
+            "CLOUDSDK_CORE_PROJECT",
+            "CLOUDSDK_CORE_ACCOUNT",
         }
         & env.keys()
     )
@@ -413,7 +466,23 @@ def test_inherited_credentials_never_reach_the_command(tmp_path):
     assert env["AZURE_CORE_COLLECT_TELEMETRY"] == "no"
     assert env["AZURE_LOGGING_ENABLE_LOG_FILE"] == "no"
     assert env["AZURE_CORE_ENCRYPT_TOKEN_CACHE"] == "false"
+    assert env["CLOUDSDK_CONFIG"] == str(root / "gcp/cli")
+    assert env["CLOUDSDK_CORE_DISABLE_PROMPTS"] == "1"
+    assert env["CLOUDSDK_CORE_DISABLE_USAGE_REPORTING"] == "true"
+    assert env["CLOUDSDK_CORE_DISABLE_FILE_LOGGING"] == "true"
+    assert env["VECTEN_LIVE_GCP"] == "1"
     assert env["VECTEN_LIVE"] == "1"
+
+
+def test_a_run_without_gcp_or_credentials_gets_no_gcloud_settings(tmp_path):
+    root = home(tmp_path)
+    base = {"PATH": "/bin", "HOME": str(tmp_path / "real")}
+    for env in (
+        mod().tool_env(root, base, github_token=""),
+        mod().tool_env(root, base, github_token="", credentials=False, gcp=True),
+    ):
+        assert not {key for key in env if key.startswith(("CLOUDSDK_", "GOOGLE_"))}
+        assert "VECTEN_LIVE_GCP" not in env
 
 
 def test_the_snowflake_probe_names_the_livecheck_connection():
@@ -855,6 +924,130 @@ def test_an_unusable_azure_login_file_is_a_refusal(tmp_path, content, reason):
     assert f"azure FAIL: {reason}" in doctor.stdout.splitlines()
 
 
+def test_the_command_gets_the_gcp_key_file_from_the_credential_home(tmp_path):
+    root = home(tmp_path)
+    fake_clis(tmp_path, vecten='echo "$GOOGLE_APPLICATION_CREDENTIALS $CLOUDSDK_CONFIG"')
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{root / 'gcp/livecheck.json'} {root / 'gcp/cli'}\n"
+
+
+def test_a_run_with_gcp_verified_tells_the_sweep_so(tmp_path):
+    home(tmp_path)
+    fake_clis(tmp_path, vecten='echo "${VECTEN_LIVE_GCP:-unset}"')
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "1\n"
+
+
+def test_gcloud_is_an_allowed_command(tmp_path):
+    home(tmp_path)
+    fake_clis(tmp_path)
+    body = (
+        (tmp_path / "bin/gcloud")
+        .read_text()
+        .replace('case "$1" in', 'case "$1" in\n  info) exit 5;;')
+    )
+    script(tmp_path / "bin/gcloud", body.removeprefix("#!/bin/sh\n"))
+    assert access(tmp_path, "run", "--", "gcloud", "info").returncode == 5
+
+
+def without_gcp(tmp_path):
+    allow = home(tmp_path) / "allow.toml"
+    allow.write_text(
+        ALLOW_TOML.replace(
+            f'[gcp]\nprojects = ["example-pg", "example-bq"]\nservice_account = "{GCP_ACCOUNT}"\n',
+            "",
+        )
+    )
+
+
+def test_without_gcp_in_allow_toml_no_google_variable_is_set(tmp_path):
+    without_gcp(tmp_path)
+    (tmp_path / "home/gcp/livecheck.json").unlink()
+    echo = 'echo "${GOOGLE_APPLICATION_CREDENTIALS:-unset} ${VECTEN_LIVE_GCP:-unset}"'
+    fake_clis(tmp_path, vecten=echo)
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "unset unset\n"
+
+
+def test_gcloud_without_gcp_in_allow_toml_is_refused(tmp_path):
+    without_gcp(tmp_path)
+    marker = tmp_path / "started"
+    fake_clis(tmp_path, gcloud=f"touch {marker}")
+    result = access(tmp_path, "run", "--", "gcloud", "projects", "list")
+    assert result.returncode == 3
+    assert "gcloud needs [gcp] in allow.toml" in result.stderr
+    assert not marker.exists()
+
+
+def test_an_unverified_run_gets_an_empty_gcloud_folder(tmp_path):
+    without_gcp(tmp_path)
+    fake_clis(
+        tmp_path,
+        vecten='ls -A "$CLOUDSDK_CONFIG"; echo "$CLOUDSDK_CONFIG"'
+        '; touch "$CLOUDSDK_CONFIG/active_config"',
+    )
+    first = access(tmp_path, "run", "--", "vecten")
+    second = access(tmp_path, "run", "--", "vecten")
+    assert first.returncode == 0 and second.returncode == 0, first.stderr + second.stderr
+    # `ls -A` printed nothing, so the folder each run starts with is empty.
+    assert len(first.stdout.splitlines()) == len(second.stdout.splitlines()) == 1
+    first_dir, second_dir = Path(first.stdout.strip()), Path(second.stdout.strip())
+    assert first_dir != second_dir
+    assert second_dir.parent.parent == tmp_path / "home/home/tmp"
+
+
+def test_a_gcloud_folder_signed_in_as_someone_else_is_refused(tmp_path):
+    home(tmp_path)
+    marker = tmp_path / "started"
+    fake_clis(
+        tmp_path,
+        gcloud="""case "$1" in
+          auth) echo '[{"account":"me@example.com","status":"ACTIVE"}]';;
+          projects) echo '[{"projectId":"example-pg"}]';;
+        esac""",
+        vecten=f"touch {marker}",
+    )
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 3
+    assert "gcp: gcp/cli must hold only the active live-check account" in result.stderr
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "no gcp/livecheck.json in the credential home"),
+        ("not json", "gcp/livecheck.json is not JSON"),
+        (gcp_key(type="external_account"), "gcp/livecheck.json is not a service account key"),
+        (gcp_key(private_key=None), "gcp/livecheck.json has no private_key"),
+        (gcp_key(client_email=None), "gcp/livecheck.json has no client_email"),
+        (
+            gcp_key(client_email="other@example-pg.iam.gserviceaccount.com"),
+            "gcp/livecheck.json is for another account than allow.toml names",
+        ),
+    ],
+)
+def test_an_unusable_gcp_key_file_is_a_refusal(tmp_path, content, reason):
+    path = home(tmp_path) / "gcp/livecheck.json"
+    if content is None:
+        path.unlink()
+    else:
+        path.write_text(content)
+    marker = tmp_path / "started"
+    fake_clis(tmp_path, vecten=f"touch {marker}")
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 3
+    assert reason in result.stderr
+    assert "PRIVATE KEY" not in result.stderr
+    assert not marker.exists()
+    doctor = access(tmp_path, "doctor")
+    assert doctor.returncode == 1
+    assert f"gcp FAIL: {reason}" in doctor.stdout.splitlines()
+
+
 def test_a_hanging_probe_is_a_refusal(tmp_path):
     home(tmp_path)
     marker = tmp_path / "started"
@@ -1121,6 +1314,97 @@ def test_secret_values_reads_no_azure_token_file_through_a_link(tmp_path):
     assert "a-secret-only-a-link-reaches" not in mod().secret_values(root)
 
 
+def gcloud_store(path, schema, *rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as db:
+        db.execute(schema)
+        table = schema.split()[2]
+        for row in rows:
+            db.execute(f"insert into {table} values ({', '.join('?' * len(row))})", row)
+    db.close()
+
+
+CREDENTIALS_TABLE = "create table credentials (account_id text primary key, value blob)"
+TOKENS_TABLE = (
+    "create table access_tokens (account_id text primary key, access_token text,"
+    " token_expiry timestamp, rapt_token text, id_token text)"
+)
+
+
+def test_secret_values_takes_gcp_secrets_and_leaves_its_identifiers(tmp_path):
+    root = home(tmp_path)
+    token = "ya29.c.exampleAccessTokenValue000000000000000000"
+    id_token = "eyJhbGciOiJSUzI1NiJ9.exampleIdTokenPayload.signature"
+    log_line = "2026-12-10 06:00:00,000 DEBUG    root            Running [gcloud.projects.list]"
+    config = f"[core]\naccount = {GCP_ACCOUNT}\nproject = example-pg-project\n"
+    (root / "gcp/cli/configurations").mkdir(parents=True)
+    (root / "gcp/cli/configurations/config_default").write_text(config)
+    (root / "gcp/cli/logs/2026.12.10").mkdir(parents=True)
+    (root / "gcp/cli/logs/2026.12.10/06.00.00.000000.log").write_text(f"{log_line}\n")
+    gcloud_store(
+        root / "gcp/cli/credentials.db", CREDENTIALS_TABLE, (GCP_ACCOUNT, gcp_key().encode())
+    )
+    gcloud_store(
+        root / "gcp/cli/access_tokens.db",
+        TOKENS_TABLE,
+        (GCP_ACCOUNT, token, "2026-12-10 07:00:00.000000", None, id_token),
+    )
+    other_key = (
+        "-----BEGIN PRIVATE KEY-----\nMIIEanotherExampleKeyBody00\n-----END PRIVATE KEY-----\n"
+    )
+    legacy = root / f"gcp/cli/legacy_credentials/{GCP_ACCOUNT}/adc.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(gcp_key(private_key=other_key))
+    refresh = "1//0exampleRefreshTokenValue000000000000"
+    (root / "gcp/cli/application_default_credentials.json").write_text(
+        json.dumps({"type": "authorized_user", "client_id": "1", "refresh_token": refresh})
+    )
+    secrets = mod().secret_values(root)
+    assert {GCP_PRIVATE_KEY, token, id_token, other_key, refresh} <= secrets
+    identifiers = {GCP_ACCOUNT, "example-pg", "example-pg-project", log_line}
+    identifiers |= {"0123456789abcdef0123456789abcdef01234567", "2026-12-10 07:00:00.000000"}
+    identifiers |= {"https://oauth2.googleapis.com/token", "service_account"}
+    assert not identifiers & secrets
+
+
+def test_only_an_account_or_a_time_in_a_gcloud_store_is_not_a_secret(tmp_path):
+    root = home(tmp_path)
+    tokens = ["user:a-long-password@example.com", "2026-12-10 07:00:00 and a token"]
+    gcloud_store(
+        root / "gcp/cli/access_tokens.db",
+        "create table t (a text, b text)",
+        (tokens[0], tokens[1]),
+        (GCP_ACCOUNT, "2026-12-10T07:00:00.123456Z"),
+    )
+    secrets = mod().secret_values(root)
+    assert set(tokens) <= secrets
+    assert not {GCP_ACCOUNT, "2026-12-10T07:00:00.123456Z"} & secrets
+
+
+def test_secret_values_reads_every_table_of_a_gcloud_store(tmp_path):
+    root = home(tmp_path)
+    gcloud_store(
+        root / "gcp/cli/access_tokens.db",
+        "create table renamed (who text, what text)",
+        (GCP_ACCOUNT, "a-token-in-a-table-of-another-name"),
+    )
+    assert "a-token-in-a-table-of-another-name" in mod().secret_values(root)
+
+
+def test_secret_values_reads_no_gcloud_store_through_a_link(tmp_path):
+    root = home(tmp_path)
+    outside = tmp_path / "outside.db"
+    gcloud_store(outside, TOKENS_TABLE, (GCP_ACCOUNT, "a-token-only-a-link-reaches", "", "", ""))
+    (root / "gcp/cli/access_tokens.db").symlink_to(outside)
+    assert "a-token-only-a-link-reaches" not in mod().secret_values(root)
+
+
+def test_a_gcloud_store_that_is_no_database_is_read_as_text(tmp_path):
+    root = home(tmp_path)
+    (root / "gcp/cli/credentials.db").write_text("not a database, and long enough to count\n")
+    assert "not a database, and long enough to count" in mod().secret_values(root)
+
+
 def test_redact_replaces_every_secret_of_eight_or_more_characters():
     text = "key abcdefgh and abcdefghijkl and short1"
     assert mod().redact(text, {"abcdefgh", "abcdefghijkl", "short1"}) == (
@@ -1139,6 +1423,7 @@ def test_doctor_reports_every_identity_and_fails_on_one(tmp_path):
         "aws ok",
         f"scaleway FAIL: organization {other} is not the live-check organization",
         "azure ok",
+        "gcp ok",
         "snowflake ok",
         "github-sandbox ok",
         "github-upstream ok",
@@ -1169,6 +1454,7 @@ def test_doctor_fails_an_identity_missing_from_allow_toml(tmp_path):
         "aws ok",
         "scaleway FAIL: not configured in allow.toml",
         "azure ok",
+        "gcp ok",
         "snowflake ok",
         "github-sandbox ok",
         "github-upstream ok",
@@ -1278,7 +1564,16 @@ def test_on_macos_probes_and_command_run_inside_the_os_sandbox(tmp_path):
     )
     calls = invocations(record)
     assert all(call[:2] == ["-p", profile] for call in calls)
-    assert [call[2] for call in calls] == ["aws", "scw", "az", "snow", "gh", "vecten"]
+    assert [call[2] for call in calls] == [
+        "aws",
+        "scw",
+        "az",
+        "gcloud",
+        "gcloud",
+        "snow",
+        "gh",
+        "vecten",
+    ]
     assert calls[-1][2:] == ["vecten", "status"]
 
 
@@ -1372,6 +1667,8 @@ def test_the_os_sandbox_denies_the_credential_files_and_sockets(tmp_path):
     (real / ".aws/credentials").write_text("[default]\n")
     (real / ".azure").mkdir()
     (real / ".azure/msal_token_cache.json").write_text("{}\n")
+    (real / ".config/gcloud").mkdir(parents=True)
+    (real / ".config/gcloud/credentials.db").write_text("x\n")
     (real / ".netrc").write_text("machine example.invalid\n")
     (real / "notes.txt").write_text("readable\n")
     (real / ".pgpass").write_text("localhost:5432:*:example:example\n")
@@ -1408,6 +1705,7 @@ def test_the_os_sandbox_denies_the_credential_files_and_sockets(tmp_path):
 
         assert sandboxed("/bin/cat", str(real / ".aws/credentials")) != 0
         assert sandboxed("/bin/cat", str(real / ".azure/msal_token_cache.json")) != 0
+        assert sandboxed("/bin/cat", str(real / ".config/gcloud/credentials.db")) != 0
         assert sandboxed("/bin/cat", str(real / ".netrc")) != 0
         assert sandboxed("/bin/cat", str(real / "notes.txt")) == 0
         assert sandboxed("/bin/cat", str(real / ".pgpass")) != 0
@@ -1863,6 +2161,7 @@ def throwaway_repository(root, ledger_tag="v1"):
     (root / "scripts/live").mkdir(parents=True)
     combos = ("aws", "scaleway", "azure")
     combos = [f"{cloud}-{warehouse}" for cloud in combos for warehouse in ("postgres", "snowflake")]
+    combos.append("gcp-postgres")
     ledger = "".join(f'{name} = "{ledger_tag}"\n' for name in combos)
     (root / "scripts/live/ledger.toml").write_text(ledger)
     return root
@@ -2768,3 +3067,67 @@ def test_a_credential_in_history_is_named_under_every_path_it_had(tmp_path):
         f"first.tf  (credential value; in a commit: {REWRITE})",
         f"second.tf  (credential value; in a commit: {REWRITE})",
     ]
+
+
+def test_gcp_checks_every_project_and_removes_duplicates():
+    driver = mod()
+    projects = driver.PARSERS["gcp"](
+        '[{"projectId":"outside"},{"projectId":"example-bq"},{"projectId":"outside"}]'
+    )
+    assert projects == ["example-bq", "outside"]
+    assert driver.violations(ALLOW, {**GOOD, "gcp": projects}, "sandbox") == [
+        "gcp: project outside is not a live-check project"
+    ]
+
+
+@pytest.mark.parametrize("output", ["[]", "{}", "[{}]", '[{"projectId":null}]'])
+def test_unreadable_gcp_projects_fail_the_probe(output):
+    with pytest.raises(ValueError):
+        mod().PARSERS["gcp"](output)
+
+
+@pytest.mark.parametrize(
+    "accounts",
+    [
+        [{"account": "other@example.net", "status": "ACTIVE"}],
+        [{"account": "live@example-pg.iam.gserviceaccount.com", "status": ""}],
+        [
+            {"account": "live@example-pg.iam.gserviceaccount.com", "status": "ACTIVE"},
+            {"account": "other@example.net", "status": ""},
+        ],
+    ],
+)
+def test_gcp_doctor_checks_the_dedicated_login_before_listing_projects(tmp_path, accounts):
+    root = home(tmp_path)
+    marker = tmp_path / "listed"
+    fake_clis(
+        tmp_path,
+        gcloud=f"""
+        [ "$CLOUDSDK_CONFIG" = "{root}/gcp/cli" ] || exit 1
+        case "$1" in
+          auth) echo '{json.dumps(accounts)}';;
+          projects) touch "{marker}";;
+        esac
+    """,
+    )
+    result = access(tmp_path, "doctor")
+    assert result.returncode == 1
+    assert "gcp FAIL: gcp/cli must hold only the active live-check account" in result.stdout
+    assert not marker.exists()
+
+
+def test_gcp_project_outside_the_allowlist_blocks_execution(tmp_path):
+    home(tmp_path)
+    marker = tmp_path / "started"
+    fake_clis(
+        tmp_path,
+        gcloud="""case "$1" in
+        auth) echo '[{"account":"live@example-pg.iam.gserviceaccount.com","status":"ACTIVE"}]';;
+        projects) echo '[{"projectId":"other"}]';;
+    esac""",
+        vecten=f'touch "{marker}"',
+    )
+    result = access(tmp_path, "run", "--", "vecten")
+    assert result.returncode == 3
+    assert "gcp: project other is not a live-check project" in result.stderr
+    assert not marker.exists()
