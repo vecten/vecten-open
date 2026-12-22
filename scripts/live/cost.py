@@ -22,8 +22,9 @@ COMBOS = (
     "scaleway-snowflake",
     "azure-postgres",
     "azure-snowflake",
+    "gcp-postgres",
 )
-PROFILE = {"aws": "standard", "scaleway": "minimal", "azure": "minimal"}
+PROFILE = {"aws": "standard", "scaleway": "minimal", "azure": "minimal", "gcp": "minimal"}
 CEILING_USD = 60
 HOURS_PER_MONTH = 730
 REFUSED = 2
@@ -95,6 +96,38 @@ AZ_DELETED_VAULTS = ["az", "keyvault", "list-deleted", "--resource-type", "vault
 AZURE_UNVERIFIED = "allow.toml has no [azure], so the wrapper verified no Azure identity"
 # A purge takes minutes; the next sweep shows whether it finished.
 AZ_PURGE = ["az", "keyvault", "purge", "--no-wait"]
+# The guard has refused any project but the live-check ones, so every project listed is swept.
+GCP_PROJECTS = ["gcloud", "projects", "list", "--format", "json"]
+GCP_RESOURCES = [
+    "gcloud", "asset", "search-all-resources", "--scope", "projects/{project_id}",
+    "--query", "labels.vecten_project:*", "--format", "json",
+]  # fmt: skip
+GCP_ACCOUNTS = [
+    "gcloud", "iam", "service-accounts", "list", "--project", "{project_id}", "--format", "json",
+]  # fmt: skip
+GCP_INSTANCES = [
+    "gcloud",
+    "sql",
+    "instances",
+    "list",
+    "--project",
+    "{project_id}",
+    "--format",
+    "json",
+]
+GCP_BACKUPS = ["gcloud", "sql", "backups", "list", "--project", "{project_id}", "--format", "json"]
+GCP_BACKUP_DELETE = ["gcloud", "sql", "backups", "delete"]
+GCP_LABELS = ("vecten_project", "vecten_env")
+# The project shows among its own labelled resources; the project-label listing reports it.
+GCP_PROJECT_ASSET = "cloudresourcemanager.googleapis.com/Project"
+GCP_LIVECHECK = "vecten-livecheck@"
+GCP_UNVERIFIED = "allow.toml has no [gcp], so the wrapper verified no Google Cloud identity"
+# The marker the wrapper sets for each cloud whose identity it verified, and what a run without
+# it is told.
+UNVERIFIED = {
+    "azure": ("VECTEN_LIVE_AZURE", AZURE_UNVERIFIED),
+    "gcp": ("VECTEN_LIVE_GCP", GCP_UNVERIFIED),
+}
 # Bootstrap's own names: `-<suffix>` after a `vecten-<project>-<env>` prefix.
 OWNED_SUFFIX = re.compile(r"-(deploy|plan|boundary|platform|mcp|main|state(-\d{12})?)")
 
@@ -325,7 +358,28 @@ def _azure_tags(item: Record) -> tuple[str | None, str | None]:
     return project, env
 
 
-def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[str, str], Lister]:
+def _gcp_owner(
+    environments: Sequence[Environment],
+) -> Callable[[object], tuple[str, str | None]]:
+    """The (project, env) a resource's Google Cloud labels name, as the created file spells
+    them: label values are lowercase, so the labels hold the names' slugs."""
+    spelled = {(_slug(e.project), _slug(e.env)): (e.project, e.env) for e in environments}
+
+    def owner(labels: object) -> tuple[str, str | None]:
+        listed = _record(labels or {}, "gcp labels")
+        project, env = (listed.get(key) for key in GCP_LABELS)
+        if not isinstance(project, str) or not project:
+            return UNKNOWN, None
+        if not isinstance(env, str | None):
+            raise ListingError("a gcp label value is not text")
+        return spelled.get((project, env or ""), (project, env))
+
+    return owner
+
+
+def real_listers(
+    owner: Callable[[str], tuple[str, str | None]], environments: Sequence[Environment] = ()
+) -> dict[tuple[str, str], Lister]:
     """Each listing keyed by (cloud, kind), in the order the sweep runs them.
 
     Resources the infrastructure code tags carry their project in the tag. What bootstrap
@@ -469,6 +523,73 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
                 found.append(Found("deleted-vault", _text(vault, "name"), project, env))
         return found
 
+    gcp_owner = _gcp_owner(environments)
+    gcp_projects_once: list = []
+
+    def gcp_projects() -> list[tuple[str, tuple[str, str | None]]]:
+        if not gcp_projects_once:
+            try:
+                listed = run_records(GCP_PROJECTS)
+                gcp_projects_once.append(
+                    [(_text(p, "projectId"), gcp_owner(p.get("labels"))) for p in listed]
+                )
+            except Exception as error:
+                gcp_projects_once.append(error)
+        if isinstance(gcp_projects_once[0], Exception):
+            raise gcp_projects_once[0]
+        return gcp_projects_once[0]
+
+    def per_gcp_project(
+        list_one: Callable[[str, tuple[str, str | None]], list[Found]],
+    ) -> list[Found]:
+        out: list[Found] = []
+        failures = []
+        for project_id, labelled in gcp_projects():
+            try:
+                out += list_one(project_id, labelled)
+            except Exception as error:
+                failures.append(f"project {project_id}: {_first(str(error))}")
+        if failures:
+            raise PartialListing(out, failures)
+        return out
+
+    def gcp_command(template: list[str], project_id: str) -> list[str]:
+        return [part.format(project_id=project_id) for part in template]
+
+    def gcp_resources(project_id: str, _: tuple[str, str | None]) -> list[Found]:
+        return [
+            Found("resource", _text(item, "name"), *gcp_owner(item.get("labels")))
+            for item in run_records(gcp_command(GCP_RESOURCES, project_id))
+            if item.get("assetType") != GCP_PROJECT_ASSET
+        ]
+
+    # Service accounts and backups take no labels; a project holds one environment, the one its
+    # own labels name, so they are that environment's.
+    def gcp_accounts(project_id: str, labelled: tuple[str, str | None]) -> list[Found]:
+        emails = [_text(a, "email") for a in run_records(gcp_command(GCP_ACCOUNTS, project_id))]
+        return [
+            Found("service-account", email, *labelled)
+            for email in emails
+            if email.startswith(PREFIX) and not email.startswith(GCP_LIVECHECK)
+        ]
+
+    def gcp_backups(project_id: str, labelled: tuple[str, str | None]) -> list[Found]:
+        # A live instance's backups go with it; one that outlived its instance is left over.
+        instances = run_records(gcp_command(GCP_INSTANCES, project_id))
+        live = {_text(i, "name") for i in instances}
+        return [
+            Found("backup", f"projects/{project_id}/backups/{_text(b, 'name')}", *labelled)
+            for b in run_records(gcp_command(GCP_BACKUPS, project_id))
+            if _text(b, "instance") not in live
+        ]
+
+    def gcp_labelled_projects() -> list[Found]:
+        return [
+            Found("project-label", project_id, *labelled)
+            for project_id, labelled in gcp_projects()
+            if labelled[0] != UNKNOWN
+        ]
+
     return {
         ("aws", "tagged"): aws_tagged,
         ("aws", "secret"): aws_secrets,
@@ -483,6 +604,10 @@ def real_listers(owner: Callable[[str], tuple[str, str | None]]) -> dict[tuple[s
         ("azure", "resource-group"): azure_groups,
         ("azure", "resource"): azure_resources,
         ("azure", "deleted-vault"): azure_deleted_vaults,
+        ("gcp", "resource"): lambda: per_gcp_project(gcp_resources),
+        ("gcp", "service-account"): lambda: per_gcp_project(gcp_accounts),
+        ("gcp", "backup"): lambda: per_gcp_project(gcp_backups),
+        ("gcp", "project-label"): gcp_labelled_projects,
     }
 
 
@@ -561,6 +686,35 @@ def purge_deleted_vaults(
     return requested, failed
 
 
+def delete_retained_backups(
+    leftovers: Sequence[Leftover], environments: Sequence[Environment]
+) -> tuple[list[str], list[str]]:
+    """Delete each backup among `leftovers` that outlived an instance of a destroyed Google
+    Cloud environment of the run; a final snapshot bills until it is deleted, and another
+    project's is never the run's to remove. Return the backups asked for and a line for each
+    that failed."""
+    destroyed = {
+        (e.project, e.env)
+        for e in environments
+        if e.destroyed_at is not None and _cloud(e) == "gcp"
+    }
+    requested, failed = [], []
+    for item in leftovers:
+        if (item.cloud, item.kind) != ("gcp", "backup") or (
+            item.project,
+            item.env,
+        ) not in destroyed:
+            continue
+        _, project_id, _, backup = item.name.split("/", 3)
+        try:
+            run_cloud([*GCP_BACKUP_DELETE, backup, "--project", project_id, "--quiet"])
+        except ListingError as error:
+            failed.append(f"could not delete gcp backup {item.name}: {_first(str(error))}")
+        else:
+            requested.append(item.name)
+    return requested, failed
+
+
 def load_created(path: Path) -> list[Environment]:
     try:
         document = json.loads(path.read_text())
@@ -632,23 +786,30 @@ def run_sweep(
     as_json: bool,
     listers: dict[tuple[str, str], Lister] | None,
     purge: bool = False,
+    delete_backups: bool = False,
 ) -> int:
     environments = load_created(path)
-    table = listers or real_listers(owner_of(environments))
-    # The wrapper sets the marker only when it has verified the Azure identity; without it `az`
-    # would answer for whatever sign-in it finds.
-    skipped = [] if os.environ.get("VECTEN_LIVE_AZURE") == "1" else ["azure"]
-    if skipped and purge:
+    table = listers or real_listers(owner_of(environments), environments)
+    # The wrapper sets a cloud's marker only when it has verified that cloud's identity; without
+    # it the CLI would answer for whatever sign-in it finds.
+    skipped = [cloud for cloud, (marker, _) in UNVERIFIED.items() if os.environ.get(marker) != "1"]
+    if "azure" in skipped and purge:
         raise Refused(f"cannot purge deleted vaults: {AZURE_UNVERIFIED}")
+    if "gcp" in skipped and delete_backups:
+        raise Refused(f"cannot delete retained backups: {GCP_UNVERIFIED}")
     table = {key: lister for key, lister in table.items() if key[0] not in skipped}
     result = sweep(environments, table)
     requested, purge_failed = (
         purge_deleted_vaults(result.leftovers, environments) if purge else ([], [])
     )
-    failed = [*result.failed, *purge_failed]
+    deleted, delete_failed = (
+        delete_retained_backups(result.leftovers, environments) if delete_backups else ([], [])
+    )
+    failed = [*result.failed, *purge_failed, *delete_failed]
     # A skipped cloud that the created file deployed to cannot have been proven clean.
     failed += [
-        f"could not list {cloud}: the created file has {cloud} environments and {AZURE_UNVERIFIED}"
+        f"could not list {cloud}: the created file has {cloud} environments"
+        f" and {UNVERIFIED[cloud][1]}"
         for cloud in skipped
         if any(_cloud(e) == cloud for e in environments)
     ]
@@ -660,10 +821,12 @@ def run_sweep(
         }
         if purge:
             document["purge_requested"] = requested
+        if delete_backups:
+            document["delete_requested"] = deleted
         print(json.dumps(document))
     else:
         for cloud in skipped:
-            print(f"{cloud} not swept: {AZURE_UNVERIFIED}")
+            print(f"{cloud} not swept: {UNVERIFIED[cloud][1]}")
         for line in failed:
             print(line)
         for item in result.leftovers:
@@ -671,6 +834,8 @@ def run_sweep(
             print(f"leftover: {item.cloud} {item.kind} {item.name} ({where})")
         for name in requested:
             print(f"purge requested: {name}")
+        for name in deleted:
+            print(f"delete requested: {name}")
         if not failed and not result.leftovers:
             print("nothing left on the clouds swept" if skipped else "nothing left")
     if failed:
@@ -700,6 +865,12 @@ def main(
         help="purge the soft-deleted Azure vaults of the created file's destroyed environments;"
         " this cannot be undone",
     )
+    sweeper.add_argument(
+        "--delete-retained-backups",
+        action="store_true",
+        help="delete the Cloud SQL backups that outlived the instances of the created file's"
+        " destroyed Google Cloud environments; this cannot be undone",
+    )
     for sub in (est, spent, sweeper):
         sub.add_argument("--json", action="store_true", help="print one JSON document only")
     args = parser.parse_args(argv)
@@ -717,7 +888,13 @@ def main(
             return run_estimate(args.combinations, args.hours, args.json, price)
         if args.command == "spent":
             return run_spent(args.created, args.json, price, now or datetime.now(UTC))
-        return run_sweep(args.created, args.json, listers, args.purge_deleted_vaults)
+        return run_sweep(
+            args.created,
+            args.json,
+            listers,
+            args.purge_deleted_vaults,
+            args.delete_retained_backups,
+        )
     except Refused as error:
         print(f"cost: {error}", file=sys.stderr)
         return REFUSED
