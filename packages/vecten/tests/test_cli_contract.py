@@ -141,3 +141,18 @@ def test_importing_the_cli_does_not_import_an_azure_sdk():
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "[]"
+
+
+def test_importing_the_cli_does_not_import_a_google_library():
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, vecten.cli.app; "
+            "print(sorted(m for m in sys.modules if m == 'google' or m.startswith('google.')))",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "[]"

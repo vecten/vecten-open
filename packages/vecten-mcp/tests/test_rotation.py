@@ -62,3 +62,16 @@ def test_interruption_after_database_change_keeps_both_candidates_recoverable():
     provider.fail_finalize = False
     rotation.rotate()
     assert provider.value == warehouse.password
+
+
+def test_a_store_that_does_not_serve_the_envelope_leaves_the_password_alone():
+    provider, warehouse, rotation = fixture()
+
+    def refuse(name, value):
+        raise OSError("stored, but not served yet")
+
+    provider.put_secret = refuse
+    with pytest.raises(OSError):
+        rotation.rotate()
+    assert warehouse.password == "old-password"
+    assert rotation.state.get("rotation", "impersonator") is None

@@ -10,15 +10,11 @@ from vecten_shared.provider import ConnectionSpec, Provider, get_provider
 from vecten_shared.provider.local import LOCAL_PG_PORT_ENV, LocalProvider
 
 
-def test_get_provider_lists_the_three_names(tmp_path):
+def test_get_provider_names_every_known_provider(tmp_path):
     with pytest.raises(Failure) as exc:
-        get_provider("gcp", tmp_path)
+        get_provider("nosuch", tmp_path)
     assert exc.value.code == ExitCode.USAGE
-    assert (
-        "aws" in exc.value.message
-        and "scaleway" in exc.value.message
-        and "local" in exc.value.message
-    )
+    assert "aws, scaleway, azure, gcp, local" in exc.value.message
     assert isinstance(get_provider("local", tmp_path), LocalProvider)
 
 

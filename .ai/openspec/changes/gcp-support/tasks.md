@@ -20,9 +20,9 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 
 ## 1. Object store and runtime provider
 
-- [ ] `open_store("gs://…")` with the methods of the other stores; a missing bucket raises, a missing object reads as missing.
-- [ ] `GcpRuntimeProvider` over Secret Manager; it skips secrets the prefix does not own and reports a Google error by type and status only.
-- [ ] `google-auth` and `google-cloud-storage` in `vecten-shared`, resolving with the Airflow image's set; importing the CLI loads no `google.*` module.
+- [x] `open_store("gs://…")` with the methods of the other stores; a missing bucket raises, a missing object reads as missing. [Google's answers](spikes/G13.md) tell them apart.
+- [x] `GcpRuntimeProvider` over Secret Manager; it skips secrets the prefix does not own and reports a Google error by type and status only.
+- [x] `google-auth` and `google-cloud-storage` in `vecten-shared`, resolving with the Airflow image's set; importing the CLI loads no `google.*` module.
 
 ## 2. Terraform root
 

@@ -5,6 +5,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Added
+
+- The platform and MCP runtimes can read secrets from Google Secret Manager and keep build
+  records in Cloud Storage, a first part of Google Cloud support; `init` does not offer it yet.
+
 ### Fixed
 
 - Claude Code can sign in to the MCP: a client metadata document that registers an
