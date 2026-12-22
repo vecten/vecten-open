@@ -1,0 +1,16 @@
+- [x] Build the scaffold on BigQuery with Python 3.14 and test grants after a rebuild. [It builds, and a table's access survives](spikes/BQ3.md).
+- [x] Dry-run the compiled metric goldens against the fixture schema in the BigQuery sandbox, as they stand and with the three proposed compiler changes. All proposed statements pass, except `%` on `FLOAT64`. The [local compilation](spikes/BQ8.md) found 7 of 14 goldens wrong on BigQuery.
+- [x] Decide on an emulator test. The [emulator trial](spikes/BQ7.md) failed on arm64 and amd64 alike, so there is none; local builds use real datasets.
+- [x] Prove workforce identity federation end to end. [It works](spikes/BQ1.md), so people reach BigQuery through a workforce pool.
+- [x] Try a workload identity pool in the project for people. [It works the same way](spikes/BQ2.md) and needs no organization role.
+- [x] Load with dlt without a staging bucket and find the loader's roles. [Job User, and WRITER on two datasets per source](spikes/BQ4.md).
+- [x] Record how the byte limit, cancellation and typed parameters behave. [The byte limit arrives as an HTTP 500](spikes/BQ5.md).
+- [x] Find a custom role that manages access without reading rows. [Six permissions do it](spikes/BQ6.md), but the role can grant itself access.
+- [x] Prove that the role that manages access works when it is granted on single datasets. [It does](spikes/BQ6.md), and other datasets stay out of its reach.
+- [ ] Write the proposal and the spec deltas. They must carry these decisions:
+  - People reach BigQuery through a workforce pool only.
+  - The MCP's role that manages access is granted only on the datasets it publishes, and the documentation says that it can grant itself read access.
+  - Each dlt source gets two datasets, `raw_<source>` and `raw_<source>_staging`.
+  - Errors are mapped by BigQuery's reason, not by HTTP status.
+  - People are identified in the job history and the audit log by `principal_subject`.
+  - A deleted pool, provider or custom role is restored, not created again.
