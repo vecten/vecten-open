@@ -27,7 +27,7 @@ from vecten_platform.dbt.runner import (
     output_tail,
     run_dbt,
 )
-from vecten_shared.config import VectenConfig
+from vecten_shared.config import VectenConfig, not_on_bigquery
 from vecten_shared.names import check_env_name
 from vecten_shared.osi.generate import dataset_database
 from vecten_shared.output import ExitCode, Failure
@@ -370,6 +370,8 @@ def environment_dbt_env(
             pass
         case "postgres":
             raise _refuse_postgres(env)
+        case "bigquery":
+            raise not_on_bigquery("vecten dbt --env")
         case unreachable:
             assert_never(unreachable)
     store = cloud_store(root, env)

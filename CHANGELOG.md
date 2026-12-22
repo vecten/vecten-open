@@ -9,6 +9,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - The platform and MCP runtimes can read secrets from Google Secret Manager and keep build
   records in Cloud Storage, a first part of Google Cloud support; `init` does not offer it yet.
+- The configuration knows BigQuery as a warehouse: its project and location per environment, and
+  the Google credentials that reach it. It is a first part of BigQuery support, refused until the
+  rest is there.
 
 ### Fixed
 

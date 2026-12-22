@@ -176,6 +176,12 @@ def add_admin(
                 "create the admin user in Snowflake; vecten user add-admin covers Postgres "
                 "warehouses in this release",
             )
+        case "bigquery":
+            raise Failure(
+                ExitCode.REFUSED,
+                "vecten user add-admin is not available on BigQuery: give the admin's own Google "
+                "login BigQuery Admin on the data project",
+            )
         case "postgres":
             pass
         case unreachable:

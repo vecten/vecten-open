@@ -1,10 +1,11 @@
 import pytest
 
-from vecten.deploy.tfvars import check_tfvars, env_tfvars_path, read_tfvars
+from vecten.deploy.tfvars import bigquery_settings, check_tfvars, env_tfvars_path, read_tfvars
 from vecten.scaffold.params import ScaffoldParams
 from vecten.scaffold.render import render_project
-from vecten_shared.config import load_config, save_config
+from vecten_shared.config import BIGQUERY_GATE_VAR, load_config, save_config
 from vecten_shared.output import ExitCode, Failure
+from vecten_shared.provider import BigQuerySettings
 
 from .scaffold_matrix import DEPLOY, LOCAL
 
@@ -408,3 +409,114 @@ def test_every_environment_builds_in_the_account_its_runtime_connects_to(tmp_pat
     assert shipped == "ACME-DEV"
     monkeypatch.setenv(SNOWFLAKE_ACCOUNT_VAR, shipped)
     assert OutputsRuntimeProvider(root, "dev")._snowflake_warehouse().account == "ACME-DEV"
+
+
+@pytest.fixture
+def bigquery(project, monkeypatch):
+    """A deployed project moved to BigQuery, with `bigquery_*` still to be set."""
+    monkeypatch.setenv(BIGQUERY_GATE_VAR, "1")
+    config = load_config(project)
+    config.warehouse.kind = "bigquery"
+    save_config(project, config)
+    replace_line(project, "prod", "warehouse", 'warehouse = "bigquery"')
+    return project
+
+
+def add(root, env, **values):
+    path = env_tfvars_path(root, env)
+    path.write_text(path.read_text() + "".join(f'{k} = "{v}"\n' for k, v in values.items()))
+
+
+def second_environment(root, **values):
+    text = env_tfvars_path(root, "prod").read_text()
+    env_tfvars_path(root, "dev").write_text(text)
+    replace_line(root, "dev", "environment", 'environment = "dev"')
+    for key, value in values.items():
+        replace_line(root, "dev", key, f'{key} = "{value}"')
+
+
+@pytest.mark.parametrize(
+    ("given", "missing"),
+    [
+        ({"bigquery_project": "acme-prod"}, ["bigquery_location"]),
+        ({"bigquery_location": "EU"}, ["bigquery_project"]),
+        ({"bigquery_project": "", "bigquery_location": "EU"}, ["bigquery_project"]),
+    ],
+)
+def test_a_missing_bigquery_setting_is_named(bigquery, given, missing):
+    add(bigquery, "prod", **given)
+    failure = refusal(bigquery)
+    assert failure.code == ExitCode.PREREQUISITE
+    assert failure.details["missing"] == missing and missing[0] in failure.message
+
+
+@pytest.mark.parametrize("job_project", [None, "acme-billing"])
+def test_queries_run_in_the_data_project_unless_another_is_named(bigquery, job_project):
+    add(bigquery, "prod", bigquery_project="acme-prod", bigquery_location="EU")
+    if job_project:
+        add(bigquery, "prod", bigquery_job_project=job_project)
+    config = load_config(bigquery)
+    assert bigquery_settings(config, check_tfvars(bigquery, config, "prod")) == BigQuerySettings(
+        project="acme-prod", location="EU", job_project=job_project or "acme-prod"
+    )
+
+
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_two_environments_on_one_bigquery_project_are_refused(bigquery, env):
+    add(bigquery, "prod", bigquery_project="acme-prod", bigquery_location="EU")
+    second_environment(bigquery)
+    failure = refusal(bigquery, env)
+    assert failure.code == ExitCode.REFUSED
+    assert "dev, prod" in failure.message and "'acme-prod'" in failure.message
+    replace_line(bigquery, "dev", "bigquery_project", 'bigquery_project = "acme-dev"')
+    check_tfvars(bigquery, load_config(bigquery), env)
+
+
+def test_on_google_cloud_the_environments_own_project_holds_the_data(bigquery):
+    add(bigquery, "prod", gcp_project="acme-prod", bigquery_location="EU")
+    config = load_config(bigquery)
+    assert config.deploy is not None
+    # The cloud is outside the declared Literal on purpose: no release deploys to it yet.
+    config.deploy.cloud = "gcp"  # ty: ignore[invalid-assignment]
+    settings = bigquery_settings(config, check_tfvars(bigquery, config, "prod"))
+    assert settings == BigQuerySettings("acme-prod", "EU", "acme-prod")
+    second_environment(bigquery, gcp_project="acme-dev")
+    check_tfvars(bigquery, config, "dev")
+    add(bigquery, "dev", bigquery_project="acme-prod")
+    with pytest.raises(Failure, match="name one BigQuery project"):
+        check_tfvars(bigquery, config, "dev")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("bigquery_project", "Acme_Prod"),
+        ("bigquery_location", "e u"),
+        ("bigquery_job_project", "x"),
+    ],
+)
+def test_a_malformed_bigquery_setting_is_refused(bigquery, key, value):
+    values = {"bigquery_project": "acme-prod", "bigquery_location": "EU", key: value}
+    add(bigquery, "prod", **values)
+    failure = refusal(bigquery)
+    assert failure.code == ExitCode.CONFIG and f"{key}: {value!r}" in failure.message
+
+
+@pytest.mark.parametrize(("key", "value"), [("project", "acme-other"), ("location", "US")])
+def test_prods_bigquery_settings_match_vecten_toml(bigquery, key, value):
+    add(bigquery, "prod", bigquery_project="acme-prod", bigquery_location="EU")
+    config = load_config(bigquery)
+    setattr(config.warehouse, key, value)
+    save_config(bigquery, config)
+    failure = refusal(bigquery)
+    assert failure.code == ExitCode.CONFIG
+    assert f"bigquery_{key}" in failure.message and repr(value) in failure.message
+
+
+def test_bigquery_settings_on_postgres_are_a_second_warehouse(project):
+    add(project, "prod", bigquery_location="EU")
+    failure = refusal(project)
+    assert failure.code == ExitCode.CONFIG
+    assert "bigquery_location" in failure.message and SECOND in failure.message
+    config = load_config(project)
+    assert bigquery_settings(config, {}) is None

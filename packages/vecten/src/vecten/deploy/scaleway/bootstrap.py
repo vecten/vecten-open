@@ -149,7 +149,7 @@ class Layout:
         match self.warehouse:
             case "postgres":
                 managed = "platform" in self.components
-            case "snowflake":
+            case "snowflake" | "bigquery":
                 managed = False
             case unreachable:
                 assert_never(unreachable)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import os
 import re
 import tomllib
 from datetime import datetime
@@ -47,7 +48,12 @@ Component = Literal["platform", "mcp"]
 DEFAULT_COMPONENTS: tuple[Component, ...] = ("platform", "mcp")
 Size = Literal["small", "medium", "large"]
 Profile = Literal["standard", "minimal"]
-WarehouseKind = Literal["postgres", "snowflake"]
+WarehouseKind = Literal["postgres", "snowflake", "bigquery"]
+# The kinds `init`, `answer` and `estimate` offer: BigQuery is incomplete, so only a build that
+# sets this variable accepts it.
+OFFERED_WAREHOUSES: tuple[WarehouseKind, ...] = ("postgres", "snowflake")
+BIGQUERY_GATE_VAR = "VECTEN_EXPERIMENTAL_BIGQUERY"
+BIGQUERY_INCOMPLETE = "BigQuery support is not complete in this build"
 Cloud = Literal["aws", "scaleway", "azure"]
 
 
@@ -61,6 +67,37 @@ class ProjectSection(Strict):
     convention_version: int = 1
 
 
+def bigquery_enabled() -> bool:
+    return os.environ.get(BIGQUERY_GATE_VAR) == "1"
+
+
+def not_on_bigquery(what: str) -> Failure:
+    """The refusal for what a BigQuery warehouse does not offer."""
+    return Failure(ExitCode.REFUSED, f"{what} is not available on BigQuery")
+
+
+# A project created under a domain carries it in front, as in `example.com:analytics`.
+BIGQUERY_PROJECT = re.compile(r"(?:[a-z0-9.-]+\.[a-z]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]")
+BIGQUERY_LOCATION = re.compile(r"[A-Za-z][A-Za-z0-9-]{1,31}")
+BIGQUERY_PROJECT_RULE = (
+    "a Google Cloud project ID: 6 to 30 lowercase letters, digits or hyphens, "
+    "starting with a letter"
+)
+BIGQUERY_LOCATION_RULE = "a BigQuery location, for example EU or europe-west3"
+
+
+def bigquery_value_problem(key: str, value: object) -> str | None:
+    """Why `value` cannot be the BigQuery `project`, `job_project` or `location`, or None."""
+    pattern, rule = (
+        (BIGQUERY_LOCATION, BIGQUERY_LOCATION_RULE)
+        if key == "location"
+        else (BIGQUERY_PROJECT, BIGQUERY_PROJECT_RULE)
+    )
+    if isinstance(value, str) and pattern.fullmatch(value):
+        return None
+    return f"{value!r} is not {rule}"
+
+
 class WarehouseSection(Strict):
     kind: WarehouseKind = "postgres"
     existing: bool = False
@@ -68,11 +105,29 @@ class WarehouseSection(Strict):
     port: int | None = None
     database: str | None = None
     account: str | None = None
+    # BigQuery's data project and the location of its datasets.
+    project: str | None = None
+    location: str | None = None
     # The login introspection signs in as, named by warehouse_url.
     admin_user: str | None = None
     # Whether an environment's Snowflake account may hold anything besides that environment;
     # each environment records the value it was first deployed with.
     shared_account: bool = False
+
+    @field_validator("kind")
+    @classmethod
+    def _bigquery_is_gated(cls, value: WarehouseKind) -> WarehouseKind:
+        if value == "bigquery" and not bigquery_enabled():
+            raise ValueError(BIGQUERY_INCOMPLETE)
+        return value
+
+    @field_validator("project", "location")
+    @classmethod
+    def _bigquery_values(cls, value: str | None, info: ValidationInfo) -> str | None:
+        problem = None if value is None else bigquery_value_problem(str(info.field_name), value)
+        if problem:
+            raise ValueError(problem)
+        return value
 
 
 _REGION = re.compile(r"[a-z0-9-]{2,32}")
@@ -611,7 +666,7 @@ class VectenConfig(Strict):
             match self.warehouse.kind:
                 case "snowflake":
                     pass
-                case "postgres":
+                case "postgres" | "bigquery":
                     raise ValueError("[warehouse] shared_account needs a Snowflake warehouse")
                 case unreachable:
                     assert_never(unreachable)
@@ -965,6 +1020,25 @@ def parse_warehouse_locator(url: str) -> WarehouseSection:
             database=segments[0] if segments else None,
             admin_user=admin_user,
         )
+    if scheme == "bigquery":
+        if not bigquery_enabled():
+            raise Failure(ExitCode.USAGE, BIGQUERY_INCOMPLETE)
+        # The authority as written: a project under a domain holds a colon.
+        project = parts.netloc
+        if not project:
+            raise Failure(ExitCode.USAGE, f"warehouse_url {url!r} needs a project")
+        location = parse_qs(parts.query).get("location", [""])[-1]
+        if not location:
+            raise Failure(
+                ExitCode.USAGE,
+                f"warehouse_url {url!r} needs the datasets' location, as in "
+                "bigquery://<project>?location=EU",
+            )
+        for key, value in (("project", project), ("location", location)):
+            problem = bigquery_value_problem(key, value)
+            if problem:
+                raise Failure(ExitCode.USAGE, f"warehouse_url: {problem}")
+        return WarehouseSection(kind="bigquery", existing=True, project=project, location=location)
     raise Failure(
         ExitCode.USAGE,
         f"unsupported warehouse_url scheme {scheme!r}; use postgres://, postgresql:// or "

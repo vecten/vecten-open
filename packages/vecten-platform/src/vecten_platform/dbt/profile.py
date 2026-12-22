@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import assert_never
 
+from vecten_shared.config import not_on_bigquery
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import ConnectionSpec
 
@@ -49,6 +50,8 @@ def profile_env(
                 "SNOWFLAKE_WAREHOUSE": spec.warehouse or "",
                 "SNOWFLAKE_DATABASE": spec.database,
             }
+        case "bigquery":
+            raise not_on_bigquery("the dbt profile")
         case unreachable:
             assert_never(unreachable)
     return {**env, "DBT_TARGET": target, "DBT_THREADS": str(threads)}

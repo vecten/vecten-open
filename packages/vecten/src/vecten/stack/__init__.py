@@ -17,7 +17,7 @@ SNOWFLAKE_MCP_NOTE = (
 def local_components(config: VectenConfig) -> list[str]:
     """The components the local stack runs."""
     match config.warehouse.kind:
-        case "snowflake":
+        case "snowflake" | "bigquery":
             return [c for c in config.components if c != "mcp"]
         case "postgres":
             return list(config.components)

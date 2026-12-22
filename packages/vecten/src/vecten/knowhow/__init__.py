@@ -117,7 +117,7 @@ class Costs:
         match warehouse:
             case "postgres":
                 builds_warehouse = "platform" in components
-            case "snowflake":
+            case "snowflake" | "bigquery":
                 builds_warehouse = False
             case unreachable:
                 assert_never(unreachable)

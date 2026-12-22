@@ -34,7 +34,7 @@ def DEPLOY_LAYER_PATHS(
             if "platform" in components:
                 snowflake = ("main", "variables", "backend")
                 paths += [f"deploy/terraform/snowflake/{n}.tf" for n in snowflake]
-        case "postgres":
+        case "postgres" | "bigquery":
             pass
         case unreachable:
             assert_never(unreachable)

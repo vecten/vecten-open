@@ -10,7 +10,7 @@ from vecten_mcp.audit import bound_sql, bound_sql_hash, receipt_time
 from vecten_mcp.audit_call import current_audit
 from vecten_mcp.failures import AppReadsNothing
 from vecten_mcp.warehouse.base import check_account
-from vecten_shared.config import WarehouseKind
+from vecten_shared.config import WarehouseKind, not_on_bigquery
 from vecten_shared.osi.compiler import pyformat_statement
 from vecten_shared.osi.sql_policy import read_statement
 
@@ -131,6 +131,8 @@ class QueryService:
                         rows = cursor.fetchmany(cap)
                     finally:
                         cursor.close()
+                case "bigquery":
+                    raise not_on_bigquery("running a query")
                 case unreachable:
                     assert_never(unreachable)
         if call:
