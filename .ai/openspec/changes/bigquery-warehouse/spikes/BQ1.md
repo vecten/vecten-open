@@ -30,6 +30,17 @@ The exchange must name the project number as `userProject` in its options. The a
 | Can a deleted provider's or pool's name be reused? | No, `409`. The name stays taken for 30 days. `undelete` restores it at once with its configuration |
 | Is a grant on one pool enough? | Yes, once the pool exists. That account edited its pool and listed its providers, but could not list the organization's pools or create one |
 
+### Tokens issued before a removal
+
+A Google token keeps the groups it was issued with. A second run took two members of `analyst`, removed one from the group and deleted the other's subject from the pool, and kept using the tokens they already had:
+
+| Change | A token issued afterwards | The token they already had |
+| --- | --- | --- |
+| Removed from the group | Refused at once, `403` | Read the table until about 16 minutes after it was issued. Its stated life was 898 s |
+| Subject deleted from the pool | Not tried in this run | Worked 1 s later, refused with `401` by 43 s |
+
+Removing the group's own grant on a dataset does not wait for tokens: the revoke times in the first table were measured with a token issued before the revoke.
+
 The timings are single runs in one project. Google documents longer delays, so tests and the operator documentation should keep the wait the plan sets.
 
 ## What this changes
@@ -39,4 +50,5 @@ The timings are single runs in one project. Google documents longer delays, so t
 3. **Wait for several successes in a row.** New project roles worked, failed again once, then settled. One success does not prove that a grant is in place.
 4. **Restore, do not re-create.** The setup script must `undelete` a deleted pool or provider of its own name.
 5. **The organization role is needed only to create the pool.** An administrator can create the pool, grant Workforce Pool Admin on it, and hold the wider role no longer.
-6. **Deleting a subject blocks that person's name for 30 days.** Adding the same person again must restore the subject, or every sign-in fails. Removing them from their groups is enough to end their access.
+6. **Deleting a subject blocks that person's name for 30 days.** Adding the same person again must restore the subject, or every sign-in fails. Use it only to cut someone off.
+7. **Removal from a group takes up to about 16 minutes to end access.** The specification must state this window. The MCP can shorten it for queries that go through it, by dropping the person's Google token when their groups change. A token that has left the MCP lasts until it expires. To end access sooner, delete the subject.

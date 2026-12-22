@@ -13,6 +13,7 @@
   - The MCP's role that manages access is granted on single datasets, never on the project, and the documentation says that it can grant itself read access there.
   - It is granted on `raw_<source>` only when the connector's `access.groups` names a group. Granting another raw dataset is refused with a message that says what to change.
   - Each dlt source gets two datasets, `raw_<source>` and `raw_<source>_staging`.
+  - Removing a person from a group ends access within about 16 minutes, the life of a token already issued. The MCP drops its own copy at once, and deleting the subject is the fast way to cut someone off.
   - Errors are mapped by BigQuery's reason, not by HTTP status.
   - People are identified in the job history and the audit log by `principal_subject`.
   - A deleted pool, provider or custom role is restored, not created again.
