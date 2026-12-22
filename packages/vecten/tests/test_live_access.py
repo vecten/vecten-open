@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1311,6 +1312,73 @@ def test_secret_values_reads_no_azure_token_file_through_a_link(tmp_path):
     (root / "azure/cli/service_principal_entries.json").unlink()
     (root / "azure/cli/service_principal_entries.json").symlink_to(outside)
     assert "a-secret-only-a-link-reaches" not in mod().secret_values(root)
+
+
+def gcloud_store(path, schema, *rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as db:
+        db.execute(schema)
+        table = schema.split()[2]
+        for row in rows:
+            db.execute(f"insert into {table} values ({', '.join('?' * len(row))})", row)
+    db.close()
+
+
+CREDENTIALS_TABLE = "create table credentials (account_id text primary key, value blob)"
+TOKENS_TABLE = (
+    "create table access_tokens (account_id text primary key, access_token text,"
+    " token_expiry timestamp, rapt_token text, id_token text)"
+)
+
+
+def test_secret_values_takes_gcp_secrets_and_leaves_its_identifiers(tmp_path):
+    root = home(tmp_path)
+    token = "ya29.c.exampleAccessTokenValue000000000000000000"
+    id_token = "eyJhbGciOiJSUzI1NiJ9.exampleIdTokenPayload.signature"
+    log_line = "2026-12-10 06:00:00,000 DEBUG    root            Running [gcloud.projects.list]"
+    config = f"[core]\naccount = {GCP_ACCOUNT}\nproject = example-pg-project\n"
+    (root / "gcp/cli/configurations").mkdir(parents=True)
+    (root / "gcp/cli/configurations/config_default").write_text(config)
+    (root / "gcp/cli/logs/2026.12.10").mkdir(parents=True)
+    (root / "gcp/cli/logs/2026.12.10/06.00.00.000000.log").write_text(f"{log_line}\n")
+    gcloud_store(
+        root / "gcp/cli/credentials.db", CREDENTIALS_TABLE, (GCP_ACCOUNT, gcp_key().encode())
+    )
+    gcloud_store(
+        root / "gcp/cli/access_tokens.db",
+        TOKENS_TABLE,
+        (GCP_ACCOUNT, token, "2026-12-10 07:00:00.000000", None, id_token),
+    )
+    secrets = mod().secret_values(root)
+    assert {GCP_PRIVATE_KEY, token, id_token} <= secrets
+    identifiers = {GCP_ACCOUNT, "example-pg", "example-pg-project", log_line}
+    identifiers |= {"0123456789abcdef0123456789abcdef01234567", "2026-12-10 07:00:00.000000"}
+    identifiers |= {"https://oauth2.googleapis.com/token", "service_account"}
+    assert not identifiers & secrets
+
+
+def test_secret_values_reads_every_table_of_a_gcloud_store(tmp_path):
+    root = home(tmp_path)
+    gcloud_store(
+        root / "gcp/cli/access_tokens.db",
+        "create table renamed (who text, what text)",
+        (GCP_ACCOUNT, "a-token-in-a-table-of-another-name"),
+    )
+    assert "a-token-in-a-table-of-another-name" in mod().secret_values(root)
+
+
+def test_secret_values_reads_no_gcloud_store_through_a_link(tmp_path):
+    root = home(tmp_path)
+    outside = tmp_path / "outside.db"
+    gcloud_store(outside, TOKENS_TABLE, (GCP_ACCOUNT, "a-token-only-a-link-reaches", "", "", ""))
+    (root / "gcp/cli/access_tokens.db").symlink_to(outside)
+    assert "a-token-only-a-link-reaches" not in mod().secret_values(root)
+
+
+def test_a_gcloud_store_that_is_no_database_is_read_as_text(tmp_path):
+    root = home(tmp_path)
+    (root / "gcp/cli/credentials.db").write_text("not a database, and long enough to count\n")
+    assert "not a database, and long enough to count" in mod().secret_values(root)
 
 
 def test_redact_replaces_every_secret_of_eight_or_more_characters():

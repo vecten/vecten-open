@@ -10,6 +10,7 @@ import pwd
 import re
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -143,13 +144,17 @@ TMP_KEPT = 86400
 NOT_SECRET = (
     ("allow.toml",), ("google", "hostnames.txt"), ("google", "oidc-client-id"),
     ("snowflake", "logs"), ("github", "gh"), ("git", "config"), ("home",), ("home-plain",),
-    ("google", "admin.toml"), ("azure", "cli"),
+    ("google", "admin.toml"), ("azure", "cli"), ("gcp", "cli"),
 )  # fmt: skip
 # The `az` folder holds logs, command history and a profile of IDs, which would read as secrets;
 # its secrets are in these two files, the token cache and the service principal's own secret.
 TOKEN_FILES = (
     ("azure", "cli", "msal_token_cache.json"), ("azure", "cli", "service_principal_entries.json"),
 )  # fmt: skip
+# Likewise the `gcloud` folder's secrets: its stored key and its minted tokens, in SQLite.
+SQLITE_TOKEN_STORES = (("gcp", "cli", "credentials.db"), ("gcp", "cli", "access_tokens.db"))
+# A cell of a token store that names an account or a time, and grants no access.
+NOT_A_TOKEN = re.compile(r"[^@\s]+@[^@\s]+|\d{4}-\d\d-\d\d[ T][\d:.]+")
 SSH_REFUSED = "sh -c 'echo \"access: git over SSH is refused; use https://\" >&2; exit 1'"
 MIN_SECRET = 16
 MIN_REDACTED = 8
@@ -159,7 +164,8 @@ IDENTIFIER_KEYS = frozenset(
     "account accountname user username role warehouse database schema host region default_region"
     " default_zone default_organization_id default_project_id authenticator private_key_file"
     " private_key_path expires_at app_id installation_id output appid displayname tenant client_id"
-    " environment realm target".split()
+    " environment realm target client_email private_key_id project_id token_uri auth_uri"
+    " auth_provider_x509_cert_url client_x509_cert_url universe_domain type".split()
 )
 QUOTED = re.compile(r"""(["'])(.*?)\1""")
 ASSIGNED = re.compile(r"^([\w.-]+)\s*[=:]\s*([^=\s].*)$")
@@ -593,6 +599,11 @@ def _skipped(home: Path, path: Path) -> bool:
 
 def _read_regular(path: Path) -> str | None:
     """The text of `path` when it is a regular file itself; wrapped commands can plant links."""
+    data = _read_bytes(path)
+    return None if data is None else data.decode(errors="ignore")
+
+
+def _read_bytes(path: Path) -> bytes | None:
     try:
         # Non-blocking, so a planted pipe cannot hold the open.
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -601,7 +612,7 @@ def _read_regular(path: Path) -> str | None:
     with os.fdopen(descriptor, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             return None
-        return handle.read().decode(errors="ignore")
+        return handle.read()
 
 
 def secret_values(home: Path) -> set[str]:
@@ -615,6 +626,48 @@ def secret_values(home: Path) -> set[str]:
                 values |= _secrets_in(path)
     for relative in TOKEN_FILES:
         values |= _secrets_in(home.joinpath(*relative))
+    for relative in SQLITE_TOKEN_STORES:
+        values |= _secrets_in_store(home.joinpath(*relative))
+    return values
+
+
+def _secrets_in_store(path: Path) -> set[str]:
+    """Every value in a SQLite token store but account names and times; a store that is not a
+    database is read as text.
+
+    The bytes are read as any credential file is, without following a link, and the database
+    is opened from them in memory, so SQLite never opens the path.
+    """
+    data = _read_bytes(path)
+    if not data:
+        return set()
+    db = sqlite3.connect(":memory:")
+    try:
+        db.deserialize(data)
+        tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
+        cells = [
+            cell
+            for table in tables
+            for row in db.execute(f'select * from "{table.replace('"', '""')}"')
+            for cell in row
+        ]
+    except sqlite3.DatabaseError:
+        return _secrets_in(path)
+    finally:
+        db.close()
+    values = set()
+    for cell in cells:
+        text = cell.decode(errors="ignore") if isinstance(cell, bytes) else cell
+        if not isinstance(text, str) or NOT_A_TOKEN.fullmatch(text.strip()):
+            continue
+        try:
+            data_in_cell = json.loads(text)
+        except ValueError:
+            data_in_cell = None
+        if isinstance(data_in_cell, dict | list):
+            values |= _secrets_in_json(data_in_cell)
+        elif len(text) >= MIN_SECRET:
+            values.add(text)
     return values
 
 
