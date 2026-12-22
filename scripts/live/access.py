@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import NoReturn
 
 ALLOWED_EXECUTABLES = frozenset(
-    {"vecten", "aws", "scw", "az", "snow", "gh", "git", "terraform", "uv"}
+    {"vecten", "aws", "scw", "az", "gcloud", "snow", "gh", "git", "terraform", "uv"}
 )
 IDENTITIES = ("aws", "scaleway", "azure", "gcp", "snowflake", "github")
 GITHUB_MODES = ("sandbox", "upstream")
@@ -31,6 +31,12 @@ LIVECHECK = "livecheck"
 # principal's own credentials as `az ad sp create-for-rbac` printed them.
 AZURE_CLI = "azure/cli"
 AZURE_LOGIN = "azure/livecheck.json"
+# The `gcloud` configuration folder, signed in as the live-check service account, and that
+# account's key file, which Terraform and the Google client libraries read.
+GCP_CLI = "gcp/cli"
+GCP_KEY = "gcp/livecheck.json"
+# (identity, the variable naming its CLI's folder, that folder's name in a run's TMPDIR)
+UNVERIFIED_FOLDERS = (("azure", "AZURE_CONFIG_DIR", "azure"), ("gcp", "CLOUDSDK_CONFIG", "gcloud"))
 PROBE_TIMEOUT = 30.0
 TOKEN_COMMAND = [sys.executable, "-I", str(Path(__file__).with_name("github_app.py")), "token"]
 PROBES = {
@@ -203,6 +209,7 @@ def tool_env(
     github_token: str,
     credentials: bool = True,
     azure: bool = False,
+    gcp: bool = False,
 ) -> dict[str, str]:
     # Any variable a tool reads that the wrapper did not set is a way around the credential
     # home, so only identity-free variables pass, and HOME moves so default lookups miss.
@@ -260,6 +267,15 @@ def tool_env(
     if credentials and azure:
         env["AZURE_CONFIG_DIR"] = str(home / AZURE_CLI)
         env["VECTEN_LIVE_AZURE"] = "1"
+    if credentials and gcp:
+        env |= {
+            "CLOUDSDK_CONFIG": str(home / GCP_CLI),
+            "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+            "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
+            # The log files would hold every command line.
+            "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
+            "VECTEN_LIVE_GCP": "1",
+        }
     for index, (key, value) in enumerate(git):
         env[f"GIT_CONFIG_KEY_{index}"] = key
         env[f"GIT_CONFIG_VALUE_{index}"] = value
@@ -312,6 +328,34 @@ def azure_env(home: Path, allow: dict) -> dict[str, str]:
         "ARM_TENANT_ID": tenant,
         "ARM_SUBSCRIPTION_ID": subscription,
     }
+
+
+def gcp_env(home: Path, allow: dict) -> dict[str, str]:
+    """Terraform's and the Google client libraries' login to the test projects: the key file
+    of the account the probe verified `gcloud` is signed in as.
+
+    Only a service account key is accepted: other credential files can name a program that
+    prints a token, or an account to act as.
+    """
+    if "gcp" not in allow:
+        return {}
+    text = _read_regular(home / GCP_KEY)
+    if text is None:
+        raise Refused(f"no {GCP_KEY} in the credential home")
+    try:
+        key = json.loads(text)
+    except ValueError:
+        key = None
+    if not isinstance(key, dict):
+        raise Refused(f"{GCP_KEY} is not JSON")
+    if key.get("type") != "service_account":
+        raise Refused(f"{GCP_KEY} is not a service account key")
+    for field in ("private_key", "client_email"):
+        if not isinstance(key.get(field), str) or not key[field]:
+            raise Refused(f"{GCP_KEY} has no {field}")
+    if key["client_email"] != allow["gcp"].get("service_account"):
+        raise Refused(f"{GCP_KEY} is for another account than allow.toml names")
+    return {"GOOGLE_APPLICATION_CREDENTIALS": str(home / GCP_KEY)}
 
 
 def _az_profile(home: Path) -> set[tuple[str, str, str, str]]:
@@ -649,20 +693,16 @@ def _projects(out: str) -> list[str]:
     return sorted(projects)
 
 
-def _gcp_probe_env(
-    home: Path, env: dict[str, str], allowed: dict, sandbox: list[str], secrets: set[str]
-) -> dict[str, str]:
+def _check_gcloud_login(
+    env: dict[str, str], allowed: dict, sandbox: list[str], secrets: set[str]
+) -> None:
+    """Refuse a `gcloud` folder holding any sign-in but the live-check account's, since the
+    project list reports only what the active one reaches."""
     account = allowed.get("service_account")
     if not isinstance(account, str) or not account.strip():
         raise ProbeFailed("[gcp] service_account must name the live-check account")
-    gcp = env | {
-        "CLOUDSDK_CONFIG": str(home / "gcp/cli"),
-        "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
-        "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
-        "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
-    }
     accounts = _probe(
-        "gcloud", [*sandbox, "gcloud", "auth", "list", "--format=json"], gcp, json.loads, secrets
+        "gcloud", [*sandbox, "gcloud", "auth", "list", "--format=json"], env, json.loads, secrets
     )
     if not (
         isinstance(accounts, list)
@@ -671,8 +711,7 @@ def _gcp_probe_env(
         and accounts[0].get("account") == account
         and accounts[0].get("status") == "ACTIVE"
     ):
-        raise ProbeFailed("gcp/cli must hold only the active live-check account")
-    return gcp
+        raise ProbeFailed(f"{GCP_CLI} must hold only the active live-check account")
 
 
 def _snowflake_account(out: str) -> str:
@@ -749,17 +788,14 @@ def _examine(
             found["github"], reasons["github"] = None, str(failed)
         else:
             secrets.add(token)
-    env = tool_env(home, os.environ, token, azure="azure" in allow)
+    env = tool_env(home, os.environ, token, azure="azure" in allow, gcp="gcp" in allow)
     for name in names:
         if name in allow and name not in found:
             argv = PROBES[name]
             try:
-                probe_env = (
-                    _gcp_probe_env(home, env, allow[name], sandbox, secrets)
-                    if name == "gcp"
-                    else env
-                )
-                found[name] = _probe(argv[0], [*sandbox, *argv], probe_env, PARSERS[name], secrets)
+                if name == "gcp":
+                    _check_gcloud_login(env, allow[name], sandbox, secrets)
+                found[name] = _probe(argv[0], [*sandbox, *argv], env, PARSERS[name], secrets)
             except ProbeFailed as failed:
                 found[name], reasons[name] = None, str(failed)
     return env, found, reasons
@@ -803,8 +839,11 @@ def _run(
         raise Refused(f"--cwd {cwd} is not a directory")
     if command[0] == "az" and "azure" not in allow:
         raise Refused("az needs [azure] in allow.toml, so that its identity is verified")
+    if command[0] == "gcloud" and "gcp" not in allow:
+        raise Refused("gcloud needs [gcp] in allow.toml, so that its identity is verified")
     source = _stdin_file(home, stdin_file) if stdin_file is not None else None
     terraform_azure = azure_env(home, allow)
+    terraform_gcp = gcp_env(home, allow)
     secrets = secret_values(home)
     private = _private_tmp(home)
     sandbox = _os_sandbox(private)
@@ -814,13 +853,15 @@ def _run(
         lines = [*problems, *(f"{name}: {reason}" for name, reason in reasons.items())]
         raise Refused(redact("refused:\n  " + "\n  ".join(lines), secrets))
     env["TMPDIR"] = str(private)
-    if "azure" not in allow:
-        # A sign-in a tool leaves in a folder that outlives the run would answer the next run's
-        # `az` unverified, so this run's folder is new and empty.
-        unverified = private / "azure"
-        unverified.mkdir(mode=0o700)
-        env["AZURE_CONFIG_DIR"] = str(unverified)
-    env |= terraform_azure
+    # A sign-in a tool leaves in a folder that outlives the run would answer the next run's
+    # `az` or `gcloud` unverified, so a run that does not verify that identity gets a new,
+    # empty folder.
+    for name, variable, folder in UNVERIFIED_FOLDERS:
+        if name not in allow:
+            unverified = private / folder
+            unverified.mkdir(mode=0o700)
+            env[variable] = str(unverified)
+    env |= terraform_azure | terraform_gcp
     command = [*sandbox, *command]
     try:
         if source is not None:
@@ -885,9 +926,9 @@ def _doctor() -> int:
             if problems:
                 reason = reasons.get(name) or problems[0].partition(": ")[2]
                 line = f"FAIL: {redact(reason, secrets)}"
-            elif name == "azure":
+            elif name in ("azure", "gcp"):
                 try:
-                    azure_env(home, allow)
+                    (azure_env if name == "azure" else gcp_env)(home, allow)
                 except Refused as refused:
                     line = f"FAIL: {refused}"
         failed |= line != "ok"
