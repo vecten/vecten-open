@@ -7,10 +7,11 @@
 - [x] Record how the byte limit, cancellation and typed parameters behave. [The byte limit arrives as an HTTP 500](spikes/BQ5.md).
 - [x] Find a custom role that manages access without reading rows. [Six permissions do it](spikes/BQ6.md), but the role can grant itself access.
 - [x] Prove that the role that manages access works when it is granted on single datasets. [It does](spikes/BQ6.md), and other datasets stay out of its reach.
-- [ ] Decide which raw datasets the MCP may manage access on. Leaving out all of them [conflicts with raw schema grants](spikes/BQ6.md#conflict-with-raw-schema-grants).
+- [x] Decide which raw datasets the MCP may manage access on. [Those whose connector names a group](spikes/BQ6.md#raw-schema-grants) in `access.groups`.
 - [ ] Write the proposal and the spec deltas. They must carry these decisions:
   - People reach BigQuery through a workforce pool only.
   - The MCP's role that manages access is granted on single datasets, never on the project, and the documentation says that it can grant itself read access there.
+  - It is granted on `raw_<source>` only when the connector's `access.groups` names a group. Granting another raw dataset is refused with a message that says what to change.
   - Each dlt source gets two datasets, `raw_<source>` and `raw_<source>_staging`.
   - Errors are mapped by BigQuery's reason, not by HTTP status.
   - People are identified in the job history and the audit log by `principal_subject`.
