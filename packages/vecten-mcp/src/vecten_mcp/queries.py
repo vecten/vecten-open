@@ -2,6 +2,7 @@
 
 import datetime
 import decimal
+from typing import assert_never
 
 from psycopg import sql as pg_sql
 
@@ -9,6 +10,7 @@ from vecten_mcp.audit import bound_sql, bound_sql_hash, receipt_time
 from vecten_mcp.audit_call import current_audit
 from vecten_mcp.failures import AppReadsNothing
 from vecten_mcp.warehouse.base import check_account
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi.compiler import pyformat_statement
 from vecten_shared.osi.sql_policy import read_statement
 
@@ -45,7 +47,7 @@ STRAY_ROLES = (
 
 
 class QueryService:
-    def __init__(self, state, pools, *, kind):
+    def __init__(self, state, pools, *, kind: WarehouseKind):
         self.state, self.pools, self.kind = state, pools, kind
         # (principal id, groups) -> the groups an app principal queries with, or None for
         # any other principal (AppScopes.query_groups).
@@ -90,41 +92,47 @@ class QueryService:
         with self.pools.acquire(
             caller.principal, caller.session_id, caller.expires_at, roles
         ) as conn:
-            if self.kind == "postgres":
-                with conn.transaction():
-                    conn.execute("SET TRANSACTION READ ONLY")
-                    conn.execute(
-                        pg_sql.SQL("SET LOCAL ROLE {}").format(
-                            pg_sql.Identifier(caller.principal["warehouse_name"])
-                        )
-                    )
-                    if narrowed is not None:
-                        # The session user inherits every role granted to it, so an app
-                        # principal holding one beyond its admitted groups' reads nothing.
-                        stray = conn.execute(STRAY_ROLES, (sorted(roles),)).fetchall()
-                        if stray:
-                            raise AppReadsNothing(
-                                "the app's principal holds roles beyond its admitted groups: "
-                                + ", ".join(sorted(row[0] for row in stray))
+            match self.kind:
+                case "postgres":
+                    with conn.transaction():
+                        conn.execute("SET TRANSACTION READ ONLY")
+                        conn.execute(
+                            pg_sql.SQL("SET LOCAL ROLE {}").format(
+                                pg_sql.Identifier(caller.principal["warehouse_name"])
                             )
-                    conn.execute(
-                        "SELECT set_config('statement_timeout', %s, true)", (str(timeout * 1000),)
-                    )
-                    # psycopg reads every % as placeholder syntax once values are bound.
-                    sent = pyformat_statement(query) if parameters else query
-                    cursor = conn.execute(sent, parameters or None)
-                    columns = [column[0] for column in cursor.description]
-                    rows = cursor.fetchmany(cap)
-            else:
-                cursor = conn.cursor()
-                try:
-                    cursor.execute(f"ALTER SESSION SET QUERY_TAG = 'vecten {identifier}'")
-                    cursor.execute(f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {timeout}")
-                    cursor.execute(query, parameters or None)
-                    columns = [column[0] for column in cursor.description]
-                    rows = cursor.fetchmany(cap)
-                finally:
-                    cursor.close()
+                        )
+                        if narrowed is not None:
+                            # The session user inherits every role granted to it, so an app
+                            # principal holding one beyond its admitted groups' reads nothing.
+                            stray = conn.execute(STRAY_ROLES, (sorted(roles),)).fetchall()
+                            if stray:
+                                raise AppReadsNothing(
+                                    "the app's principal holds roles beyond its admitted "
+                                    "groups: " + ", ".join(sorted(row[0] for row in stray))
+                                )
+                        conn.execute(
+                            "SELECT set_config('statement_timeout', %s, true)",
+                            (str(timeout * 1000),),
+                        )
+                        # psycopg reads every % as placeholder syntax once values are bound.
+                        sent = pyformat_statement(query) if parameters else query
+                        cursor = conn.execute(sent, parameters or None)
+                        columns = [column[0] for column in cursor.description]
+                        rows = cursor.fetchmany(cap)
+                case "snowflake":
+                    cursor = conn.cursor()
+                    try:
+                        cursor.execute(f"ALTER SESSION SET QUERY_TAG = 'vecten {identifier}'")
+                        cursor.execute(
+                            f"ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = {timeout}"
+                        )
+                        cursor.execute(query, parameters or None)
+                        columns = [column[0] for column in cursor.description]
+                        rows = cursor.fetchmany(cap)
+                    finally:
+                        cursor.close()
+                case unreachable:
+                    assert_never(unreachable)
         if call:
             call.row["row_count"] = len(rows)
         return {

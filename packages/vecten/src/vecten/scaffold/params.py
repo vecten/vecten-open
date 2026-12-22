@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, field_validator
 
@@ -28,7 +28,7 @@ DEFAULT_REGION: dict[str, str] = {
 }
 ALLOWED = {
     "cloud": ("aws", "scaleway", "azure"),
-    "warehouse": ("postgres", "snowflake"),
+    "warehouse": get_args(WarehouseKind),
     "components": ("platform", "mcp"),
     "profile": ("standard", "minimal"),
     "size": ("small", "medium", "large"),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import assert_never
+
 from vecten_shared.config import VectenConfig
 
 # Snowflake's External OAuth trusts only the deployed MCP's issuer, so a local MCP over
@@ -14,6 +16,10 @@ SNOWFLAKE_MCP_NOTE = (
 
 def local_components(config: VectenConfig) -> list[str]:
     """The components the local stack runs."""
-    if config.warehouse.kind == "snowflake":
-        return [c for c in config.components if c != "mcp"]
-    return list(config.components)
+    match config.warehouse.kind:
+        case "snowflake":
+            return [c for c in config.components if c != "mcp"]
+        case "postgres":
+            return list(config.components)
+        case unreachable:
+            assert_never(unreachable)

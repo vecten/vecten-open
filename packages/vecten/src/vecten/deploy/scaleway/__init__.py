@@ -228,7 +228,8 @@ class ScalewayProvider(ScalewayRuntimeProvider):
             layout=bootstrap.Layout(
                 components=tuple(str(c) for c in values["components"]),
                 profile=str(values["profile"]),
-                warehouse=str(values["warehouse"]),
+                # check_tfvars refuses a tfvars `warehouse` other than vecten.toml's kind.
+                warehouse=config.warehouse.kind,
             ),
             # The zone the module writes records into, which tfvars names.
             dns_zone=str(values["dns_zone"]),

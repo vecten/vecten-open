@@ -7,10 +7,13 @@ through a plain table reference (a function off the warehouse's list, a table fu
 to a relation's row type, a stage) is refused.
 """
 
+from typing import assert_never, get_args
+
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi.sql_policy import read_statement
 
 
@@ -31,21 +34,32 @@ PercentileDisc Pow Rank RegexpReplace Repeat Replace Reverse Right Round RowNumb
 SplitPart Sqrt Stddev StrPosition Substring Sum TimestampTrunc Trim TryCast Unnest Upper
 Variance
 """.split()
-FUNCTIONS = {
-    "postgres": _functions(
-        *_COMMON,
-        *"""
+
+
+def _warehouse_functions(kind: WarehouseKind) -> frozenset:
+    match kind:
+        case "postgres":
+            return _functions(
+                *_COMMON,
+                *"""
 ExplodingGenerateSeries StrToDate TimeToStr
 """.split(),
-    ),
-    "snowflake": _functions(
-        *_COMMON,
-        *"""
+            )
+        case "snowflake":
+            return _functions(
+                *_COMMON,
+                *"""
 AnyValue ApproxQuantile Array ArrayContains Contains ConvertTimezone CountIf DateDiff
 DateFromParts Day DayOfWeek EndsWith GenerateSeries GetExtract LastDay Month Nvl2 ParseJSON
 Quarter RegexpExtract Split StartsWith Struct ToChar ToNumber TsOrDsToDate Uuid Week Year
 """.split(),
-    ),
+            )
+        case unreachable:
+            assert_never(unreachable)
+
+
+FUNCTIONS: dict[str, frozenset] = {
+    kind: _warehouse_functions(kind) for kind in get_args(WarehouseKind)
 }
 # What may stand where a query reads rows from; a function there is a table function.
 SOURCES = (exp.Table, exp.Subquery, exp.Values, exp.Unnest, exp.Lateral)

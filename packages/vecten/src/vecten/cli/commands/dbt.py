@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 import typer
 from typer.core import TyperCommand
@@ -53,8 +53,13 @@ def _dbt_env(root: Path, config: VectenConfig) -> dict[str, str]:
 
     # The laptop provider's only warehouse is the stack's Postgres, which a Snowflake profile
     # cannot use.
-    if config.warehouse.kind == "snowflake":
-        raise Failure(ExitCode.PREREQUISITE, SNOWFLAKE_UNREACHABLE)
+    match config.warehouse.kind:
+        case "snowflake":
+            raise Failure(ExitCode.PREREQUISITE, SNOWFLAKE_UNREACHABLE)
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     provider = LocalProvider(root, inside_compose=False)
     spec = provider.connection("local", "warehouse")
     return base_env(root / "dbt", profile_env(spec, provider.get_secret("LOADER_PASSWORD")))

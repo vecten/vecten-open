@@ -8,6 +8,7 @@ import sqlglot
 from sqlglot import exp
 
 from vecten_mcp.audit import audit_statements, bound_sql, bound_sql_hash, receipt
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi.expressions import selected_expression
 
 current_audit: ContextVar[AuditCall | None] = ContextVar("vecten_audit_call", default=None)
@@ -42,7 +43,7 @@ class AuditCall:
         self.model = runtime.model.current if runtime.model else None
         model = self.model
         self.receipt = receipt(model.commit if model else None)
-        self.kind = runtime.queries.kind if runtime.queries else "postgres"
+        self.kind: WarehouseKind = runtime.queries.kind if runtime.queries else "postgres"
         self.denied, self.redact = set(), True
         chain = self.audit.chain(caller, name, self.receipt["id"], now=self.receipt["issued_at"])
         self.arguments = copy.deepcopy(arguments)

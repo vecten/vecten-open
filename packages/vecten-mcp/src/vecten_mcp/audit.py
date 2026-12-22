@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 from collections import Counter, OrderedDict, defaultdict, deque
+from typing import assert_never
 
 import sqlglot
 from sqlalchemy import func, insert, select
@@ -16,6 +17,7 @@ from sqlglot import exp
 
 from vecten_mcp.failures import describe_error
 from vecten_mcp.state import audit_log
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi.sql_policy import read_statement
 
 logger = logging.getLogger(__name__)
@@ -55,7 +57,7 @@ def receipt_time(identifier):
     return number / 1000
 
 
-def audit_statements(sql, *, kind):
+def audit_statements(sql, *, kind: WarehouseKind):
     if not isinstance(sql, str):
         raise ValueError("SQL must be text")
     tokens = sqlglot.tokenize(sql, read=kind)
@@ -63,8 +65,14 @@ def audit_statements(sql, *, kind):
         statement = read_statement(sql, kind=kind, row_cap=None)
         inner = statement.tree.sql(dialect=kind)
         return statement.sql[: -len(inner)], [statement.tree]
-    if kind == "postgres" and tokens and tokens[0].text.upper() == "SHOW":
-        return read_statement(sql, kind=kind, row_cap=None).sql, []
+    if tokens and tokens[0].text.upper() == "SHOW":
+        match kind:
+            case "postgres":
+                return read_statement(sql, kind=kind, row_cap=None).sql, []
+            case "snowflake":
+                pass
+            case unreachable:
+                assert_never(unreachable)
     # Unsupported syntax may be logged by SQLGlot; never let that diagnostic include input.
     trees = [
         tree for tree in sqlglot.parse(sql, read=kind, error_message_context=0) if tree is not None

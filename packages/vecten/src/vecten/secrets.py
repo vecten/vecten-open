@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, assert_never
 
 from vecten_shared.config import VectenConfig, load_config
 from vecten_shared.names import check_env_name, check_secret_name
@@ -28,9 +28,13 @@ GIT_CREDENTIALS = frozenset({"GIT_CREDENTIALS", "MCP_GIT_CREDENTIALS"})
 def provisioner_secret_names(config: VectenConfig) -> list[str]:
     """The MCP's warehouse logins an MCP-only project stores, locally and per environment."""
     # Only a Postgres warehouse has the impersonator login; Snowflake has the provisioner alone.
-    if config.warehouse.kind == "postgres":
-        return ["MCP_PROVISIONER_PASSWORD", "MCP_IMPERSONATOR_PASSWORD"]
-    return ["MCP_PROVISIONER_PRIVATE_KEY"]
+    match config.warehouse.kind:
+        case "postgres":
+            return ["MCP_PROVISIONER_PASSWORD", "MCP_IMPERSONATOR_PASSWORD"]
+        case "snowflake":
+            return ["MCP_PROVISIONER_PRIVATE_KEY"]
+        case unreachable:
+            assert_never(unreachable)
 
 
 def read_value(stdin_text: str | None, prompt: Callable[[], str]) -> str:

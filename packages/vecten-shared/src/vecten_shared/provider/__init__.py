@@ -13,7 +13,7 @@ from vecten_shared.names import check_secret_name
 from vecten_shared.output import ExitCode, Failure
 
 if TYPE_CHECKING:
-    from vecten_shared.config import VectenConfig
+    from vecten_shared.config import VectenConfig, WarehouseKind
 
 DbName = Literal["warehouse", "airflow", "mcp_state"]
 DB_NAMES: tuple[str, ...] = ("warehouse", "airflow", "mcp_state")
@@ -63,7 +63,7 @@ class PostgresTLS:
 
 @dataclass(frozen=True)
 class ConnectionSpec:
-    kind: Literal["postgres", "snowflake"]
+    kind: WarehouseKind
     database: str
     role: str
     auth: Literal["password", "impersonation", "external_oauth", "key_pair"]

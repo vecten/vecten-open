@@ -14,6 +14,7 @@ import shutil
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import assert_never
 
 from vecten_platform.dbt.local_warehouse import LocalTarget, local_target
 from vecten_platform.dbt.raw_replay import missing_fixtures, replay_fixtures
@@ -29,7 +30,7 @@ from vecten_platform.dbt.runner import (
     run_build,
 )
 from vecten_platform.sync.fixtures import check_fixtures
-from vecten_shared.config import VectenConfig
+from vecten_shared.config import VectenConfig, WarehouseKind
 from vecten_shared.osi.compiler import pyformat_statement
 from vecten_shared.osi.evals import EVALS_PATH, check_values, load_cases
 from vecten_shared.osi.generate import (
@@ -53,10 +54,16 @@ _ERROR_HEADER = re.compile(r"^\w[\w ]* Error in \w+ \S+ \(.+\)$")
 _OSI_FILE = re.compile(r"OSI file '([^']+)'")
 # Jinja's call stack and the compiled-SQL pointer follow the cause in a node's message.
 _FRAMING = (">", "compiled code at")
-_WAREHOUSES = {
-    "postgres": "a disposable Postgres container",
-    "snowflake": "the Snowflake emulation",
-}
+
+
+def _local_warehouse(kind: WarehouseKind) -> str:
+    match kind:
+        case "postgres":
+            return "a disposable Postgres container"
+        case "snowflake":
+            return "the Snowflake emulation"
+        case unreachable:
+            assert_never(unreachable)
 
 
 @dataclass(frozen=True)
@@ -218,31 +225,42 @@ def _validate_osi(build: _Build, env: dict[str, str], outcome: BuildOutcome) -> 
 
 def _executor(target: LocalTarget) -> Callable[[str, list], tuple[list[str], list]]:
     """Runs one compiled query on the build's warehouse, which is still up."""
-    if target.kind == "postgres":
-        import psycopg2
+    match target.kind:
+        case "postgres":
+            return _postgres_executor(target)
+        case "snowflake":
+            return _snowflake_executor(target)
+        case unreachable:
+            assert_never(unreachable)
 
-        def execute(sql: str, parameters: list) -> tuple[list[str], list]:
-            conn = psycopg2.connect(
-                host=target.spec.host,
-                port=target.spec.port,
-                user=target.spec.role,
-                password=target.password,
-                dbname=target.spec.database,
-            )
-            try:
-                with conn.cursor() as cur:
-                    # psycopg2 %-formats the statement whenever parameters are passed, so
-                    # literal percents are doubled then and left alone when nothing is bound.
-                    if parameters:
-                        cur.execute(pyformat_statement(sql), parameters)
-                    else:
-                        cur.execute(sql, None)
-                    return [d.name for d in cur.description], cur.fetchall()
-            finally:
-                conn.close()
 
-        return execute
+def _postgres_executor(target: LocalTarget) -> Callable[[str, list], tuple[list[str], list]]:
+    import psycopg2
 
+    def execute(sql: str, parameters: list) -> tuple[list[str], list]:
+        conn = psycopg2.connect(
+            host=target.spec.host,
+            port=target.spec.port,
+            user=target.spec.role,
+            password=target.password,
+            dbname=target.spec.database,
+        )
+        try:
+            with conn.cursor() as cur:
+                # psycopg2 %-formats the statement whenever parameters are passed, so
+                # literal percents are doubled then and left alone when nothing is bound.
+                if parameters:
+                    cur.execute(pyformat_statement(sql), parameters)
+                else:
+                    cur.execute(sql, None)
+                return [d.name for d in cur.description], cur.fetchall()
+        finally:
+            conn.close()
+
+    return execute
+
+
+def _snowflake_executor(target: LocalTarget) -> Callable[[str, list], tuple[list[str], list]]:
     import snowflake.connector
 
     def execute(sql: str, parameters: list) -> tuple[list[str], list]:
@@ -319,7 +337,7 @@ def _build_on(
     osi_dir = root / "osi"
     stale = not is_fresh(osi_dir, text)
     tables = sum(len(t) for t in replayed.values())
-    built = f"built and tested on {_WAREHOUSES[target.kind]} from {tables} replayed tables"
+    built = f"built and tested on {_local_warehouse(target.kind)} from {tables} replayed tables"
 
     if check:
         if stale:
@@ -382,7 +400,7 @@ def build_local(
     workdir = project_root / WORKDIR
     shutil.rmtree(workdir, ignore_errors=True)
     try:
-        log(f"starting {_WAREHOUSES[config.warehouse.kind]}")
+        log(f"starting {_local_warehouse(config.warehouse.kind)}")
         with local_target(config, workdir) as target:
             return _build_on(target, project_root, config, check=check, quiet=quiet, log=log)
     finally:

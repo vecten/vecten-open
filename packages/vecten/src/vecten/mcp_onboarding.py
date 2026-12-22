@@ -2,13 +2,20 @@
 
 import json
 import re
+from typing import assert_never
 from uuid import uuid4
 
 from vecten.deploy.postgres_tls import external_ca
 from vecten.deploy.snowflake import environment_names, identity_ship_command, owed_ship_record
 from vecten.mcp_url import mcp_url
 from vecten.secrets import provisioner_secret_names
-from vecten_shared.config import EnvironmentFacts, load_config, save_config, source_layer_areas
+from vecten_shared.config import (
+    EnvironmentFacts,
+    WarehouseKind,
+    load_config,
+    save_config,
+    source_layer_areas,
+)
 from vecten_shared.identity_setup import (
     introspection_document,
     provisioner_script,
@@ -78,7 +85,15 @@ def setup_script(root, env, confirm=False, public_key=None):
     # Snowflake fetches the issuer's keys from the internet, which cannot reach the laptop, so
     # the laptop's script names prod's public issuer once a deploy layer exists.
     issuer = mcp_url(root, config, "prod" if env == "local" and config.deploy else env)
-    if config.warehouse.kind == "snowflake" and not config.deploy:
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "snowflake":
+            snowflake = True
+        case "postgres":
+            snowflake = False
+        case unreachable:
+            assert_never(unreachable)
+    if snowflake and not config.deploy:
         raise Failure(
             ExitCode.PREREQUISITE,
             "Snowflake External OAuth needs the deployed HTTPS issuer; "
@@ -87,7 +102,7 @@ def setup_script(root, env, confirm=False, public_key=None):
     flag = f" --env {env}" if env != "local" else ""
     # On an existing Snowflake warehouse the laptop holds the provisioner's key, unless the
     # administrator brings a public key whose private half they keep themselves.
-    generated = not platform and config.warehouse.kind == "snowflake" and public_key is None
+    generated = not platform and snowflake and public_key is None
     then = identity_ship_command(config, env) if platform else None
     if platform:
         # The confirmation is a change to vecten.toml, and the push carrying it runs the
@@ -100,7 +115,7 @@ def setup_script(root, env, confirm=False, public_key=None):
         commands = [f"vecten secret set {name}{flag}" for name in provisioner_secret_names(config)]
     if confirm:
         # Only Snowflake's script installs access procedures that report a version.
-        areas = source_layer_areas(config.areas) if config.warehouse.kind == "snowflake" else None
+        areas = source_layer_areas(config.areas) if snowflake else None
         installed = (
             snowflake_access_version(shared_layout(config, env), areas)
             if areas is not None
@@ -134,7 +149,6 @@ def setup_script(root, env, confirm=False, public_key=None):
         public_key = public_body(
             load_private_key(_local_key_pair(root, PROVISIONER_KEY), PROVISIONER_KEY)
         )
-    snowflake = config.warehouse.kind == "snowflake"
     sql = provisioner_script(
         config.warehouse.kind,
         issuer=issuer,
@@ -152,9 +166,15 @@ CONVENTION_SCHEMAS = ("core", "marts")
 
 
 def catalog_rows(root, config, schemas, user):
-    # Snowflake stores an unquoted schema name in upper case.
-    if config.warehouse.kind == "snowflake":
-        schemas = [schema.upper() for schema in schemas]
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "snowflake":
+            # Snowflake stores an unquoted schema name in upper case.
+            schemas = [schema.upper() for schema in schemas]
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     placeholders = ",".join(["%s"] * len(schemas))
     return _catalog_query(
         root,
@@ -183,32 +203,36 @@ def visible_schemas(root, config, user):
 
 def _catalog_query(root, config, user, sql, params):
     warehouse = config.warehouse
+    kind: WarehouseKind = warehouse.kind
     user = user or warehouse.admin_user
     conn = None
     try:
-        if warehouse.kind == "postgres":
-            import psycopg
+        match kind:
+            case "postgres":
+                import psycopg
 
-            password = LocalProvider(root, inside_compose=False).get_secret(ADMIN_PASSWORD)
-            conn = psycopg.connect(
-                host=warehouse.host,
-                port=warehouse.port or 5432,
-                dbname=warehouse.database,
-                user=user or "postgres",
-                password=password,
-                connect_timeout=10,
-                sslmode="verify-full",
-                sslrootcert=str(external_ca(root)),
-                options="-c default_transaction_read_only=on -c statement_timeout=30000",
-            )
-        else:
-            if not user:
-                raise Failure(
-                    ExitCode.USAGE,
-                    "Snowflake introspection needs a user: name it in warehouse_url "
-                    "(snowflake://<user>@<account>/<database>) or pass --user",
+                password = LocalProvider(root, inside_compose=False).get_secret(ADMIN_PASSWORD)
+                conn = psycopg.connect(
+                    host=warehouse.host,
+                    port=warehouse.port or 5432,
+                    dbname=warehouse.database,
+                    user=user or "postgres",
+                    password=password,
+                    connect_timeout=10,
+                    sslmode="verify-full",
+                    sslrootcert=str(external_ca(root)),
+                    options="-c default_transaction_read_only=on -c statement_timeout=30000",
                 )
-            conn = _snowflake_admin(root, warehouse, user)
+            case "snowflake":
+                if not user:
+                    raise Failure(
+                        ExitCode.USAGE,
+                        "Snowflake introspection needs a user: name it in warehouse_url "
+                        "(snowflake://<user>@<account>/<database>) or pass --user",
+                    )
+                conn = _snowflake_admin(root, warehouse, user)
+            case unreachable:
+                assert_never(unreachable)
         with conn.cursor() as cursor:
             cursor.execute(sql, params)
             return cursor.fetchall()

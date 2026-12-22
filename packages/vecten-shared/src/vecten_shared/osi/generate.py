@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, assert_never
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi import OSI_VERSION
 from vecten_shared.osi.extensions import vecten_extension
 from vecten_shared.osi.issues import Issue
@@ -226,9 +227,14 @@ def dataset_database(config) -> str:
     """
     if config.warehouse.database:
         return config.warehouse.database
-    if config.warehouse.kind == "snowflake":
-        return config.project.name.replace("-", "_")
-    return "warehouse"
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "snowflake":
+            return config.project.name.replace("-", "_")
+        case "postgres":
+            return "warehouse"
+        case unreachable:
+            assert_never(unreachable)
 
 
 def _dataset(
