@@ -25,7 +25,11 @@ The role also works when it is granted in a dataset's own access list instead of
 
 The account saw only its two datasets when it listed the project's, and could not create one. The grants had settled when checks ended after 115 s.
 
-So the MCP gets this role only on the datasets it publishes, and `raw_<source>` stays out of its reach. Those datasets must exist before the grant, so the setup creates them rather than leaving that to the first dbt build. A dataset that is deleted and created again needs the grant again.
+So the MCP can be given this role on chosen datasets only, and every other dataset stays out of its reach. The chosen datasets must exist before the grant, so the setup creates them rather than leaving that to the first dbt build. A dataset that is deleted and created again needs the grant again.
+
+## Conflict with raw schema grants
+
+The [access control specification](../../../specs/mcp/access-control/spec.md) lets an admin grant a group `raw_<source>` and revoke it, and each connector's `access.groups` seeds such grants. The MCP can apply them on BigQuery only where it holds this role. Leaving every raw dataset out would therefore break that requirement. The specification for BigQuery must settle which raw datasets get the role before anything is built.
 
 ## The limit of this role
 
