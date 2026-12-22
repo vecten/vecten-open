@@ -1349,12 +1349,36 @@ def test_secret_values_takes_gcp_secrets_and_leaves_its_identifiers(tmp_path):
         TOKENS_TABLE,
         (GCP_ACCOUNT, token, "2026-12-10 07:00:00.000000", None, id_token),
     )
+    other_key = (
+        "-----BEGIN PRIVATE KEY-----\nMIIEanotherExampleKeyBody00\n-----END PRIVATE KEY-----\n"
+    )
+    legacy = root / f"gcp/cli/legacy_credentials/{GCP_ACCOUNT}/adc.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(gcp_key(private_key=other_key))
+    refresh = "1//0exampleRefreshTokenValue000000000000"
+    (root / "gcp/cli/application_default_credentials.json").write_text(
+        json.dumps({"type": "authorized_user", "client_id": "1", "refresh_token": refresh})
+    )
     secrets = mod().secret_values(root)
-    assert {GCP_PRIVATE_KEY, token, id_token} <= secrets
+    assert {GCP_PRIVATE_KEY, token, id_token, other_key, refresh} <= secrets
     identifiers = {GCP_ACCOUNT, "example-pg", "example-pg-project", log_line}
     identifiers |= {"0123456789abcdef0123456789abcdef01234567", "2026-12-10 07:00:00.000000"}
     identifiers |= {"https://oauth2.googleapis.com/token", "service_account"}
     assert not identifiers & secrets
+
+
+def test_only_an_account_or_a_time_in_a_gcloud_store_is_not_a_secret(tmp_path):
+    root = home(tmp_path)
+    tokens = ["user:a-long-password@example.com", "2026-12-10 07:00:00 and a token"]
+    gcloud_store(
+        root / "gcp/cli/access_tokens.db",
+        "create table t (a text, b text)",
+        (tokens[0], tokens[1]),
+        (GCP_ACCOUNT, "2026-12-10T07:00:00.123456Z"),
+    )
+    secrets = mod().secret_values(root)
+    assert set(tokens) <= secrets
+    assert not {GCP_ACCOUNT, "2026-12-10T07:00:00.123456Z"} & secrets
 
 
 def test_secret_values_reads_every_table_of_a_gcloud_store(tmp_path):

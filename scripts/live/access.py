@@ -144,7 +144,9 @@ TMP_KEPT = 86400
 NOT_SECRET = (
     ("allow.toml",), ("google", "hostnames.txt"), ("google", "oidc-client-id"),
     ("snowflake", "logs"), ("github", "gh"), ("git", "config"), ("home",), ("home-plain",),
-    ("google", "admin.toml"), ("azure", "cli"), ("gcp", "cli"),
+    ("google", "admin.toml"), ("azure", "cli"), ("gcp", "cli", "logs"),
+    ("gcp", "cli", "configurations"), ("gcp", "cli", "credentials.db"),
+    ("gcp", "cli", "access_tokens.db"),
 )  # fmt: skip
 # The `az` folder holds logs, command history and a profile of IDs, which would read as secrets;
 # its secrets are in these two files, the token cache and the service principal's own secret.
@@ -154,7 +156,9 @@ TOKEN_FILES = (
 # Likewise the `gcloud` folder's secrets: its stored key and its minted tokens, in SQLite.
 SQLITE_TOKEN_STORES = (("gcp", "cli", "credentials.db"), ("gcp", "cli", "access_tokens.db"))
 # A cell of a token store that names an account or a time, and grants no access.
-NOT_A_TOKEN = re.compile(r"[^@\s]+@[^@\s]+|\d{4}-\d\d-\d\d[ T][\d:.]+")
+NOT_A_TOKEN = re.compile(
+    r"[\w.+-]+@[\w-]+(\.[\w-]+)+|\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?"
+)
 SSH_REFUSED = "sh -c 'echo \"access: git over SSH is refused; use https://\" >&2; exit 1'"
 MIN_SECRET = 16
 MIN_REDACTED = 8
