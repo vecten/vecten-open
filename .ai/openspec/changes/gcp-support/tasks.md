@@ -1,0 +1,17 @@
+- [x] Choose the private route to Postgres. [Private services access](spikes/G1.md), because Private Service Connect excludes the opt-in public address.
+- [x] Verify Cloud SQL's certificate in full. [It works with the exact name, trailing dot included](spikes/G2.md).
+- [x] Bound the deploy account with a role condition. [The condition can be bypassed](spikes/G3.md), so bootstrap creates the host accounts.
+- [x] Restore a database from a backup that outlived it. [It works under the same name](spikes/G4.md).
+- [x] Keep each host in its own folder of one bucket. [Conditions on object names hold](spikes/G5.md).
+- [x] Find the plan account's roles. [A read-only set refreshes everything](spikes/G6.md).
+- [x] Check the host image, the metadata guard and Airflow's remote logs. [They work, with a wider guard](spikes/G7.md).
+- [x] Run containers as another account than the host. [A token service does it](spikes/G8.md).
+- [ ] Check that Google sign-in lasts through a 75-minute GitHub Actions job.
+- [x] Compare a new project's quotas with two environments. [They fit](spikes/G10.md).
+- [x] Retire a project and bootstrap it again. [It works by restoring the pool](spikes/G11.md).
+- [ ] Write the proposal and the spec deltas. They must carry these decisions:
+  - `vecten bootstrap` creates the host accounts and their project bindings; the deploy account holds neither Service Account Admin nor Project IAM Admin.
+  - Postgres uses private services access, with `deletion_policy = "ABANDON"` on the connection, an opt-in public address and the shared CA.
+  - The guard blocks every port of the metadata address except DNS.
+  - Containers run as a runtime account of their own, through a token service on the host.
+  - Retiring a project removes an account's bindings before it deletes the account.
