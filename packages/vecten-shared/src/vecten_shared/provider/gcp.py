@@ -141,9 +141,6 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
     def _access(self, path: str, version: int | str) -> dict[str, Any]:
         return self._call("AccessSecretVersion", "GET", f"{path}/versions/{version}:access")
 
-    def _shows_written(self, path: str, doc: dict[str, Any]) -> bool:
-        return (_version_number(doc.get("name")) or 0) >= self._written.get(path, 0)
-
     def _newest(self, path: str) -> dict[str, Any]:
         """The newest version, never one older than this process wrote."""
         try:
@@ -152,21 +149,33 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
             if error.status != 404 or path not in self._written:
                 raise
         else:
-            if self._shows_written(path, doc):
+            if (_version_number(doc.get("name")) or 0) >= self._written.get(path, 0):
                 return doc
         return self._access(path, self._written[path])
 
     def _wait_until_visible(self, name: str, path: str) -> None:
-        """Return once `latest` gives the version just written, as another process reads it."""
+        """Return once `latest` gives the version just written, as another process reads it.
+
+        A newer version is another writer's and holds nothing of this one, so it fails the
+        write: a caller that went on would set a credential no reader can find.
+        """
+        written = self._written[path]
         deadline = time.monotonic() + VISIBLE_TIMEOUT_SECONDS
         seen = 0
         while True:
             try:
-                seen = seen + 1 if self._shows_written(path, self._access(path, "latest")) else 0
+                served = _version_number(self._access(path, "latest").get("name")) or 0
             except SecretManagerError as error:
                 if error.status != 404:
                     raise _store_failure("AccessSecretVersion", error.reason) from None
-                seen = 0
+                served = 0
+            if served > written:
+                raise Failure(
+                    ExitCode.TOOL_FAILED,
+                    f"secret {name} was stored in {self.env}, but another process replaced it "
+                    "with a newer version at the same time",
+                )
+            seen = seen + 1 if served == written else 0
             if seen == VISIBLE_READS:
                 return
             if time.monotonic() >= deadline:

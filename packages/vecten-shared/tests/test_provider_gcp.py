@@ -145,6 +145,22 @@ def test_a_version_never_served_as_latest_fails_the_write(root, google, clock):
     assert p.get_secret("MCP_SIGNING_KEY") == "n3w"
 
 
+@pytest.mark.parametrize("reads", range(gcp.VISIBLE_READS))
+@pytest.mark.parametrize("lag", [0, 2])
+def test_a_write_another_process_overtakes_fails(root, google, clock, reads, lag):
+    google.secrets[f"{PREFIX}mcp-MCP_SIGNING_KEY"] = [b"old"]
+    google.lag = lag
+    google.overtake = (reads, b"th3irs")
+    p = provider(root)
+    with pytest.raises(Failure) as exc:
+        p.put_secret("MCP_SIGNING_KEY", "0urs")
+    assert exc.value.code == ExitCode.TOOL_FAILED and "another process" in exc.value.message
+    assert "0urs" not in exc.value.message and "th3irs" not in exc.value.message
+    assert clock[0] < gcp.VISIBLE_TIMEOUT_SECONDS
+    # An ordinary read still takes the newest version, whoever wrote it.
+    assert p.get_secret("MCP_SIGNING_KEY") == "th3irs"
+
+
 def test_a_version_another_process_wrote_later_wins(root, google):
     google.secrets[f"{PREFIX}mcp-MCP_SIGNING_KEY"] = []
     p = provider(root)

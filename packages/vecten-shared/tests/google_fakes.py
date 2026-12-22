@@ -68,6 +68,8 @@ class FakeGoogle(BaseAdapter):
         self.disabled: set[str] = set()
         # how many reads of `latest` after a write still answer with the version before it
         self.lag = 0
+        # after how many reads of `latest` another process adds a version, and its value
+        self.overtake: tuple[int, bytes] | None = None
         self._stale: dict[str, int] = {}
         self.calls: list[tuple[str, str, str | None]] = []
         # status, error status and message every request answers with, when set
@@ -150,6 +152,11 @@ class FakeGoogle(BaseAdapter):
             return _json(request, {"state": "DISABLED" if secret in self.disabled else "ENABLED"})
         if secret in self.disabled:
             return _error(request, 400, "FAILED_PRECONDITION")
+        if version == "latest:access" and self.overtake:
+            reads, value = self.overtake
+            self.overtake = (reads - 1, value) if reads else None
+            if not reads:
+                versions.append(value)
         number = len(versions)
         if version != "latest:access":
             number = int(version.removesuffix(":access"))
