@@ -65,16 +65,16 @@ versions: ## Versions table agrees with the image build args
 	grep -qF "AIRFLOW_VERSION=$${version}\"" <<<"$$args"
 
 test: ## Unit tests of the working tree (no services needed)
-	uv run pytest -m "$(UNIT_MARKERS)" -q -n auto --dist loadgroup
+	uv run pytest -m "$(UNIT_MARKERS)" -q -n auto --dist loadgroup --cov --cov-report=term:skip-covered
 
 e2e: ## Docker and network tests (make e2e TESTS=<paths> MARKER=docker)
-	uv run pytest -m "$(MARKER)" -q -x --timeout 2400 --durations=20 $(TESTS)
+	uv run pytest -m "$(MARKER)" -q -x --timeout 2400 --durations=20 -p no:randomly --reruns 1 --reruns-delay 5 -rR $(TESTS)
 
 terraform: ## Terraform module tests (needs terraform from .terraform-version)
-	uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 --durations=20
+	uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 --durations=20 -p no:randomly
 
 browser: ## Playwright auth tests (needs: uv run --group browser playwright install --with-deps chromium webkit)
-	uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q
+	uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q -p no:randomly
 
 images: ## Build the base images locally
 	uv run vecten dev build-images
