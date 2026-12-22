@@ -6,7 +6,7 @@
 - [x] Find the plan account's roles. [A read-only set and the lock object](spikes/G6.md) are enough.
 - [x] Check the host image, the metadata guard and Airflow's remote logs. [They work, with a wider guard](spikes/G7.md).
 - [x] Run containers as another account than the host. [A token service does it](spikes/G8.md).
-- [ ] Check that Google sign-in lasts through a 75-minute GitHub Actions job.
+- [x] Check that Google sign-in lasts through a 75-minute GitHub Actions job. [It does](spikes/G9.md), with one sign-in step.
 - [x] Compare a new project's quotas with two environments. [They fit](spikes/G10.md).
 - [x] Retire a project and bootstrap it again. [It works by restoring the pool](spikes/G11.md).
 - [ ] Write the proposal and the spec deltas. They must carry these decisions:
