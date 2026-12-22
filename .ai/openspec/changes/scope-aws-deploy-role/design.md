@@ -34,6 +34,18 @@ The previous design bound record writes to the exact record names, so every new 
 
 Where one environment's domain is the parent of another's, the parent's deploy role can write the child's records. Bootstrap does not prevent that layout; the AWS guide says to avoid it.
 
+### Changing the domain or the zone
+
+Changing `domain` or `dns_zone` makes Terraform delete the old records and create the new ones in one apply, so for that apply the deploy role needs both places. Bootstrap therefore keeps the old one until its records are gone:
+
+1. The operator changes the tfvars and runs `vecten bootstrap --env <env>`. Bootstrap reads the previous zone and domain from the DNS policy it wrote, and the records Terraform manages from the environment's state, which is what the apply will delete. While the state holds a record at the old place, the policy allows both places, and bootstrap says so and asks for another run after the deploy.
+2. The deploy moves the records.
+3. The operator runs bootstrap again. The state holds no old record, and bootstrap drops the old place.
+
+A run that is repeated before the deploy changes nothing. If step 3 is skipped, the role can still write `A` records under the old domain, and every later bootstrap says so until it drops it. A second change of domain before the first is finished is refused, naming the records that remain.
+
+An operator who changes the domain and deploys without step 1 gets `AccessDenied` on the new records. Running step 1 and deploying again completes the move.
+
 ## Master reads by tag
 
 RDS tags each master secret it manages with `aws:rds:primaryDBInstanceArn`, a tag no caller can set or remove. The instance ARN is built from the identifier, which the module names exactly, so the boundary can name it before the instance exists, and neither a first deploy nor a restore waits for bootstrap. Proved on 2026-12-08:
@@ -77,7 +89,7 @@ The aws-postgres release live check runs end to end under the scoped role. One d
 ## What stays open
 
 - The role keeps region-wide EC2 reads, resource creation and the calls AWS cannot scope by tag.
-- It can write any `A` record under its environment's domain, a child environment's domain included.
+- It can write any `A` record under its environment's domain, a child environment's domain included. After a change of domain this holds for the old one too, until bootstrap runs again.
 - It stays fully trusted inside its environment: it runs commands as root on its hosts.
 - Environments bootstrapped with `--keep-broad-deploy-role`, and those not yet bootstrapped again, keep `PowerUserAccess`.
 

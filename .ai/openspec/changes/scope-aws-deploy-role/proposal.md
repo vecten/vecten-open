@@ -6,7 +6,7 @@ The GitHub Actions deploy role of an AWS environment holds AWS's `PowerUserAcces
 
 - `vecten bootstrap --env <env>` replaces `PowerUserAccess` on the deploy role with scoped policies of its own. The policies allow each service the deploy job uses and scope it by resource where names are exact: the environment's secret prefix, its two buckets, its database identifiers, Run Command on its own hosts, and DNS records at and under its domain in its zone. EC2 changes are scoped by the ownership tags on existing resources.
 - The host permissions boundary changes in the same run. Master secret reads are bound to the environment's database instances by the tag RDS sets on each master secret, CloudWatch Logs leaves it, and the region is pinned.
-- Upgrading costs one `vecten bootstrap --env <env>` per AWS environment. A hostname change inside the environment's domain, a first deploy and a restore need no further bootstrap.
+- Upgrading costs one `vecten bootstrap --env <env>` per AWS environment. A hostname change inside the environment's domain, a first deploy and a restore need no further bootstrap. A change of domain or zone needs one before the deploy and one after it.
 - An explicit bootstrap flag, `--keep-broad-deploy-role`, keeps `PowerUserAccess`, so a missed action never blocks a production deploy.
 - Bootstrap reports, by name, every other environment of the same project in the AWS account, so sharing an account is a visible choice. One account per environment stays the recommended layout and is not required.
 - `shared/deploy` gains one requirement for every cloud: an environment's deploy identity reaches only that environment. Google Cloud's change refers to it instead of restating it.

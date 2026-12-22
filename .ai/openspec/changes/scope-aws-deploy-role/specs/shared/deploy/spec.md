@@ -4,7 +4,7 @@
 
 The CI deploy identity of an environment SHALL reach only that environment's resources: its secrets scope, its state and artifacts storage, its database instances, commands on its own hosts, DNS records at and under its domain in its zone, and compute and network resources it owns. What a cloud cannot scope to one environment (region-wide reads, resource creation, calls that take no resource) SHALL be listed, each with its reason, beside the statement that grants it. `vecten bootstrap --env <env>` SHALL create the bound and converge on a rerun.
 
-On AWS, bootstrap SHALL replace `PowerUserAccess` on the deploy role with scoped policies of deterministic names, attaching them before it detaches `PowerUserAccess`, and SHALL keep the conditioned IAM policy and the plan role as they are. `--keep-broad-deploy-role` SHALL keep `PowerUserAccess` attached and say so; bootstrap SHALL never attach it otherwise. Before it changes anything, bootstrap SHALL name every other environment of the same project in the account.
+On AWS, bootstrap SHALL replace `PowerUserAccess` on the deploy role with scoped policies of deterministic names, attaching them before it detaches `PowerUserAccess`, and SHALL keep the conditioned IAM policy and the plan role as they are. `--keep-broad-deploy-role` SHALL keep `PowerUserAccess` attached and say so; bootstrap SHALL never attach it otherwise. Before it changes anything, bootstrap SHALL name every other environment of the same project in the account. When the domain or the zone changed, bootstrap SHALL keep the role's right to the previous one while the environment's Terraform state holds records there, SHALL say so, and SHALL drop it on the first run that finds none.
 
 #### Scenario: Upgrading an AWS environment
 
@@ -35,6 +35,21 @@ On AWS, bootstrap SHALL replace `PowerUserAccess` on the deploy role with scoped
 
 - **WHEN** a deploy adds a record under the environment's domain that no earlier deploy wrote
 - **THEN** the apply creates it with no bootstrap run in between
+
+#### Scenario: Domain changed
+
+- **WHEN** the operator changes the environment's domain, runs `vecten bootstrap --env prod` and deploys
+- **THEN** bootstrap's report says that the role reaches both domains and asks for another run after the deploy, and the apply deletes the old records and creates the new ones
+
+#### Scenario: Old domain dropped
+
+- **WHEN** the operator runs bootstrap again after that deploy
+- **THEN** the role can no longer write a record under the old domain
+
+#### Scenario: Domain changed again too early
+
+- **WHEN** the operator changes the domain a second time while the environment's state still holds records under the first
+- **THEN** bootstrap refuses, names the remaining records and changes nothing
 
 #### Scenario: Another environment in the account
 
