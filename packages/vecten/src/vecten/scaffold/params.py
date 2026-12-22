@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, get_args
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, field_validator
 
 from vecten.intake.answers import DECLINED, SOURCES_NEED_PLATFORM, check_project_name
 from vecten.intake.sizing import size_for_users
 from vecten_shared.config import (
+    OFFERED_WAREHOUSES,
     Cloud,
     Component,
     Profile,
@@ -28,7 +29,7 @@ DEFAULT_REGION: dict[str, str] = {
 }
 ALLOWED = {
     "cloud": ("aws", "scaleway", "azure"),
-    "warehouse": get_args(WarehouseKind),
+    "warehouse": OFFERED_WAREHOUSES,
     "components": ("platform", "mcp"),
     "profile": ("standard", "minimal"),
     "size": ("small", "medium", "large"),

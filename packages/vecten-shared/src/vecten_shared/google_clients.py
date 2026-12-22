@@ -11,13 +11,25 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import warnings
+from collections.abc import Generator
+from contextlib import contextmanager
 from functools import cache
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
 from vecten_shared.output import ExitCode, Failure
 
+if TYPE_CHECKING:
+    from vecten_shared.provider import Provider
+
 SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
+# The name's prefix puts each configuration in its component's scope, so a host reads its own.
+WAREHOUSE_SECRETS: dict[Literal["platform", "mcp"], str] = {
+    "platform": "GOOGLE_CREDENTIALS_JSON",
+    "mcp": "MCP_GOOGLE_CREDENTIALS_JSON",
+}
 _PLAIN_STATUS = re.compile(r"[A-Z_]{1,64}")
 
 
@@ -60,6 +72,44 @@ def _configured_credentials(info: str) -> Any:
 def credentials(info: str | None = None) -> Any:
     """Credentials from the configuration `info`, else the application default ones."""
     return _default_credentials() if info is None else _configured_credentials(info)
+
+
+def _warehouse_configuration(
+    provider: Provider, component: Literal["platform", "mcp"]
+) -> str | None:
+    # A Google Cloud host may read its secrets but not list them, so absence shows as the read's
+    # refusal; every other failure is the store's and stands.
+    try:
+        return provider.get_secret(WAREHOUSE_SECRETS[component])
+    except Failure as failure:
+        if failure.code != ExitCode.PREREQUISITE:
+            raise
+        return None
+
+
+def warehouse_credentials(provider: Provider, component: Literal["platform", "mcp"]) -> Any:
+    """What `component` reaches BigQuery with: the configuration stored for it, else the
+    host's own Google identity."""
+    return credentials(_warehouse_configuration(provider, component))
+
+
+@contextmanager
+def warehouse_credentials_file(
+    provider: Provider, component: Literal["platform", "mcp"]
+) -> Generator[Path | None]:
+    """The stored configuration as a file only this user reads, for a child process's
+    `GOOGLE_APPLICATION_CREDENTIALS`, removed on exit; None where none is stored."""
+    info = _warehouse_configuration(provider, component)
+    if info is None:
+        yield None
+        return
+    # NamedTemporaryFile creates its file with mode 0600.
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", prefix="vecten-google-", suffix=".json"
+    ) as file:
+        file.write(info)
+        file.flush()
+        yield Path(file.name)
 
 
 def session(info: str | None = None) -> Any:

@@ -8,10 +8,15 @@ from pathlib import Path
 from typing import Any, assert_never
 
 from vecten.deploy.sizing import TIERS
-from vecten_shared.config import APEX, VectenConfig
+from vecten_shared.config import APEX, VectenConfig, bigquery_value_problem
 from vecten_shared.names import check_env_name, env_name_problem
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import recorded_layout, shared_layout, snowflake_names
+from vecten_shared.provider import (
+    BigQuerySettings,
+    recorded_layout,
+    shared_layout,
+    snowflake_names,
+)
 
 REQUIRED = (
     "environment",
@@ -25,6 +30,7 @@ REQUIRED = (
     "size",
     "warehouse",
 )
+BIGQUERY_KEYS = ("bigquery_project", "bigquery_location", "bigquery_job_project")
 SECOND_WAREHOUSE = "a second warehouse is a second deployment"
 # Read by `ship` when it renders a host's stack; Terraform has no use for it, and the cloud
 # root declares it only so the shared tfvars file plans without an undeclared-variable warning.
@@ -46,7 +52,7 @@ def has_snowflake_root(config: VectenConfig) -> bool:
     match config.warehouse.kind:
         case "snowflake":
             return "platform" in config.components
-        case "postgres":
+        case "postgres" | "bigquery":
             return False
         case unreachable:
             assert_never(unreachable)
@@ -145,7 +151,7 @@ def check_tfvars(project_root: Path, config: VectenConfig, env: str) -> dict[str
     match config.warehouse.kind:
         case "snowflake":
             snowflake = True
-        case "postgres":
+        case "postgres" | "bigquery":
             snowflake = False
         case unreachable:
             assert_never(unreachable)
@@ -200,8 +206,10 @@ def check_tfvars(project_root: Path, config: VectenConfig, env: str) -> dict[str
     if not snowflake and "snowflake_account" in values:
         raise Failure(
             ExitCode.CONFIG,
-            f"{rel} sets snowflake_account on a Postgres project: {SECOND_WAREHOUSE}",
+            f"{rel} sets snowflake_account on a project whose warehouse is "
+            f"{config.warehouse.kind}: {SECOND_WAREHOUSE}",
         )
+    _check_bigquery(project_root, config, env, values)
     components = values["components"]
     if not isinstance(components, list) or sorted(map(str, components)) != sorted(
         config.components
@@ -228,16 +236,93 @@ def check_tfvars(project_root: Path, config: VectenConfig, env: str) -> dict[str
     return values
 
 
+def _bigquery_project(config: VectenConfig, values: dict[str, Any]) -> Any:
+    """The data project one environment's tfvars name; on Google Cloud the environment's own
+    project unless they name another."""
+    own = config.deploy is not None and config.deploy.cloud == "gcp"
+    return values.get("bigquery_project") or (values.get("gcp_project") if own else None)
+
+
+def bigquery_settings(config: VectenConfig, values: dict[str, Any]) -> BigQuerySettings | None:
+    """What checked tfvars say of the environment's BigQuery; None on another warehouse."""
+    if config.warehouse.kind != "bigquery":
+        return None
+    project = str(_bigquery_project(config, values))
+    return BigQuerySettings(
+        project=project,
+        location=str(values["bigquery_location"]),
+        job_project=str(values.get("bigquery_job_project") or project),
+    )
+
+
+def _check_bigquery(
+    project_root: Path, config: VectenConfig, env: str, values: dict[str, Any]
+) -> None:
+    rel = f"deploy/envs/{env}.tfvars"
+    if config.warehouse.kind != "bigquery":
+        named = [key for key in BIGQUERY_KEYS if key in values]
+        if named:
+            raise Failure(
+                ExitCode.CONFIG,
+                f"{rel} sets {', '.join(named)} on a project whose warehouse is "
+                f"{config.warehouse.kind}: {SECOND_WAREHOUSE}",
+            )
+        return
+    project = _bigquery_project(config, values)
+    found = {"bigquery_project": project, "bigquery_location": values.get("bigquery_location")}
+    missing = [key for key, value in found.items() if value in (None, "")]
+    if missing:
+        raise Failure(
+            ExitCode.PREREQUISITE,
+            f"{rel} is missing {', '.join(missing)}; set the Google Cloud project that holds "
+            "this environment's datasets and their location, which BigQuery fixes when a "
+            "dataset is created",
+            details={"missing": missing},
+        )
+    if values.get("bigquery_job_project"):
+        found["bigquery_job_project"] = values["bigquery_job_project"]
+    for key, value in found.items():
+        problem = bigquery_value_problem(key.removeprefix("bigquery_"), value)
+        if problem:
+            raise Failure(ExitCode.CONFIG, f"{rel}: {key}: {problem}")
+    # As with a Snowflake account, `prod`'s project and location are the ones vecten.toml names.
+    if env == "prod":
+        for key in ("project", "location"):
+            expected = getattr(config.warehouse, key)
+            if expected and found[f"bigquery_{key}"] != expected:
+                raise _mismatch(
+                    rel,
+                    f"bigquery_{key}",
+                    found[f"bigquery_{key}"],
+                    expected,
+                    f"vecten.toml [warehouse] {key}",
+                )
+    sharing = [
+        other
+        for other, named in _environment_tfvars(project_root)
+        if other != env and _bigquery_project(config, named) == project
+    ]
+    if sharing:
+        raise Failure(
+            ExitCode.REFUSED,
+            f"environments {', '.join(sorted([env, *sharing]))} name one BigQuery project, "
+            f"{project!r}; dataset names carry no environment, so give each a project of its own",
+        )
+
+
+def _environment_tfvars(project_root: Path) -> list[tuple[str, dict[str, Any]]]:
+    envs = project_root / "deploy" / "envs"
+    paths = sorted(envs.glob("*.tfvars")) if envs.is_dir() else []
+    return [(path.stem, read_tfvars(path)) for path in paths if not env_name_problem(path.stem)]
+
+
 def environment_accounts(project_root: Path) -> dict[str, str]:
     """The Snowflake account each environment's `deploy/envs/<env>.tfvars` names."""
     accounts: dict[str, str] = {}
-    envs = project_root / "deploy" / "envs"
-    for path in sorted(envs.glob("*.tfvars")) if envs.is_dir() else []:
-        if env_name_problem(path.stem):
-            continue
-        account = read_tfvars(path).get("snowflake_account")
+    for env, values in _environment_tfvars(project_root):
+        account = values.get("snowflake_account")
         if isinstance(account, str) and account:
-            accounts[path.stem] = account
+            accounts[env] = account
     return accounts
 
 

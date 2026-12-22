@@ -76,7 +76,7 @@ def selected_expression(element, kind: WarehouseKind):
         case "snowflake":
             if "SNOWFLAKE" in by_dialect:
                 return parse_expression(by_dialect["SNOWFLAKE"], "snowflake")
-        case "postgres":
+        case "postgres" | "bigquery":
             pass
         case unreachable:
             assert_never(unreachable)

@@ -31,7 +31,7 @@ from vecten.deploy.names import name_prefix
 from vecten.deploy.outputs import outputs_text
 from vecten.deploy.postgres_tls import RDS_ROOTS, external_ca
 from vecten.deploy.sizing import tier
-from vecten.deploy.tfvars import DAGS_PAUSED_AT_CREATION, check_tfvars
+from vecten.deploy.tfvars import DAGS_PAUSED_AT_CREATION, bigquery_settings, check_tfvars
 from vecten.deploy.vm.apply import HOST_KEYS, OPTIONAL_HOST_KEYS, PLUGIN_DIRS
 from vecten.github.gh import ToolRunner, get_git
 from vecten.stack.compose import (
@@ -255,6 +255,7 @@ def _render_stack(
         hosts=hosts,
         dags_paused_at_creation=tfvars.get(DAGS_PAUSED_AT_CREATION, False),
         snowflake_account=tfvars.get("snowflake_account"),
+        bigquery=bigquery_settings(config, tfvars),
     )
     write_text_atomic(stack_dir / "docker-compose.yml", yaml.safe_dump(doc, sort_keys=False))
     write_nginx(
@@ -395,7 +396,7 @@ def _write_postgres_authorities(
         case "postgres":
             if config.warehouse.existing:
                 shutil.copyfile(external_ca(project_root), directory / "external.pem")
-        case "snowflake":
+        case "snowflake" | "bigquery":
             pass
         case unreachable:
             assert_never(unreachable)

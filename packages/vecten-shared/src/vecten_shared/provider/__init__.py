@@ -63,15 +63,20 @@ class PostgresTLS:
 
 @dataclass(frozen=True)
 class ConnectionSpec:
+    """On BigQuery `database` is the project holding the datasets, `job_project` the one its
+    queries run in, and `role` is empty, because the Google credentials name who connects."""
+
     kind: WarehouseKind
     database: str
     role: str
-    auth: Literal["password", "impersonation", "external_oauth", "key_pair"]
+    auth: Literal["password", "impersonation", "external_oauth", "key_pair", "google"]
     host: str | None = None
     port: int | None = None
     account: str | None = None
     warehouse: str | None = None
     tls: PostgresTLS | None = None
+    location: str | None = None
+    job_project: str | None = None
 
 
 @dataclass(frozen=True)
@@ -183,6 +188,23 @@ SNOWFLAKE_ACCOUNT_VAR = "VECTEN_SNOWFLAKE_ACCOUNT"
 def shipped_account() -> str | None:
     """The Snowflake account `ship` handed this host; None off a deployed host."""
     return os.environ.get(SNOWFLAKE_ACCOUNT_VAR) or None
+
+
+# The environment's BigQuery settings, which `ship` writes into every host's Compose
+# environment from the environment's tfvars.
+BIGQUERY_PROJECT_VAR = "VECTEN_BIGQUERY_PROJECT"
+BIGQUERY_LOCATION_VAR = "VECTEN_BIGQUERY_LOCATION"
+BIGQUERY_JOB_PROJECT_VAR = "VECTEN_BIGQUERY_JOB_PROJECT"
+
+
+@dataclass(frozen=True)
+class BigQuerySettings:
+    """One environment's data project, its datasets' location, and the project that runs and
+    pays for its queries."""
+
+    project: str
+    location: str
+    job_project: str
 
 
 ACCESS_SCHEMA = "VECTEN_ACCESS"

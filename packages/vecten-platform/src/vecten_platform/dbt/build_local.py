@@ -30,7 +30,7 @@ from vecten_platform.dbt.runner import (
     run_build,
 )
 from vecten_platform.sync.fixtures import check_fixtures
-from vecten_shared.config import VectenConfig, WarehouseKind
+from vecten_shared.config import VectenConfig, WarehouseKind, not_on_bigquery
 from vecten_shared.osi.compiler import pyformat_statement
 from vecten_shared.osi.evals import EVALS_PATH, check_values, load_cases
 from vecten_shared.osi.generate import (
@@ -62,6 +62,8 @@ def _local_warehouse(kind: WarehouseKind) -> str:
             return "a disposable Postgres container"
         case "snowflake":
             return "the Snowflake emulation"
+        case "bigquery":
+            raise not_on_bigquery("a local build")
         case unreachable:
             assert_never(unreachable)
 
@@ -230,6 +232,8 @@ def _executor(target: LocalTarget) -> Callable[[str, list], tuple[list[str], lis
             return _postgres_executor(target)
         case "snowflake":
             return _snowflake_executor(target)
+        case "bigquery":
+            raise not_on_bigquery("a local build")
         case unreachable:
             assert_never(unreachable)
 
