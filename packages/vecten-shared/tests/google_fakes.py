@@ -66,6 +66,9 @@ class FakeGoogle(BaseAdapter):
         self.secrets: dict[str, list[bytes]] = {}
         # secret IDs whose latest version is disabled
         self.disabled: set[str] = set()
+        # how many reads of `latest` after a write still answer with the version before it
+        self.lag = 0
+        self._stale: dict[str, int] = {}
         self.calls: list[tuple[str, str, str | None]] = []
         # status, error status and message every request answers with, when set
         self.fail: tuple[int, str, str] | None = None
@@ -132,11 +135,13 @@ class FakeGoogle(BaseAdapter):
         if not rest:
             return self._list(request, parse_qs(url.query))
         if rest.endswith(":addVersion"):
-            versions = self.secrets.get(rest.removesuffix(":addVersion"))
+            secret = rest.removesuffix(":addVersion")
+            versions = self.secrets.get(secret)
             if versions is None:
                 return _error(request, 404, "NOT_FOUND")
             versions.append(base64.b64decode(json.loads(request.body)["payload"]["data"]))
-            return _json(request, {"state": "ENABLED"})
+            self._stale[secret] = self.lag
+            return _json(request, {"name": _version(secret, len(versions)), "state": "ENABLED"})
         secret, _, version = rest.partition("/versions/")
         versions = self.secrets.get(secret)
         if not versions:
@@ -145,7 +150,16 @@ class FakeGoogle(BaseAdapter):
             return _json(request, {"state": "DISABLED" if secret in self.disabled else "ENABLED"})
         if secret in self.disabled:
             return _error(request, 400, "FAILED_PRECONDITION")
-        return _json(request, {"payload": {"data": base64.b64encode(versions[-1]).decode()}})
+        number = len(versions)
+        if version != "latest:access":
+            number = int(version.removesuffix(":access"))
+        elif self._stale.get(secret):
+            self._stale[secret] -= 1
+            number -= 1
+        if not 1 <= number <= len(versions):
+            return _error(request, 404, "NOT_FOUND")
+        data = base64.b64encode(versions[number - 1]).decode()
+        return _json(request, {"name": _version(secret, number), "payload": {"data": data}})
 
     def _list(self, request, query):
         start = int(query.get("pageToken", ["0"])[0])
@@ -156,6 +170,10 @@ class FakeGoogle(BaseAdapter):
         if start + self.page_size < len(names):
             doc["nextPageToken"] = str(start + self.page_size)
         return _json(request, doc)
+
+
+def _version(secret: str, number: int) -> str:
+    return f"projects/{PROJECT_NUMBER}/secrets/{secret}/versions/{number}"
 
 
 def _parts(request) -> list[bytes]:

@@ -3,16 +3,45 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from vecten_shared import google_clients
+from vecten_shared.output import ExitCode, Failure
 from vecten_shared.storage import split_prefix
 
 URL_FORM = "gs://<bucket>[/<prefix>]"
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 # Google answers 404 for a missing bucket too, and only the message tells the two apart.
 _NO_OBJECT = "No such object: "
+
+
+@contextmanager
+def _named_failures(operation: str) -> Generator[None]:
+    """Turn a Google or network error into a failure that names its type and status only.
+
+    The error's own text quotes the request and Google's message, and callers log it.
+    """
+    from google.api_core.exceptions import GoogleAPICallError, GoogleAPIError
+    from google.auth.exceptions import GoogleAuthError
+    from google.cloud.storage.exceptions import DataCorruption, InvalidResponse
+    from requests import RequestException
+
+    try:
+        yield
+    except (
+        GoogleAPIError,
+        GoogleAuthError,
+        InvalidResponse,
+        DataCorruption,
+        RequestException,
+    ) as exc:
+        reason = type(exc).__name__
+        if isinstance(exc, GoogleAPICallError) and exc.code is not None:
+            reason = f"HTTP {int(exc.code)} {reason}"
+        raise Failure(ExitCode.TOOL_FAILED, f"Cloud Storage {operation} failed: {reason}") from None
 
 
 @dataclass(frozen=True)
@@ -33,18 +62,21 @@ class GcsStore:
     def get(self, key: str) -> bytes | None:
         from google.api_core.exceptions import NotFound
 
-        try:
-            return self._blob(key).download_as_bytes()
-        except NotFound as exc:
-            if _NO_OBJECT in str(exc):
-                return None
-            raise
+        with _named_failures("download"):
+            try:
+                return self._blob(key).download_as_bytes()
+            except NotFound as exc:
+                if _NO_OBJECT in str(exc):
+                    return None
+                raise
 
     def put(self, key: str, data: bytes) -> None:
-        self._blob(key).upload_from_string(data, content_type="application/octet-stream")
+        with _named_failures("upload"):
+            self._blob(key).upload_from_string(data, content_type="application/octet-stream")
 
     def put_file(self, key: str, path: Path) -> None:
-        self._blob(key).upload_from_filename(str(path))
+        with _named_failures("upload"):
+            self._blob(key).upload_from_filename(str(path))
 
 
 def open_gcs_store(url: str) -> GcsStore:

@@ -1,11 +1,13 @@
 import importlib.util
 import sys
+import traceback
 from pathlib import Path
 
 import boto3
 import pytest
 from moto import mock_aws
 
+from vecten_shared.output import ExitCode, Failure
 from vecten_shared.storage import open_store, split_prefix
 
 BUCKET = "vecten-acme-prod-artifacts"
@@ -240,18 +242,45 @@ def test_gcs_prefix_is_normalised(google, url, name):
 
 
 def test_a_missing_gcs_bucket_raises(google):
-    from google.api_core.exceptions import NotFound
+    store = open_store("gs://elsewhere/platform/")
+    for run in (lambda: store.get("k"), lambda: store.put("k", b"x")):
+        with pytest.raises(Failure, match="HTTP 404 NotFound"):
+            run()
 
-    with pytest.raises(NotFound, match="bucket does not exist"):
-        open_store("gs://elsewhere/platform/").get("k")
+
+def test_a_gcs_error_names_its_type_and_status_only(google, tmp_path):
+    src = tmp_path / "r.json"
+    src.write_bytes(b"{}")
+    google.fail = (403, "PERMISSION_DENIED", "s3cr3t")
+    store = open_store("gs://env/platform/")
+    runs = (
+        lambda: store.get("k"),
+        lambda: store.put("k", b"x"),
+        lambda: store.put_file("k", src),
+    )
+    for run in runs:
+        with pytest.raises(Failure) as exc:
+            run()
+        assert exc.value.code == ExitCode.TOOL_FAILED
+        assert exc.value.message.endswith("load failed: HTTP 403 Forbidden")
+        assert "s3cr3t" not in "".join(traceback.format_exception(exc.value))
 
 
-def test_any_other_gcs_error_raises(google):
-    from google.api_core.exceptions import Forbidden
+def test_a_failed_gcs_sign_in_names_its_type_only(google, monkeypatch):
+    from google.auth.exceptions import RefreshError
 
-    google.fail = (403, "PERMISSION_DENIED", "")
-    with pytest.raises(Forbidden):
-        open_store("gs://env/platform/").get("k")
+    def refuse(*args, **kwargs):
+        raise RefreshError("no identity; s3cr3t")
+
+    monkeypatch.setattr(google.credentials, "before_request", refuse)
+    with pytest.raises(Failure) as exc:
+        open_store("gs://env/platform/").put("k", b"x")
+    assert exc.value.message == "Cloud Storage upload failed: RefreshError"
+
+
+def test_a_missing_local_file_is_not_a_storage_failure(google, tmp_path):
+    with pytest.raises(FileNotFoundError):
+        open_store("gs://env/platform/").put_file("k", tmp_path / "absent")
 
 
 @pytest.mark.parametrize("url", ["gs://", "gs:///env", "gs://Env/x", "gs://a?b/x", "gs://ab"])

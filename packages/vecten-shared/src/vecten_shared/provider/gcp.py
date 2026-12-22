@@ -15,11 +15,13 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from vecten_shared import google_clients
-from vecten_shared.names import check_secret_name
+from vecten_shared.names import check_secret_name, secret_name_problem
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import SCOPES, LogTarget, scope_for
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE, OutputsRuntimeProvider
@@ -37,6 +39,11 @@ PROJECT_ID_VAR = "GOOGLE_CLOUD_PROJECT"
 PAGE_SIZE = 250
 HTTP_TIMEOUT_SECONDS = 30
 MAX_SECRET_ID = 255
+# Google serves a new version at once by its number only; `latest` can lag by minutes. One
+# answer naming it proves one replica, so a write waits for several in a row.
+VISIBLE_READS = 3
+VISIBLE_INTERVAL_SECONDS = 1
+VISIBLE_TIMEOUT_SECONDS = 60
 
 
 def gcp_secret_prefix(project: str, env: str) -> str:
@@ -64,11 +71,22 @@ class SecretManagerError(Exception):
         self.reason = reason
 
 
+def _version_number(name: object) -> int | None:
+    """N in the resource name `projects/…/secrets/…/versions/N`."""
+    number = name.rpartition("/versions/")[2] if isinstance(name, str) else ""
+    return int(number) if number.isascii() and number.isdigit() else None
+
+
 def _store_failure(operation: str, reason: str) -> Failure:
     return Failure(ExitCode.TOOL_FAILED, f"Secret Manager {operation} failed: {reason}")
 
 
 class GcpRuntimeProvider(OutputsRuntimeProvider):
+    def __init__(self, project_root: Path, env: str):
+        super().__init__(project_root, env)
+        # secret path -> the newest version this process wrote
+        self._written: dict[str, int] = {}
+
     def _project_id(self) -> str:
         facts = self.config().environments.get(self.env)
         from_config = facts.cloud_ids.get("project") if facts else None
@@ -120,11 +138,50 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
             raise _store_failure(operation, f"HTTP {response.status_code} with no JSON object")
         return doc
 
+    def _access(self, path: str, version: int | str) -> dict[str, Any]:
+        return self._call("AccessSecretVersion", "GET", f"{path}/versions/{version}:access")
+
+    def _shows_written(self, path: str, doc: dict[str, Any]) -> bool:
+        return (_version_number(doc.get("name")) or 0) >= self._written.get(path, 0)
+
+    def _newest(self, path: str) -> dict[str, Any]:
+        """The newest version, never one older than this process wrote."""
+        try:
+            doc = self._access(path, "latest")
+        except SecretManagerError as error:
+            if error.status != 404 or path not in self._written:
+                raise
+        else:
+            if self._shows_written(path, doc):
+                return doc
+        return self._access(path, self._written[path])
+
+    def _wait_until_visible(self, name: str, path: str) -> None:
+        """Return once `latest` gives the version just written, as another process reads it."""
+        deadline = time.monotonic() + VISIBLE_TIMEOUT_SECONDS
+        seen = 0
+        while True:
+            try:
+                seen = seen + 1 if self._shows_written(path, self._access(path, "latest")) else 0
+            except SecretManagerError as error:
+                if error.status != 404:
+                    raise _store_failure("AccessSecretVersion", error.reason) from None
+                seen = 0
+            if seen == VISIBLE_READS:
+                return
+            if time.monotonic() >= deadline:
+                raise Failure(
+                    ExitCode.TOOL_FAILED,
+                    f"secret {name} was stored in {self.env}, but Secret Manager does not serve "
+                    f"the new version as the latest after {VISIBLE_TIMEOUT_SECONDS} seconds",
+                )
+            time.sleep(VISIBLE_INTERVAL_SECONDS)
+
     def get_secret(self, name: str) -> str:
         path = self._secret_path(name)
         set_hint = f"run `vecten secret set {name} --env {self.env}`"
         try:
-            doc = self._call("AccessSecretVersion", "GET", f"{path}/versions/latest:access")
+            doc = self._newest(path)
         except SecretManagerError as error:
             # A secret Terraform created with no version yet answers not found as well.
             if error.status == 404:
@@ -146,12 +203,17 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
         return value
 
     def put_secret(self, name: str, value: str) -> None:
+        """Store a new version and wait until readers get it.
+
+        A caller changes the credential itself next, so a restart that still read the old
+        version would be locked out.
+        """
         path = self._secret_path(name)
         if not self.may_write(name):
             raise self._write_refused(name)
         payload = {"payload": {"data": base64.b64encode(value.encode("utf-8")).decode("ascii")}}
         try:
-            self._call("AddSecretVersion", "POST", f"{path}:addVersion", payload=payload)
+            doc = self._call("AddSecretVersion", "POST", f"{path}:addVersion", payload=payload)
         except SecretManagerError as error:
             # Terraform creates every secret a VM writes; its account may only add versions.
             if error.status == 404:
@@ -161,6 +223,11 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
                     f"run `vecten deploy --env {self.env}` to create it",
                 ) from None
             raise _store_failure("AddSecretVersion", error.reason) from None
+        version = _version_number(doc.get("name"))
+        if version is None:
+            raise _store_failure("AddSecretVersion", "the answer names no version")
+        self._written[path] = version
+        self._wait_until_visible(name, path)
 
     def _has_value(self, path: str) -> bool:
         try:
@@ -188,8 +255,9 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
                 if not stored.startswith(prefix):
                     continue
                 scope, _, name = stored[len(prefix) :].partition("-")
-                # get_secret reads a name only under its own scope, so the listing does too.
-                if scope not in SCOPES or not name or scope_for(name) != scope:
+                # get_secret takes a valid name under its own scope only, so the listing does
+                # too; `prod-platform`'s secrets also start with `prod`'s prefix and a scope.
+                if scope not in SCOPES or secret_name_problem(name) or scope_for(name) != scope:
                     continue
                 if self._has_value(f"secrets/{stored}"):
                     names.add(name)

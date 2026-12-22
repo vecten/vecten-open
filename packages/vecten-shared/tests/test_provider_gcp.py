@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import LogTarget, get_provider
+from vecten_shared.provider import LogTarget, gcp, get_provider
 from vecten_shared.provider.gcp import GcpRuntimeProvider, gcp_secret_name
 
 
@@ -37,6 +37,15 @@ def root(tmp_path, monkeypatch):
 @pytest.fixture
 def google(monkeypatch):
     return google_fakes.FakeGoogle(fixtures.GCP_PROJECT_ID).install(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """Time that passes only when the provider sleeps."""
+    now = [0.0]
+    monkeypatch.setattr(gcp.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(gcp.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    return now
 
 
 def provider(root) -> GcpRuntimeProvider:
@@ -113,6 +122,37 @@ def test_a_write_adds_a_version_and_never_creates_the_secret(root, google):
     assert p.get_secret("MCP_SIGNING_KEY") == "zażółć"
 
 
+@pytest.mark.parametrize("before", [[], [b"old"]])
+def test_a_write_returns_only_once_other_readers_get_it(root, google, before):
+    stored = f"{PREFIX}mcp-MCP_SIGNING_KEY"
+    google.secrets[stored] = list(before)
+    google.lag = 5
+    provider(root).put_secret("MCP_SIGNING_KEY", "new")
+    assert provider(root).get_secret("MCP_SIGNING_KEY") == "new"
+    reads = [url for _, url, _ in google.calls if url.endswith("/latest:access")]
+    assert len(reads) == 5 + gcp.VISIBLE_READS + 1
+
+
+def test_a_version_never_served_as_latest_fails_the_write(root, google, clock):
+    google.secrets[f"{PREFIX}mcp-MCP_SIGNING_KEY"] = [b"old"]
+    google.lag = 10**6
+    p = provider(root)
+    with pytest.raises(Failure) as exc:
+        p.put_secret("MCP_SIGNING_KEY", "n3w")
+    assert exc.value.code == ExitCode.TOOL_FAILED and "n3w" not in exc.value.message
+    assert clock[0] == gcp.VISIBLE_TIMEOUT_SECONDS
+    # The process that wrote it reads its own version by number.
+    assert p.get_secret("MCP_SIGNING_KEY") == "n3w"
+
+
+def test_a_version_another_process_wrote_later_wins(root, google):
+    google.secrets[f"{PREFIX}mcp-MCP_SIGNING_KEY"] = []
+    p = provider(root)
+    p.put_secret("MCP_SIGNING_KEY", "ours")
+    provider(root).put_secret("MCP_SIGNING_KEY", "theirs")
+    assert p.get_secret("MCP_SIGNING_KEY") == "theirs"
+
+
 def test_the_listing_reads_every_page_and_only_this_environments_set_names(root, google):
     google.secrets = {
         f"{PREFIX}platform-HUBSPOT_API_KEY": [b"a"],
@@ -121,6 +161,8 @@ def test_the_listing_reads_every_page_and_only_this_environments_set_names(root,
         f"{PREFIX}mcp-MCP_SIGNING_KEY": [],
         f"{PREFIX}platform-DISABLED": [b"c"],
         f"{PREFIX}nosuch-NAME": [b"d"],
+        f"{PREFIX}platform-1BAD": [b"no vecten name"],
+        f"{PREFIX}platform-platform-KEY": [b"KEY of an environment named prod-platform"],
         f"{PREFIX}eu-platform-OF_PROD_EU": [b"e"],
         "vecten-other-prod-platform-X": [b"f"],
         "someone-elses": [b"g"],
@@ -128,7 +170,15 @@ def test_the_listing_reads_every_page_and_only_this_environments_set_names(root,
     google.disabled = {f"{PREFIX}platform-DISABLED"}
     assert provider(root).list_secrets() == ["HUBSPOT_API_KEY", "MCP_ALERT_TOKEN"]
     read = {url.rsplit("/secrets/", 1)[1] for _, url, _ in google.calls if "/versions/" in url}
-    assert not any("other" in name or "someone" in name or "nosuch" in name for name in read)
+    assert read == {
+        f"{PREFIX}{name}/versions/latest"
+        for name in (
+            "platform-HUBSPOT_API_KEY",
+            "platform-DISABLED",
+            "mcp-MCP_ALERT_TOKEN",
+            "mcp-MCP_SIGNING_KEY",
+        )
+    }
 
 
 @pytest.mark.parametrize("operation", ["get_secret", "list_secrets", "put_secret"])
