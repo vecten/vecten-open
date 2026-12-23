@@ -217,20 +217,22 @@ def test_review_denied_value_redaction_variants(sql, caplog):
     assert "paid" in row["sql"]
 
 
-@pytest.mark.timeout(10)
+# A backstop for a hang only: the bound under test is the CPU time asserted below.
+@pytest.mark.timeout(60)
 def test_reverse_alias_chain_redacts_within_bounded_time():
     from vecten_mcp.audit import redact_row
 
     sql = "SELECT " + ",".join(f"a{i + 1} AS a{i}" for i in range(3999))
     sql += ",ssn AS a3999 FROM t WHERE a0='private-value' AND status='paid'"
     assert len(sql.encode()) < 64000
-    started = time.monotonic()
+    # CPU time, since other processes on a loaded machine stretch wall time, not the work done.
+    started = time.process_time()
     row = redact_row(
         {"sql": sql, "arguments": {}, "question": "Find private-value"},
         denied={"ssn"},
         kind="postgres",
     )
-    assert time.monotonic() - started < 4
+    assert time.process_time() - started < 4
     assert "private-value" not in json.dumps(row)
     assert "paid" in row["sql"]
 
