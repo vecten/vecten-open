@@ -18,7 +18,8 @@ vecten-shared = { workspace = true }
 
 [dependency-groups]
 browser = [
-    "playwright>=1.56,<2",
+    # Exact: the CI browser image (versions.toml [ci]) holds this release's browser builds.
+    "playwright==1.64.1",
 ]
 dev = [
     "pytest>=9.1,<10",
