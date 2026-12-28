@@ -81,6 +81,47 @@
       }
     }
   },
+  "gcp": {
+    "minimal_vm": "e2-standard-2",
+    "state_class": "db-custom-1-3840",
+    "state_max_connections": 180,
+    "state_storage_gb": 20,
+    "tiers": {
+      "large": {
+        "airflow_parallelism": 32,
+        "max_connections": 1600,
+        "mcp_pool_cap": 5,
+        "minimal_class": "db-custom-4-16384",
+        "users_max": 200,
+        "vm": "e2-standard-4",
+        "warehouse_class": "db-custom-4-16384",
+        "warehouse_max_storage_gb": 500,
+        "warehouse_storage_gb": 500
+      },
+      "medium": {
+        "airflow_parallelism": 16,
+        "max_connections": 800,
+        "mcp_pool_cap": 5,
+        "minimal_class": "db-custom-2-8192",
+        "users_max": 50,
+        "vm": "e2-standard-2",
+        "warehouse_class": "db-custom-2-8192",
+        "warehouse_max_storage_gb": 200,
+        "warehouse_storage_gb": 200
+      },
+      "small": {
+        "airflow_parallelism": 4,
+        "max_connections": 180,
+        "mcp_pool_cap": 3,
+        "minimal_class": "db-custom-1-3840",
+        "users_max": 10,
+        "vm": "e2-medium",
+        "warehouse_class": "db-custom-1-3840",
+        "warehouse_max_storage_gb": 50,
+        "warehouse_storage_gb": 50
+      }
+    }
+  },
   "scaleway": {
     "minimal_vm": "DEV1-L",
     "state_class": "DB-PLAY2-NANO",
