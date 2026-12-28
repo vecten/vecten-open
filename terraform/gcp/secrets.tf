@@ -76,10 +76,13 @@ resource "google_secret_manager_secret_version" "admin" {
     "password" = ephemeral.random_password.admin[each.key].result
   })
 
-  # A reader takes the latest version, so the new one exists before the old one goes.
+  # A superseded version stays until its secret goes, so a reader of the latest version always
+  # finds one. create_before_destroy would do the same here, but Terraform extends it to the
+  # instance, whose name its successor cannot take while it exists.
+  deletion_policy = "ABANDON"
+
   lifecycle {
-    create_before_destroy = true
-    replace_triggered_by  = [terraform_data.admin_instance[each.key]]
+    replace_triggered_by = [terraform_data.admin_instance[each.key]]
   }
 }
 

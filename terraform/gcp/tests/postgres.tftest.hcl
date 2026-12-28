@@ -195,3 +195,43 @@ run "the_private_connection_is_abandoned_on_destroy" {
     error_message = "the databases' range is fixed and lies outside the hosts' subnetwork"
   }
 }
+
+run "the_whole_internet_with_a_padded_prefix_is_refused" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["0.0.0.0/00"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}
+
+run "an_ipv6_range_is_refused" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["2001:db8::/32"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}
+
+run "an_ipv4_mapped_range_is_refused" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["::ffff:203.0.113.0/120"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}
+
+run "an_address_without_a_prefix_is_refused" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["203.0.113.7"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}

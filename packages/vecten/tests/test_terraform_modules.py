@@ -1078,6 +1078,8 @@ def test_gcp_module_holds_no_credential():
     assert re.search(r"^\s*secret_data_wo\s*=", version, re.M)
     # A replaced instance takes a fresh password at create; the version must follow it.
     assert "terraform_data.admin_instance[each.key]" in version
+    # Without it the old version goes first, and until the new one lands there is no password.
+    assert re.search(r'^\s*deletion_policy\s*=\s*"ABANDON"$', version, re.M)
     (user,) = _blocks(code, 'resource "google_sql_user"')
     assert re.search(r"^\s*password_wo\s*=\s*var\.admin_password\s*$", user, re.M)
     # It keeps its name when the instance under it is replaced, so only this recreates it.
@@ -1135,3 +1137,65 @@ def test_gcp_module_leaves_the_provider_to_the_thin_root():
     for path in _module_code(GCP):
         if path.suffix == ".tf":
             assert not re.search(r'^provider "', path.read_text(), re.M), path
+
+
+GCP_APPLY_MOCKS = """mock_provider "google" {
+  mock_resource "google_compute_network" {
+    defaults = { id = "projects/example-project/global/networks/vecten-acme-prod" }
+  }
+}
+"""
+GCP_REPLACEMENT_TEST = """
+run "create" {
+  command = apply
+}
+
+run "replace" {
+  command = plan
+
+  plan_options {
+    replace = [
+      module.postgres["state"].google_sql_database_instance.this,
+      module.postgres["warehouse"].google_sql_database_instance.this,
+    ]
+  }
+}
+"""
+
+
+@pytest.mark.terraform
+def test_gcp_replaced_database_goes_before_its_successor_comes(tmp_path):
+    """An instance name is unique in its project, so creating the successor first is refused.
+    `terraform test` cannot assert on planned actions, so its verbose plan is read here."""
+    if shutil.which("terraform") is None:
+        pytest.skip("terraform is not installed")
+    module = tmp_path / "gcp"
+    shutil.copytree(GCP, module, ignore=shutil.ignore_patterns(".terraform", "tests"))
+    head, _, _ = (GCP / "tests" / "postgres.tftest.hcl").read_text().partition("\nrun ")
+    head = head.replace('mock_provider "google" {}\n', GCP_APPLY_MOCKS)
+    (module / "tests").mkdir()
+    (module / "tests" / "replace.tftest.hcl").write_text(head + GCP_REPLACEMENT_TEST)
+    env = _terraform_env()
+    for args in (["init", "-backend=false", "-input=false"], ["test", "-verbose"]):
+        done = subprocess.run(
+            ["terraform", f"-chdir={module}", *args, "-no-color"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=600,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+    order = dict(
+        re.findall(
+            r"^\s*# (\S+) (?:must be|will be) replaced.*\n(?:\s*#.*\n)*\s*(\S+) resource",
+            done.stdout,
+            re.M,
+        )
+    )
+    for key in ("state", "warehouse"):
+        for address in (
+            f'module.postgres["{key}"].google_sql_database_instance.this',
+            f'module.postgres["{key}"].google_sql_user.admin',
+            f'google_secret_manager_secret_version.admin["{key}"]',
+        ):
+            assert order.get(address) == "-/+", (address, order)
