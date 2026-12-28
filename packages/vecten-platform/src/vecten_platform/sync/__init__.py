@@ -10,6 +10,10 @@ os.environ.setdefault("RUNTIME__DLTHUB_TELEMETRY", "false")
 # Vecten supplies dlt configuration and secrets without consulting Airflow Variables.
 os.environ.setdefault("PROVIDERS__ENABLE_AIRFLOW_SECRETS", "false")
 
+# dlt prefers orjson, whose memory-safety advisories have no fixed release, unless this is set
+# before its first import.
+os.environ.setdefault("DLT_USE_JSON", "simplejson")
+
 from vecten_platform.sync.context import RuntimeContext, runtime, secret, set_runtime  # noqa: E402
 
 

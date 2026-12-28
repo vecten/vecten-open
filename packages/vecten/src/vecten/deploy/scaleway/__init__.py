@@ -663,6 +663,7 @@ class ScalewayProvider(ScalewayRuntimeProvider):
         """Add `value` as the secret's newest version, creating the secret at its scope's
         path first when Terraform has not (a connector's secret, a `--from-local` copy)."""
         check_secret_name(name)
+        self.remember(value)
         if self._secret_id(name) is None:
             path = scaleway_secret_path(self.config().project.name, self.env, scope_for(name))
             payload = {

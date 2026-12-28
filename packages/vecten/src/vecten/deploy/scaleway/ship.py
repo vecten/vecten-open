@@ -299,6 +299,9 @@ def ship_host(
     # Without a pointer the host's release is unknown: a first ship whose poll failed left
     # `commit` running, and only `force` makes the watcher ship it again.
     force = previous is None or previous["commit"] == commit
+    if "platform" in target.components:
+        # The host's key cannot write these, so they exist before its agent looks for them.
+        shipping.ensure_airflow_secrets(plane)
     requested = write_pointer(s3, bucket, host, commit, force=force)
     status = wait_status(s3, bucket, component, commit, requested, window)
     if status is None:

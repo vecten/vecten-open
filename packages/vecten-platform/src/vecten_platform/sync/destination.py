@@ -7,6 +7,7 @@ from typing import Never, assert_never
 
 import dlt
 
+from vecten_platform.sync import dlt_json as dlt_json
 from vecten_platform.sync.context import RuntimeContext
 from vecten_shared.config import load_config, not_on_bigquery
 from vecten_shared.output import ExitCode, Failure

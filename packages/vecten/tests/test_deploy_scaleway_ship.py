@@ -657,6 +657,38 @@ def test_ship_uploads_each_bundle_then_moves_its_pointer_setup_host_first(env):
     assert signers == {f"{DEPLOY_ACCESS}@{RESOURCES}"}
 
 
+def test_ship_generates_airflows_unset_secrets_before_its_host_moves(env):
+    from cryptography.fernet import Fernet
+
+    from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
+
+    path = f"/vecten/acme/prod/{scope_for('AIRFLOW_JWT_SECRET')}"
+    for name in AIRFLOW_APP_SECRETS:
+        for secret in env.org.secrets.values():
+            if secret["name"] == name:
+                env.org.versions[secret["id"]].clear()
+    env.plane.put_secret("AIRFLOW_JWT_SECRET", "kept")
+    seen = {}
+
+    def moved(bucket, key, body):
+        if key.endswith("/pointer.json"):
+            seen[key.split("/")[1]] = {
+                n: env.org.secret_value(path, n) for n in AIRFLOW_APP_SECRETS
+            }
+
+    env.storage.on_put.insert(0, moved)
+    _ship(env)
+    # The MCP's host moves first and needs none of them.
+    assert {n: v for n, v in seen["mcp"].items() if v} == {"AIRFLOW_JWT_SECRET": "kept"}
+    values = seen["platform"]
+    assert values["AIRFLOW_JWT_SECRET"] == "kept"
+    Fernet(values["AIRFLOW_FERNET_KEY"])
+    assert len(set(values.values())) == len(AIRFLOW_APP_SECRETS)
+    assert set(values.values()) <= env.plane.known_values()
+    _ship(env, OLD)
+    assert seen["platform"] == values
+
+
 def test_a_status_from_an_earlier_request_does_not_count(env):
     env.watcher.silent.add("mcp")
     stale = {"ok": True, "line": "shipped", "requested_at": "2026-10-01T00:00:00.000000Z"}

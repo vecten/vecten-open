@@ -598,7 +598,7 @@ def test_a_missing_state_container_is_an_error_not_an_absent_lock(tmp_path, monk
 def test_ship_hosts_records_each_hosts_identity_in_its_bundle(applied, monkeypatch, tmp_path):
     from vecten.deploy.azure import ship as ship_mod
 
-    plane, outputs, arm, _ = applied
+    plane, outputs, arm, data = applied
     built, shipped = [], []
     monkeypatch.setattr(ship_mod, "host_client_id", lambda arm_client, vm: f"client-of-{vm[-2:]}")
 
@@ -613,13 +613,56 @@ def test_ship_hosts_records_each_hosts_identity_in_its_bundle(applied, monkeypat
     monkeypatch.setattr(
         ship_mod,
         "ship_host",
-        lambda outputs_, host, bundle, commit, client: shipped.append((host, client)) or ["v1"],
+        lambda outputs_, host, bundle, commit, client, *, prepare: (
+            shipped.append((host, client, prepare)) or ["v1"]
+        ),
     )
     hosts = plane.ship_hosts(tmp_path, plane.config(), "prod", outputs, "c" * 40, sources={})
     assert hosts == ["main"]
     assert built == [("main", {"client_id": "client-of-vm"})]
-    assert shipped == [("main", "client-of-vm")]
+    ((host, client, prepare),) = shipped
+    assert (host, client) == ("main", "client-of-vm")
+    data.vaults["kvexample0001-platform"] = {}
+    prepare()
+    assert len(data.vaults["kvexample0001-platform"]) == 5
     assert plane.orphaned_volumes == {"main": ["v1"]}
+
+
+def test_airflow_secrets_are_generated_only_where_unset(applied):
+    from cryptography.fernet import Fernet
+
+    from vecten.deploy.shipping import ensure_airflow_secrets
+    from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
+
+    plane, _, _, data = applied
+    vault = data.vaults["kvexample0001-platform"] = {
+        "AIRFLOW-JWT-SECRET": ["kept"],
+        # What Terraform leaves for a secret nobody has generated yet.
+        "AIRFLOW-FERNET-KEY": ["unset"],
+    }
+    data.content_types[("kvexample0001-platform", "AIRFLOW-FERNET-KEY")] = "vecten/unset"
+    ensure_airflow_secrets(plane)
+    values = {name: plane.get_secret(name) for name in AIRFLOW_APP_SECRETS}
+    assert values["AIRFLOW_JWT_SECRET"] == "kept"
+    Fernet(values["AIRFLOW_FERNET_KEY"])
+    assert len(set(values.values())) == len(AIRFLOW_APP_SECRETS)
+    before = {name: list(versions) for name, versions in vault.items()}
+    ensure_airflow_secrets(plane)
+    assert vault == before
+
+
+def test_an_unreadable_airflow_secret_is_not_replaced(applied, monkeypatch):
+    from vecten.deploy.shipping import ensure_airflow_secrets
+
+    plane, *_ = applied
+
+    def refused(name):
+        raise Failure(ExitCode.TOOL_FAILED, "Key Vault GetSecret failed")
+
+    monkeypatch.setattr(plane, "get_secret", refused)
+    monkeypatch.setattr(plane, "put_secret", lambda name, value: pytest.fail("overwrote a secret"))
+    with pytest.raises(Failure):
+        ensure_airflow_secrets(plane)
 
 
 def test_final_snapshots_are_the_setup_hosts_dumps(applied, monkeypatch):

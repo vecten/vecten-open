@@ -13,6 +13,7 @@ from dlt.destinations.sql_client import SqlClientBase
 from dlt.extract import DltSource
 
 from vecten_platform.sync import TerminalConnectorError
+from vecten_platform.sync import dlt_json as dlt_json
 from vecten_platform.sync.input_fixtures import InputSample
 from vecten_platform.sync.recording import RECORD_LIMIT, record_to
 from vecten_platform.sync.sampling import bound_recording

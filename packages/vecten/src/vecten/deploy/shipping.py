@@ -5,15 +5,20 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
 from collections.abc import Callable, Iterable
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
+from cryptography.fernet import Fernet
+
+from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
 from vecten.stack.compose import service_host_name, vm_hostnames
 from vecten.stack.nginx import AIRFLOW_HEALTH_PATH, SERVICE_HEALTH_PATH
 from vecten_shared.config import VectenConfig
 from vecten_shared.extension_record import Extension
 from vecten_shared.issues import redact
+from vecten_shared.provider import SecretNotSet
 from vecten_shared.provider.environment import EnvironmentOutputs
 from vecten_shared.services import bound_services
 
@@ -30,6 +35,28 @@ _VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 LOG_LINE_LIMIT = 300
 LOG_LINES_MAX = 40
 _UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
+
+
+class SecretStore(Protocol):
+    def get_secret(self, name: str) -> str: ...
+
+    def put_secret(self, name: str, value: str) -> None: ...
+
+
+def ensure_airflow_secrets(store: SecretStore) -> None:
+    """Generate each of Airflow's own secrets that has no value yet.
+
+    For a cloud whose containers hold the VM's own identity or key: a VM that could write
+    these would let DAG code replace Airflow's encryption and signing keys. The agent
+    generates only the ones it finds unset.
+    """
+    for name in AIRFLOW_APP_SECRETS:
+        try:
+            store.get_secret(name)
+        except SecretNotSet:
+            fernet = name == "AIRFLOW_FERNET_KEY"
+            value = Fernet.generate_key().decode() if fernet else secrets.token_urlsafe(32)
+            store.put_secret(name, value)
 
 
 def answers_200(status: int, body: str) -> bool:

@@ -368,12 +368,20 @@ def first_ship(store: AzureBlobStore, host: str, commit: str) -> bool:
 
 
 def ship_host(
-    outputs: EnvironmentOutputs, host: str, bundle: Path, commit: str, client_id: str
+    outputs: EnvironmentOutputs,
+    host: str,
+    bundle: Path,
+    commit: str,
+    client_id: str,
+    *,
+    prepare: Callable[[], None] = lambda: None,
 ) -> list[str]:
     """Upload `bundle`, run the agent on `host`, poll its components, roll back a failed poll;
-    the orphaned service volumes the agent named. The host stays locked throughout."""
+    the orphaned service volumes the agent named. The host stays locked throughout, `prepare`
+    included, which runs first."""
     store = open_blob_store(outputs.bucket)
     with host_lock(store, host, f"ship of {commit[:12]}") as lock:
+        prepare()
         return _ship_locked(outputs, store, lock, host, bundle, commit, client_id)
 
 
