@@ -78,6 +78,17 @@ class GcsStore:
         with _named_failures("upload"):
             self._blob(key).upload_from_filename(str(path))
 
+    def delete(self, key: str) -> None:
+        """Remove the object; one already gone is no error."""
+        from google.api_core.exceptions import NotFound
+
+        with _named_failures("delete"):
+            try:
+                self._blob(key).delete()
+            except NotFound as exc:
+                if _NO_OBJECT not in str(exc):
+                    raise
+
 
 def open_gcs_store(url: str) -> GcsStore:
     bucket, _, path = url[len("gs://") :].partition("/")

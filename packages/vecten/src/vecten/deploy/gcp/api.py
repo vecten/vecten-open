@@ -21,6 +21,7 @@ SERVICES = "https://serviceusage.googleapis.com/v1"
 IAM = "https://iam.googleapis.com/v1"
 IAM_CREDENTIALS = "https://iamcredentials.googleapis.com/v1"
 STORAGE = "https://storage.googleapis.com/storage/v1"
+SQL = "https://sqladmin.googleapis.com/v1"
 DNS = "https://dns.googleapis.com/dns/v1"
 HTTP_TIMEOUT_SECONDS = 60
 POLL_SECONDS = 2.0
@@ -55,7 +56,9 @@ def _detail_reasons(body: object) -> set[str]:
 class Api:
     """Calls on behalf of one project, which also carries their quota.
 
-    With `token` the calls are signed with that access token instead of the login's.
+    With `token` the calls are signed with that access token instead of the login's. The project
+    is named as the one to count calls against for an operator only: a workflow's account
+    counts against its own project, this one, and may not name any.
     """
 
     def __init__(
@@ -63,14 +66,15 @@ class Api:
         project: str,
         *,
         token: str | None = None,
+        operator: bool = True,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ):
         self.project = project
         self.sleep = sleep
         self.clock = clock
-        self._token = token
-        self._session = google_clients.session(token=token)
+        self._headers = {"x-goog-user-project": project} if operator and not token else {}
+        self._session = google_clients.session(token=token, quota_project=project)
         self._enabled_at: float | None = None
 
     def acting_with(self, token: str) -> Api:
@@ -80,11 +84,14 @@ class Api:
         from google.auth.exceptions import GoogleAuthError
         from requests import RequestException
 
-        # A person's login names no project of its own, and most APIs refuse a call without one.
-        headers = {} if self._token else {"x-goog-user-project": self.project}
         try:
             response = self._session.request(
-                method, url, json=body, params=params, headers=headers, timeout=HTTP_TIMEOUT_SECONDS
+                method,
+                url,
+                json=body,
+                params=params,
+                headers=self._headers,
+                timeout=HTTP_TIMEOUT_SECONDS,
             )
         except (GoogleAuthError, RequestException) as exc:
             raise Failure(

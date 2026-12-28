@@ -167,6 +167,10 @@ def setup_host(hosts: Mapping[str, list[str]]) -> str:
     return next(h for h in ("main", "mcp", "platform") if h in hosts)
 
 
+def account_email(project: str, account_id: str) -> str:
+    return f"{account_id}@{project}.iam.gserviceaccount.com"
+
+
 class Place(NamedTuple):
     """Where the environment keeps its records: a zone and the domain inside it."""
 
@@ -179,6 +183,36 @@ class Place(NamedTuple):
         return (project, zone) == (self.project, self.zone) and (
             record == self.domain or record.endswith(f".{self.domain}")
         )
+
+
+def place_facts(places: Iterable[Place]) -> dict[str, str]:
+    """`places` as `cloud_ids` facts, whose values are plain identifiers: one key per part."""
+    return {
+        f"dns_place_{number}_{part}": value
+        for number, place in enumerate(places, start=1)
+        for part, value in place._asdict().items()
+    }
+
+
+def recorded_places(cloud_ids: Mapping[str, str]) -> list[Place]:
+    found: list[Place] = []
+    while parts := [
+        cloud_ids.get(f"dns_place_{len(found) + 1}_{part}", "") for part in Place._fields
+    ]:
+        if not all(parts):
+            return found
+        found.append(Place(*parts))
+    return found
+
+
+def host_facts(hosts: Mapping[str, list[str]]) -> dict[str, str]:
+    """`hosts` as `cloud_ids` facts: each host with its components, which decide its rights."""
+    return {f"host_{host}": ".".join(components) for host, components in hosts.items()}
+
+
+def recorded_hosts(cloud_ids: Mapping[str, str]) -> dict[str, list[str]]:
+    """The hosts bootstrap gave accounts and rights to, each with its components."""
+    return {h: cloud_ids[f"host_{h}"].split(".") for h in HOST_KEYS if cloud_ids.get(f"host_{h}")}
 
 
 @dataclass(frozen=True)
@@ -322,7 +356,7 @@ class _Bootstrap:
         self.root = f"{RESOURCES}/projects/{target.gcp_project}"
 
     def email(self, account_id: str) -> str:
-        return f"{account_id}@{self.t.gcp_project}.iam.gserviceaccount.com"
+        return account_email(self.t.gcp_project, account_id)
 
     def member(self, account_id: str) -> str:
         return service_account(self.email(account_id))
@@ -463,9 +497,7 @@ class _Bootstrap:
 
     def earlier_places(self) -> list[Place]:
         """The places the last run recorded, less those whose zone is gone."""
-        entries = [e.split("/") for e in self.recorded.get("dns_places", "").split(",")]
-        places = [Place(*parts) for parts in entries if len(parts) == len(Place._fields)]
-        return [p for p in places if self.api.get(_zone_url(p))]
+        return [p for p in recorded_places(self.recorded) if self.api.get(_zone_url(p))]
 
     def places(self, zone: str, state: dict, earlier: list[Place]) -> list[Place]:
         """Where the deploy account may write records: the environment's place, and each earlier
@@ -901,12 +933,10 @@ def prepare(api: Api, target: Target, recorded: Mapping[str, str]) -> Prepared:
         cloud_ids={
             "project": target.gcp_project,
             "project_number": b.number,
-            "provider": provider,
-            "deploy_account": b.email(DEPLOY),
-            "plan_account": b.email(PLAN),
-            "hosts": ",".join(hosts),
+            **host_facts(target.hosts),
+            "dns_zone": target.dns_zone,
             "dns_zone_name": zone,
-            "dns_places": ",".join("/".join(place) for place in places),
+            **place_facts(places),
         },
         environment_variables=dict(
             zip(DEPLOY_VARIABLES, (provider, b.email(DEPLOY), target.gcp_project), strict=True)

@@ -35,7 +35,7 @@ class Scripted(Api):
 def signed(monkeypatch):
     from vecten_shared import google_clients
 
-    monkeypatch.setattr(google_clients, "session", lambda info=None, *, token=None: None)
+    monkeypatch.setattr(google_clients, "session", lambda *args, **options: None)
 
 
 def test_pages_are_followed():

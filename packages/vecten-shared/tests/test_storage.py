@@ -9,6 +9,7 @@ from moto import mock_aws
 
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.storage import open_store, split_prefix
+from vecten_shared.storage.gcs import GcsStore
 
 BUCKET = "vecten-acme-prod-artifacts"
 
@@ -233,6 +234,17 @@ def test_gcs_store_round_trips_under_its_prefix(google):
     store.put("dbt/built_commit", b"")
     assert store.get("dbt/built_commit") == b""
     assert {auth for _, _, auth in google.calls} == {f"Bearer {google_fakes.TOKEN}"}
+
+
+def test_gcs_delete_removes_one_object_and_forgives_an_absent_one(google):
+    store = GcsStore("env", "prod/")
+    store.put("a", b"1")
+    store.put("b", b"2")
+    store.delete("a")
+    store.delete("a")
+    assert google.buckets["env"] == {"prod/b": b"2"}
+    with pytest.raises(Failure, match="HTTP 404 NotFound"):
+        GcsStore("elsewhere", "prod/").delete("a")
 
 
 @pytest.mark.parametrize(("url", "name"), [("gs://env", "k"), ("gs://env/a/b", "a/b/k")])

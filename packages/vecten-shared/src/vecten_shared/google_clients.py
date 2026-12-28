@@ -113,16 +113,33 @@ def warehouse_credentials_file(
         yield Path(file.name)
 
 
-def session(info: str | None = None, *, token: str | None = None) -> Any:
+def session(
+    info: str | None = None, *, token: str | None = None, quota_project: str | None = None
+) -> Any:
     """A `requests` session that signs each request with `credentials(info)`, or with the access
-    token `token`, which it cannot renew."""
+    token `token`, which it cannot renew.
+
+    `quota_project` is the project a person's calls count against. Most APIs refuse a person's
+    login without one, and the login file can name another project; a service account has its
+    own and may lack the right to use any other.
+    """
     from google.auth.transport.requests import AuthorizedSession
 
     if token is not None:
         from google.oauth2.credentials import Credentials
 
         return AuthorizedSession(Credentials(token=token))
-    return AuthorizedSession(credentials(info))
+    found = credentials(info)
+    if quota_project is not None and is_person(found):
+        found = found.with_quota_project(quota_project)
+    return AuthorizedSession(found)
+
+
+def is_person(found: Any) -> bool:
+    """Whether the credentials are a person's own login."""
+    from google.oauth2.credentials import Credentials
+
+    return isinstance(found, Credentials)
 
 
 def google_reason(status: int, body: object) -> str:

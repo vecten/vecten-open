@@ -148,6 +148,10 @@ def _add_env(root: Path, env: str) -> None:
 def cloud(root: Path, monkeypatch, outputs: dict | None = STANDARD_OUTPUTS, env: str = "prod"):
     """Moto with the state bucket, the environment's stored outputs and its RDS instances."""
     aws_credentials(monkeypatch, root)
+    if outputs is not None and "warehouse" not in outputs["postgres"]:
+        if FakeTerraform.state is STATE:
+            one = {**STATE, "aws": [a for a in STATE["aws"] if a != WAREHOUSE_INSTANCE]}
+            monkeypatch.setattr(FakeTerraform, "state", one)
     with mock_aws():
         s3 = boto3.client("s3", region_name=REGION)
         s3.create_bucket(
@@ -189,7 +193,7 @@ def doc(result):
 # Snapshots, then the lifting apply, then destroy
 
 
-def test_snapshot_identifiers_come_before_the_first_terraform_call(project, monkeypatch):
+def test_snapshot_identifiers_come_before_terraform_changes_anything(project, monkeypatch):
     events = FakeTerraform.events
     with cloud(project, monkeypatch):
         data = destroy_env(
@@ -210,12 +214,16 @@ def test_snapshot_identifiers_come_before_the_first_terraform_call(project, monk
     ]
     assert taken == expected
     assert sorted(data["snapshots"]) == expected
-    first_terraform = next(i for i, e in enumerate(events) if e[0] == "terraform")
+    first_change = next(
+        i for i, e in enumerate(events) if e[0] == "terraform" and e[1][0] in ("apply", "destroy")
+    )
     notified = [i for i, e in enumerate(events) if e[0] == "notify" and "final-" in e[1]]
-    assert len(notified) == 2 and max(notified) < first_terraform
+    assert len(notified) == 2 and max(notified) < first_change
     for identifier in expected:
-        assert any(identifier in e[1] for e in events[:first_terraform] if e[0] == "notify")
+        assert any(identifier in e[1] for e in events[:first_change] if e[0] == "notify")
     assert FakeTerraform.calls() == [
+        ("init", "aws"),
+        ("state", "aws"),
         ("init", "aws"),
         ("state", "aws"),
         ("plan", "aws"),
@@ -277,6 +285,23 @@ def test_human_mode_prints_each_snapshot_once(invoke, project, monkeypatch):
     assert both.count("vecten-acme-prod-warehouse-final-") == 1
     assert "vecten-acme-prod-warehouse-final-" in r.stderr
     assert STATE_BUCKET in r.stdout
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["aws_db_instance", "scaleway_rdb_instance", "azurerm_postgresql_flexible_server"],
+)
+def test_a_database_the_outputs_do_not_name_refuses_before_any_snapshot(
+    invoke, project, monkeypatch, kind
+):
+    unnamed = f'module.environment.module.postgres["warehouse"].{kind}.this'
+    monkeypatch.setattr(FakeTerraform, "state", {"aws": [VPC, STATE_INSTANCE, unnamed]})
+    with cloud(project, monkeypatch, outputs=minimal_outputs()):
+        r = invoke("destroy", "--env", "prod", "--confirm", "prod", "--json")
+        assert _snapshots() == []
+    assert r.exit_code == 4
+    assert "warehouse" in doc(r)["error"] and "vecten deploy --env prod" in doc(r)["error"]
+    assert FakeTerraform.calls() == [("init", "aws"), ("state", "aws")]
 
 
 def test_minimal_environment_snapshots_its_one_instance(invoke, project, monkeypatch):
@@ -858,7 +883,7 @@ def test_instances_already_gone_skip_the_lift_and_destroy_the_rest(invoke, proje
     with cloud(project, monkeypatch):
         r = invoke("destroy", "--env", "prod", "--confirm", "prod", "--json")
     assert r.exit_code == 0, r.stdout
-    assert FakeTerraform.calls() == [("init", "aws"), ("state", "aws"), ("destroy", "aws")]
+    assert FakeTerraform.calls() == [("init", "aws"), ("state", "aws")] * 2 + [("destroy", "aws")]
     assert doc(r)["destroyed"] == ["aws"]
 
 
@@ -891,7 +916,7 @@ def test_an_empty_state_is_reported_already_destroyed(invoke, project, monkeypat
     with cloud(project, monkeypatch):
         r = invoke("destroy", "--env", "prod", "--confirm", "prod", "--json")
     assert r.exit_code == 0, r.stdout
-    assert FakeTerraform.calls() == [("init", "aws"), ("state", "aws")]
+    assert FakeTerraform.calls() == [("init", "aws"), ("state", "aws")] * 2
     data = doc(r)
     assert data["destroyed"] == [] and data["already_destroyed"] == ["aws"]
 
@@ -1040,12 +1065,16 @@ def test_scaleway_destroy_snapshots_then_lets_the_bucket_go_then_destroys(invoke
     ]
     assert {s["name"] for s in scaleway.org.snapshots.values()} == set(names)
     events = FakeTerraform.events
-    first_terraform = next(i for i, e in enumerate(events) if e[0] == "terraform")
+    first_change = next(
+        i for i, e in enumerate(events) if e[0] == "terraform" and e[1][0] in ("apply", "destroy")
+    )
     ready = [
         i for i, e in enumerate(events) if e[:3] == ("rest", "rdb", "GET") and "/snapshots/" in e[3]
     ]
-    assert ready and max(ready) < first_terraform
+    assert ready and max(ready) < first_change
     assert FakeTerraform.calls() == [
+        ("init", "scaleway"),
+        ("state", "scaleway"),
         ("init", "scaleway"),
         ("state", "scaleway"),
         ("plan", "scaleway"),
@@ -1088,7 +1117,7 @@ def test_scaleway_destroy_whose_snapshot_fails_destroys_nothing(invoke, scaleway
     r = invoke("destroy", "--env", "prod", "--confirm", "prod", "--json")
     assert r.exit_code == 5
     assert "nothing was destroyed" in doc(r)["error"]
-    assert FakeTerraform.calls() == []
+    assert FakeTerraform.calls() == [("init", "scaleway"), ("state", "scaleway")]
 
 
 def test_scaleway_destroy_with_the_bucket_already_gone_skips_the_lift(
@@ -1098,6 +1127,8 @@ def test_scaleway_destroy_with_the_bucket_already_gone_skips_the_lift(
     r = invoke("destroy", "--env", "prod", "--confirm", "prod", "--json")
     assert r.exit_code == 0, r.stdout
     assert FakeTerraform.calls() == [
+        ("init", "scaleway"),
+        ("state", "scaleway"),
         ("init", "scaleway"),
         ("state", "scaleway"),
         ("destroy", "scaleway"),

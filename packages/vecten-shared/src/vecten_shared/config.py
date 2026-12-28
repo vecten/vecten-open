@@ -54,7 +54,7 @@ WarehouseKind = Literal["postgres", "snowflake", "bigquery"]
 OFFERED_WAREHOUSES: tuple[WarehouseKind, ...] = ("postgres", "snowflake")
 BIGQUERY_GATE_VAR = "VECTEN_EXPERIMENTAL_BIGQUERY"
 BIGQUERY_INCOMPLETE = "BigQuery support is not complete in this build"
-Cloud = Literal["aws", "scaleway", "azure"]
+Cloud = Literal["aws", "scaleway", "azure", "gcp"]
 
 
 class Strict(BaseModel):
@@ -467,9 +467,9 @@ def source_layer_areas(areas):
     return sorted(name for name, area in areas.items() if area.restricted_source_layers)
 
 
-# Cloud identifiers land in tfvars, workflow variables and API paths.
+# Cloud identifiers land in tfvars, workflow variables and API paths. The longest is a domain.
 _CLOUD_ID_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
-_CLOUD_ID_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_CLOUD_ID_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
 # `cloud_ids` keys with this prefix hold when a key bootstrap made expires, not an identifier.
 CLOUD_ID_EXPIRY_PREFIX = "expires_"
 _UTC_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")

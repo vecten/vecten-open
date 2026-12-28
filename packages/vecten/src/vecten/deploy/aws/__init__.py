@@ -9,9 +9,8 @@ so importing the CLI loads no boto3.
 from __future__ import annotations
 
 import json
-import re
 import tempfile
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -44,7 +43,9 @@ from vecten.deploy.control import (
     apply_environment,
     apply_update_only,
     destroy_environment,
+    lift_targets,
     plan_environment,
+    postgres_keys,
     provision_environment,
 )
 from vecten.deploy.github_env import (
@@ -98,11 +99,9 @@ STATE_BUCKET_VARIABLE = "VECTEN_STATE_BUCKET"
 PLAN_ROLE_VARIABLE_PREFIX = "VECTEN_AWS_PLAN_ROLE_ARN_"
 # What `destroying` changes in the cloud root: deletion protection on the instances, and
 # force_destroy on the artifacts bucket, which deleting a non-empty bucket needs in state.
-POSTGRES_MODULE = "module.environment.module.postgres"
 ARTIFACTS_BUCKET = "module.environment.aws_s3_bucket.artifacts"
 # RDS's predefined role holding every privilege its master user can pass on.
 ADMIN_GRANTS = ("rds_superuser",)
-_POSTGRES_KEY = re.compile(r'module\.environment\.module\.postgres\["([^"]+)"\]')
 _INSTANCE_GONE = "DBInstanceNotFound"
 _MISSING_KEY = frozenset({"NoSuchKey", "404"})
 
@@ -115,30 +114,6 @@ def plan_role_variable(env: str) -> str:
     variable names hold letters, digits and underscores; environment names add hyphens.
     """
     return f"{PLAN_ROLE_VARIABLE_PREFIX}{env.upper().replace('-', '_')}"
-
-
-def postgres_keys(state: list[str]) -> set[str]:
-    """The instance keys (`state`, `warehouse`) of the Postgres module's resources in `state`."""
-    return {m.group(1) for address in state if (m := _POSTGRES_KEY.match(address))}
-
-
-def lift_targets(state: list[str], gone: Iterable[str] = ()) -> list[str]:
-    """The addresses in `state` that `destroying` changes: every resource of the Postgres
-    instances and the artifacts bucket. Empty when a partial destroy removed them all.
-
-    State still lists an instance deleted outside Terraform, and a refreshed plan would
-    create it again, so every resource of a key in `gone` is left out.
-    """
-    dropped = tuple(f'{POSTGRES_MODULE}["{key}"]' for key in gone)
-    return [
-        address
-        for address in state
-        if (
-            address == ARTIFACTS_BUCKET
-            or address.startswith((f"{POSTGRES_MODULE}[", f"{POSTGRES_MODULE}."))
-        )
-        and not (dropped and address.startswith(dropped))
-    ]
 
 
 class AwsProvider(AwsRuntimeProvider):
@@ -430,7 +405,7 @@ class AwsProvider(AwsRuntimeProvider):
         root = replace(root, extra_vars=(*root.extra_vars, (DESTROYING_VAR, "true")))
         gone = self._gone_instances(postgres_keys(state) - checked, absent)
         gone |= {k for k in checked if self._rds_identifier(k) in absent}
-        targets = lift_targets(state, gone)
+        targets = lift_targets(state, ARTIFACTS_BUCKET, gone)
         if targets:
             apply_update_only(terraform, root, targets)
         return root

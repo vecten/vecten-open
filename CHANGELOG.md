@@ -12,9 +12,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The configuration knows BigQuery as a warehouse: its project and location per environment, and
   the Google credentials that reach it. It is a first part of BigQuery support, refused until the
   rest is there.
-- `terraform/gcp` is the Terraform module for a Google Cloud environment. No command uses it yet.
+- `terraform/gcp` is the Terraform module for a Google Cloud environment.
 - The Google Cloud part of `vecten bootstrap`: the project's APIs, state bucket, GitHub sign-in,
-  service accounts and their roles. The command does not offer Google Cloud yet.
+  service accounts and their roles.
+- The Google Cloud parts of `deploy`, `user add-admin` and `destroy`, which backs every database
+  up before it removes anything. `init` does not offer Google Cloud yet and `ship` refuses it.
 
 ### Changed
 
@@ -32,6 +34,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   platform VM was allowed to write them. `vecten ship` now generates them. In an existing
   environment, the next `vecten deploy` takes that right from the VM on Azure, and on Scaleway
   `vecten bootstrap --env <env>` does, run once. Existing keys stay as they are.
+- `vecten destroy` refuses, before it takes a snapshot, when the Terraform state holds a database
+  the stored outputs do not name, as after an apply that stopped partway. On every cloud it
+  deleted that database without a final snapshot.
 - `database_public_cidrs` refuses `/0` however it is written (`0.0.0.0/00` was accepted), and
   refuses IPv6 ranges, on AWS, Azure and Scaleway.
 - Two MCP servers running at once no longer rotate the `impersonator` password together,

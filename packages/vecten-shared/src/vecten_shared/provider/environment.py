@@ -43,6 +43,16 @@ class PostgresOutput(BaseModel):
     port: int
     databases: list[str]
     master_secret: str
+    # Set where `host` is only the name in the server's certificate and resolves nowhere.
+    address: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Left out when unset, so the outputs of the other clouds keep their bytes in the bundle.
+        data = handler(self)
+        if data.get("address") is None:
+            data.pop("address", None)
+        return data
 
 
 class EnvironmentOutputs(BaseModel):

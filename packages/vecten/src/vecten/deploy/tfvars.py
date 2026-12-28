@@ -335,6 +335,16 @@ def environment_accounts(project_root: Path) -> dict[str, str]:
     return accounts
 
 
+def environment_projects(project_root: Path) -> dict[str, str]:
+    """The Google Cloud project each environment's `deploy/envs/<env>.tfvars` names."""
+    projects: dict[str, str] = {}
+    for env, values in _environment_tfvars(project_root):
+        project = values.get("gcp_project")
+        if isinstance(project, str) and project:
+            projects[env] = project
+    return projects
+
+
 def _files(envs: list[str]) -> str:
     return ", ".join(f"deploy/envs/{env}.tfvars" for env in envs)
 

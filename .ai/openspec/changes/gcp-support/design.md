@@ -64,6 +64,26 @@ The VM agent stays on the standard library of Python 3.9. Its copy in `terraform
 - `cloudsqlsuperuser` is the administrator's role. It is not a superuser.
 - The public address is new each time it is turned on.
 
+### Restoring after a destroy
+
+A final backup is restored into the empty instance that `deploy` creates, never into one the restore makes. The network and the settings then stay Terraform's, and nothing has to be imported.
+
+1. `deploy` the environment again.
+2. For each instance, call `instances/<name>/restoreBackup` with `backup` set to the name `destroy` printed, `projects/<project>/backups/<id>`.
+3. `deploy` again. The old administrator's password comes back with the backup, and this sets the current one.
+4. `ship`, whose setup sets the other database passwords.
+
+Steps 1 to 3 were tried on 28 December 2026 with a throwaway script, on the smallest PostgreSQL 17 instance with a public address. The script created the instances through the API, not through Terraform, and called the same code as `destroy` and `deploy` for the backup and the password.
+
+| Step | Result |
+| --- | --- |
+| Final backup | 62 s, still there after the instance was deleted |
+| Create an empty instance under the old name | 202 s |
+| Restore into it | 343 s |
+| Settings, address and certificate name | Same as before the restore |
+| Rows, roles, memberships, grants and databases | Back |
+| Administrator's password | The old one works and the new one is refused, until it is set again |
+
 ## Ship
 
 The pointer and status protocol moves from Scaleway's code into a module both clouds use. Scaleway keeps its key handover on top; Google Cloud needs none, because the host account reads the bucket.
@@ -79,8 +99,7 @@ The pointer and status protocol moves from Scaleway's code into a module both cl
 
 ## Still to prove while building
 
-- **Restoring after a destroy.** The experiment restored a backup by creating the instance. An environment's instance also needs the network that `destroy` removed. The snapshot work decides between restoring into the instance `deploy` creates and importing a restored one, and tests it before the runbook is written.
-- **The zone in another project.** The DNS experiment used one project.
+- **The zone in another project.** The DNS experiment used one project, and so does the test project. It needs a second one.
 - **asyncpg's route to the certificate's name**, through a DNS record or a hosts entry.
 - **A reboot** with both firewall rules in place before Docker starts.
 - **A long apply that holds the state lock.** [The 78-minute job](spikes/G9.md) kept its state on the runner.

@@ -99,6 +99,9 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
             )
         return project_id
 
+    def _session(self) -> Any:
+        return google_clients.session()
+
     def _secret_path(self, name: str) -> str:
         return f"secrets/{gcp_secret_name(self.config().project.name, self.env, name)}"
 
@@ -120,7 +123,7 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
 
         url = f"{API_ROOT}/projects/{quote(self._project_id(), safe='')}/{path}"
         try:
-            with google_clients.session() as session:
+            with self._session() as session:
                 response = session.request(
                     method, url, params=params, json=payload, timeout=HTTP_TIMEOUT_SECONDS
                 )

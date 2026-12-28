@@ -18,9 +18,11 @@ from vecten.deploy.gcp.bootstrap import (
     DEPLOY_ROLES,
     DNS_ROLE,
     POOL,
+    PROVIDER,
     Target,
     prepare,
 )
+from vecten_shared.config import EnvironmentFacts
 from vecten_shared.output import ExitCode, Failure
 
 ROOT = Path(__file__).parents[3]
@@ -78,7 +80,10 @@ def cloud(monkeypatch):
 
 def run(cloud, target=TARGET, recorded=None):
     api = Api(target.gcp_project, sleep=cloud.sleep, clock=cloud.clock)
-    return prepare(api, target, recorded or {})
+    done = prepare(api, target, recorded or {})
+    # What `bootstrap` saves in vecten.toml, which takes plain identifiers only.
+    EnvironmentFacts(cloud_ids=done.cloud_ids)
+    return done
 
 
 def refusal(cloud, target=TARGET) -> Failure:
@@ -132,12 +137,29 @@ def test_first_run_creates_everything(cloud):
     assert not [c for c in cloud.calls if "/keys" in c[1]]
     assert done.report["rights_pending"] == []
     assert done.environment_variables == {
-        "VECTEN_GCP_PROVIDER": done.cloud_ids["provider"],
+        "VECTEN_GCP_PROVIDER": f"projects/123456789012/locations/global"
+        f"/workloadIdentityPools/{POOL}/providers/{PROVIDER}",
         "VECTEN_GCP_SERVICE_ACCOUNT": email("vecten-deploy"),
         "VECTEN_GCP_PROJECT": "example-project",
     }
     assert done.repository_variables["VECTEN_GCP_PLAN_SERVICE_ACCOUNT_PROD"] == email("vecten-plan")
-    assert done.cloud_ids["hosts"] == "platform,mcp"
+    assert bootstrap.recorded_hosts(done.cloud_ids) == {"platform": ["platform"], "mcp": ["mcp"]}
+
+
+def test_facts_tell_one_layout_from_another_and_name_the_zone(cloud):
+    both = run(cloud, MINIMAL).cloud_ids
+    one = run(cloud, dataclasses.replace(MINIMAL, components=("platform",)), both).cloud_ids
+    assert bootstrap.recorded_hosts(both) == {"main": ["platform", "mcp"]}
+    assert bootstrap.recorded_hosts(one) == {"main": ["platform"]}
+    assert both["dns_zone"] == "example.com"
+
+
+def test_the_longest_domain_is_recorded(cloud):
+    labels = ".".join(["a" * 63, "b" * 63, "c" * 63])
+    domain = f"{labels}.{'d' * 49}.example.com"
+    assert len(domain) == 253
+    done = run(cloud, dataclasses.replace(TARGET, domain=domain))
+    assert bootstrap.recorded_places(done.cloud_ids)[0].domain == domain
 
 
 def test_second_run_writes_nothing(cloud):
@@ -274,7 +296,7 @@ def test_only_the_setup_hosts_agent_reads_the_setup_secrets(cloud):
 
 def test_only_the_repository_and_its_environment_can_sign_in(cloud):
     done = run(cloud)
-    provider = cloud.pools[done.cloud_ids["provider"]]
+    provider = cloud.pools[done.environment_variables["VECTEN_GCP_PROVIDER"]]
     assert provider["attributeCondition"] == (
         "assertion.repository_owner_id == '11' && assertion.repository_id == '22'"
     )
@@ -300,7 +322,7 @@ def test_subject_google_would_refuse_is_named(cloud):
 
 def test_retired_project_is_restored_for_a_new_repository_before_anyone_can_sign_in(cloud):
     done = run(cloud)
-    provider = done.cloud_ids["provider"]
+    provider = done.environment_variables["VECTEN_GCP_PROVIDER"]
     pool = provider.rpartition("/providers/")[0]
     cloud.pools[pool]["state"] = cloud.pools[provider]["state"] = "DELETED"
     cloud.roles[f"projects/example-project/roles/{DNS_ROLE}"]["deleted"] = True
@@ -329,7 +351,7 @@ def test_retired_project_is_restored_for_a_new_repository_before_anyone_can_sign
 @pytest.mark.parametrize("came_back", ["deleted provider", "deleted pool", "disabled pool"])
 def test_a_failed_condition_write_leaves_nobody_trusted(cloud, came_back):
     done = run(cloud)
-    provider = done.cloud_ids["provider"]
+    provider = done.environment_variables["VECTEN_GCP_PROVIDER"]
     pool = provider.rpartition("/providers/")[0]
     if came_back == "disabled pool":
         cloud.pools[pool]["disabled"] = True
@@ -352,11 +374,11 @@ def test_a_failed_condition_write_leaves_nobody_trusted(cloud, came_back):
 
 def test_provider_that_admits_more_is_corrected(cloud):
     done = run(cloud)
-    provider = cloud.pools[done.cloud_ids["provider"]]
+    provider = cloud.pools[done.environment_variables["VECTEN_GCP_PROVIDER"]]
     provider["oidc"]["jwksJson"] = "{}"
     provider["attributeMapping"]["attribute.actor"] = "assertion.actor"
     run(cloud, recorded=done.cloud_ids)
-    provider = cloud.pools[done.cloud_ids["provider"]]
+    provider = cloud.pools[done.environment_variables["VECTEN_GCP_PROVIDER"]]
     assert provider["oidc"] == {"issuerUri": bootstrap.GITHUB_ISSUER}
     assert provider["attributeMapping"] == {"google.subject": "assertion.sub"}
 
