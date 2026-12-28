@@ -175,7 +175,9 @@ def test_missing_zone_exits_3_and_creates_nothing(cloud):
     cloud.zones = {}
     error = refusal(cloud)
     assert error.code == ExitCode.PREREQUISITE
-    assert "example.com" in error.message and "example-project" in error.message
+    named = error.details
+    assert named == {"dns_zone": "example.com", "project": "example-project"}
+    assert all(value in error.message for value in named.values())
     assert [path for _, path, _ in cloud.writes] == [
         "serviceusage/v1/projects/example-project/services:batchEnable"
     ]
