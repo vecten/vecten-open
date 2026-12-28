@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import stat
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from vecten.deploy.scaleway import rdb as rdb_mod
 from vecten.deploy.scaleway import ship as ship_mod
 from vecten.deploy.scaleway import snapshots as snapshots_mod
 from vecten.deploy.tfvars import env_tfvars_path
+from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
 from vecten_shared.config import load_config
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import scope_for
@@ -74,11 +76,14 @@ def env(tmp_path, monkeypatch):
     actions_key(monkeypatch)
     outputs = prepare_environment(root, org, storage, scaleway_outputs(), deployed_commit=COMMIT)
     write_outputs(root, outputs)
+    airflow = scaleway_secret_path("acme", "prod", "platform")
+    for name in AIRFLOW_APP_SECRETS:
+        org.add_secret(RESOURCES, airflow, name, f"value-of-{name}")
     watcher = FakeWatcher(org, storage, outputs)
-    time = FakeTime()
-    monkeypatch.setattr(ship_mod, "sleep", time.sleep)
-    monkeypatch.setattr(ship_mod, "clock", time.clock)
-    monkeypatch.setattr(snapshots_mod, "sleep", time.sleep)
+    fake_time = FakeTime()
+    monkeypatch.setattr(ship_mod, "sleep", fake_time.sleep)
+    monkeypatch.setattr(ship_mod, "clock", fake_time.clock)
+    monkeypatch.setattr(snapshots_mod, "sleep", fake_time.sleep)
     polls = Polls()
     monkeypatch.setattr(ship_mod, "poll", polls)
     return SimpleNamespace(
@@ -89,7 +94,7 @@ def env(tmp_path, monkeypatch):
         outputs=outputs,
         bucket=outputs["bucket"],
         watcher=watcher,
-        time=time,
+        time=fake_time,
         polls=polls,
         plane=ScalewayProvider(root, "prod"),
     )
@@ -657,16 +662,18 @@ def test_ship_uploads_each_bundle_then_moves_its_pointer_setup_host_first(env):
     assert signers == {f"{DEPLOY_ACCESS}@{RESOURCES}"}
 
 
+def _unset_airflow_secrets(env) -> str:
+    """Leave Airflow's secrets as Terraform creates them, without a version; their path."""
+    for secret in env.org.secrets.values():
+        if secret["name"] in AIRFLOW_APP_SECRETS:
+            env.org.versions[secret["id"]].clear()
+    return f"/vecten/acme/prod/{scope_for('AIRFLOW_JWT_SECRET')}"
+
+
 def test_ship_generates_airflows_unset_secrets_before_its_host_moves(env):
     from cryptography.fernet import Fernet
 
-    from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
-
-    path = f"/vecten/acme/prod/{scope_for('AIRFLOW_JWT_SECRET')}"
-    for name in AIRFLOW_APP_SECRETS:
-        for secret in env.org.secrets.values():
-            if secret["name"] == name:
-                env.org.versions[secret["id"]].clear()
+    path = _unset_airflow_secrets(env)
     env.plane.put_secret("AIRFLOW_JWT_SECRET", "kept")
     seen = {}
 
@@ -687,6 +694,87 @@ def test_ship_generates_airflows_unset_secrets_before_its_host_moves(env):
     assert set(values.values()) <= env.plane.known_values()
     _ship(env, OLD)
     assert seen["platform"] == values
+
+
+def test_two_first_ships_at_once_generate_one_set_of_airflow_secrets(env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = _unset_airflow_secrets(env)
+    # The run that waits needs real time to pass while the other one writes.
+    monkeypatch.setattr(ship_mod, "sleep", lambda seconds: time.sleep(0.01))
+    monkeypatch.setattr(ship_mod, "clock", time.monotonic)
+    both_found_them_unset = Barrier(2)
+
+    class Deployer:
+        """One CLI run; both have read every secret as unset before either writes one."""
+
+        def __init__(self):
+            self.plane, self.reads = ScalewayProvider(env.root, "prod"), 0
+            self.put_secret = self.plane.put_secret
+
+        def get_secret(self, name):
+            self.reads += 1
+            try:
+                return self.plane.get_secret(name)
+            finally:
+                if self.reads == len(AIRFLOW_APP_SECRETS):
+                    both_found_them_unset.wait(timeout=30)
+
+    def run(deployer):
+        s3 = deployer.plane.storage("project")
+        ship_mod.ensure_airflow_secrets(deployer, s3, env.bucket)
+        return {name: deployer.plane.get_secret(name) for name in AIRFLOW_APP_SECRETS}
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(run, [Deployer(), Deployer()])
+    assert first == second
+    assert {env.org.secret_versions(path, name) for name in AIRFLOW_APP_SECRETS} == {1}
+    assert env.storage.body(env.bucket, ship_mod.SECRETS_LOCK) is None
+
+
+def test_a_lock_left_behind_is_named_and_no_secret_is_written(env):
+    path = _unset_airflow_secrets(env)
+    env.storage.put(env.bucket, ship_mod.SECRETS_LOCK, b'{"holder": "a run that died"}')
+    with pytest.raises(Failure) as caught:
+        _ship(env)
+    assert f"s3://{env.bucket}/{ship_mod.SECRETS_LOCK}" in caught.value.message
+    assert env.org.secret_versions(path, "AIRFLOW_FERNET_KEY") == 0
+    assert env.storage.body(env.bucket, ship_mod.SECRETS_LOCK) is not None
+    assert _pointer(env, "platform") is None
+
+
+def test_the_lock_goes_away_when_generating_fails(env, monkeypatch):
+    _unset_airflow_secrets(env)
+
+    def refused(name, value):
+        raise Failure(ExitCode.TOOL_FAILED, "no secret store")
+
+    monkeypatch.setattr(env.plane, "put_secret", refused)
+    with pytest.raises(Failure, match="no secret store"):
+        _ship(env)
+    assert env.storage.body(env.bucket, ship_mod.SECRETS_LOCK) is None
+
+
+def test_a_lock_created_by_a_try_whose_answer_was_lost_counts_as_held(env, monkeypatch):
+    _unset_airflow_secrets(env)
+    s3 = env.plane.storage("project")
+    put = type(s3).put_object
+
+    def retried(self, **kwargs):
+        if "IfNoneMatch" in kwargs:
+            put(self, **kwargs)
+        return put(self, **kwargs)
+
+    monkeypatch.setattr(type(s3), "put_object", retried)
+    ship_mod.ensure_airflow_secrets(env.plane, s3, env.bucket)
+    assert env.plane.get_secret("AIRFLOW_FERNET_KEY")
+    assert env.storage.body(env.bucket, ship_mod.SECRETS_LOCK) is None
+
+
+def test_a_ship_with_every_secret_set_takes_no_lock(env):
+    _ship(env)
+    assert ship_mod.SECRETS_LOCK not in [c[2].get("Key") for c in env.storage.calls]
 
 
 def test_a_status_from_an_earlier_request_does_not_count(env):

@@ -43,20 +43,28 @@ class SecretStore(Protocol):
     def put_secret(self, name: str, value: str) -> None: ...
 
 
+def unset_airflow_secrets(store: SecretStore) -> list[str]:
+    unset = []
+    for name in AIRFLOW_APP_SECRETS:
+        try:
+            store.get_secret(name)
+        except SecretNotSet:
+            unset.append(name)
+    return unset
+
+
 def ensure_airflow_secrets(store: SecretStore) -> None:
-    """Generate each of Airflow's own secrets that has no value yet.
+    """Generate each of Airflow's own secrets that has no value yet; the caller holds a lock,
+    since a second key would leave what Airflow encrypted with the first unreadable.
 
     For a cloud whose containers hold the VM's own identity or key: a VM that could write
     these would let DAG code replace Airflow's encryption and signing keys. The agent
     generates only the ones it finds unset.
     """
-    for name in AIRFLOW_APP_SECRETS:
-        try:
-            store.get_secret(name)
-        except SecretNotSet:
-            fernet = name == "AIRFLOW_FERNET_KEY"
-            value = Fernet.generate_key().decode() if fernet else secrets.token_urlsafe(32)
-            store.put_secret(name, value)
+    for name in unset_airflow_secrets(store):
+        fernet = name == "AIRFLOW_FERNET_KEY"
+        value = Fernet.generate_key().decode() if fernet else secrets.token_urlsafe(32)
+        store.put_secret(name, value)
 
 
 def answers_200(status: int, body: str) -> bool:
