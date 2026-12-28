@@ -26,8 +26,8 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 
 ## 2. Terraform root
 
-- [ ] `terraform/gcp` with the other roots' variables and outputs, in `MODULE_ROOTS`, and the provider pinned in `versions.toml`.
-- [ ] Tests: no rule admits port 22; the Enterprise edition, deletion protection and retained backups are set; the connection is abandoned on delete; no password in the plan; each binding names only its host's prefix; `warehouse = "snowflake"` plans without a warehouse instance.
+- [x] `terraform/gcp` with the other roots' variables and outputs, in `MODULE_ROOTS`, and the provider pinned in `versions.toml`.
+- [x] Tests: no rule admits port 22; the Enterprise edition, deletion protection and retained backups are set; the connection is abandoned on delete; no password in the plan; each binding names only its host's prefix; `warehouse = "snowflake"` plans without a warehouse instance.
 
 ## 3. Bootstrap
 
