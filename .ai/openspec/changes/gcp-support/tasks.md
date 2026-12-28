@@ -37,9 +37,9 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 
 ## 4. Provision, admin access, snapshots and destroy
 
-- [ ] The control plane over Terraform's outputs, the administrator's password set from its secret, and admin access with `verify-full` on the current public address.
-- [ ] Final backups that `destroy` waits for; deletion protection lifted only after they succeed.
-- [ ] Decide and test how a backup is restored after a destroy, and record it in the design.
+- [x] The control plane over Terraform's outputs, the administrator's password set from its secret, and admin access with `verify-full` on the current public address.
+- [x] Final backups that `destroy` waits for; deletion protection lifted only after they succeed.
+- [x] Decide and test how a backup is restored after a destroy, and record it in the design.
 - [ ] Prove the DNS role on a zone in another project.
 
 ## 5. VM agent

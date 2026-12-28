@@ -12,9 +12,11 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The configuration knows BigQuery as a warehouse: its project and location per environment, and
   the Google credentials that reach it. It is a first part of BigQuery support, refused until the
   rest is there.
-- `terraform/gcp` is the Terraform module for a Google Cloud environment. No command uses it yet.
+- `terraform/gcp` is the Terraform module for a Google Cloud environment.
 - The Google Cloud part of `vecten bootstrap`: the project's APIs, state bucket, GitHub sign-in,
-  service accounts and their roles. The command does not offer Google Cloud yet.
+  service accounts and their roles.
+- The Google Cloud parts of `deploy`, `user add-admin` and `destroy`, which backs every database
+  up before it removes anything. `init` does not offer Google Cloud yet and `ship` refuses it.
 
 ### Changed
 
