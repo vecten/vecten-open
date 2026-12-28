@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -43,9 +43,16 @@ if TYPE_CHECKING:
     from vecten_shared.config import VectenConfig
     from vecten_shared.provider.environment import EnvironmentOutputs, PostgresOutput
 
-SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway", "azure")
+SUPPORTED_CLOUDS: tuple[str, ...] = ("aws", "scaleway", "azure", "gcp")
 # The VM resource each cloud module declares in its host module, and its address there.
-HOST_TYPES = ("aws_instance", "scaleway_instance_server", "azurerm_linux_virtual_machine")
+HOST_TYPES = (
+    "aws_instance",
+    "scaleway_instance_server",
+    "azurerm_linux_virtual_machine",
+    "google_compute_instance",
+)
+POSTGRES_MODULE = "module.environment.module.postgres"
+_POSTGRES_KEY = re.compile(r'module\.environment\.module\.postgres\["([^"]+)"\]')
 HOST_ADDRESS = re.compile(
     r'module\.environment\.module\.host\["(main|platform|mcp)"\]\.'
     rf"(?:{'|'.join(HOST_TYPES)})\.this"
@@ -55,6 +62,7 @@ _CLI_PROVIDER_MODULES = {
     "aws": "vecten.deploy.aws",
     "scaleway": "vecten.deploy.scaleway",
     "azure": "vecten.deploy.azure.control",
+    "gcp": "vecten.deploy.gcp.control",
 }
 # Plan actions that change nothing in the cloud.
 NO_CHANGE = frozenset({"no-op", "read"})
@@ -355,6 +363,10 @@ def get_control_plane(cloud: str, project_root: Path, env: str) -> ControlPlane:
         from vecten.deploy.azure.control import AzureControlPlane
 
         return AzureControlPlane(project_root, env)
+    if cloud == "gcp":
+        from vecten.deploy.gcp.control import GcpControlPlane
+
+        return GcpControlPlane(project_root, env)
     raise Failure(
         ExitCode.CONFIG,
         f"unknown cloud {cloud!r}; one of: {', '.join(repr(c) for c in SUPPORTED_CLOUDS)}",
@@ -596,6 +608,27 @@ def apply_environment(
     if outputs is None:
         raise Failure(ExitCode.INTERNAL, f"no {plane.cloud} root was among the plans applied")
     return outputs
+
+
+def postgres_keys(state: list[str]) -> set[str]:
+    """The instance keys (`state`, `warehouse`) of the Postgres module's resources in `state`."""
+    return {m.group(1) for address in state if (m := _POSTGRES_KEY.match(address))}
+
+
+def lift_targets(state: list[str], bucket: str, gone: Iterable[str] = ()) -> list[str]:
+    """The addresses in `state` that `destroying` changes: every resource of the Postgres
+    instances and the artifacts bucket. Empty when a partial destroy removed them all.
+
+    State still lists an instance deleted outside Terraform, and a refreshed plan would
+    create it again, so every resource of a key in `gone` is left out.
+    """
+    dropped = tuple(f'{POSTGRES_MODULE}["{key}"]' for key in gone)
+    return [
+        address
+        for address in state
+        if (address == bucket or address.startswith((f"{POSTGRES_MODULE}[", f"{POSTGRES_MODULE}.")))
+        and not (dropped and address.startswith(dropped))
+    ]
 
 
 def apply_update_only(runner: TerraformRunner, root: TerraformRoot, targets: list[str]) -> None:

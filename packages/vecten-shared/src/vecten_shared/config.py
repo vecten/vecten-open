@@ -54,7 +54,7 @@ WarehouseKind = Literal["postgres", "snowflake", "bigquery"]
 OFFERED_WAREHOUSES: tuple[WarehouseKind, ...] = ("postgres", "snowflake")
 BIGQUERY_GATE_VAR = "VECTEN_EXPERIMENTAL_BIGQUERY"
 BIGQUERY_INCOMPLETE = "BigQuery support is not complete in this build"
-Cloud = Literal["aws", "scaleway", "azure"]
+Cloud = Literal["aws", "scaleway", "azure", "gcp"]
 
 
 class Strict(BaseModel):

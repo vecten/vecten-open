@@ -80,7 +80,7 @@ class FakeGoogle(BaseAdapter):
     def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeGoogle:
         from vecten_shared import google_clients
 
-        def session(info=None):
+        def session(info=None, *, token=None, quota_project=None):
             made = AuthorizedSession(self.credentials)
             made.mount("https://", self)
             return made
@@ -127,6 +127,9 @@ class FakeGoogle(BaseAdapter):
         if name not in self.buckets[bucket]:
             text = f"No such object: {bucket}/{name}".encode()
             return _response(request, 404, text, "text/html; charset=UTF-8")
+        if request.method == "DELETE":
+            del self.buckets[bucket][name]
+            return _response(request, 204)
         return _response(request, 200, self.buckets[bucket][name], "application/octet-stream")
 
     def _secrets(self, request, url):

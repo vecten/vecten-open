@@ -85,6 +85,13 @@ class FakeCloud(BaseAdapter):
     fail_method: str | None = None
     slept: float = 0.0
     never_minted: bool = False
+    # Cloud SQL: instances by name, each user's password, and the project's backups.
+    instances: dict[str, dict] = field(default_factory=dict)
+    passwords: dict[tuple[str, str], str] = field(default_factory=dict)
+    backups: list[dict] = field(default_factory=list)
+    backup_state: str = "SUCCESSFUL"
+    operation_error: str | None = None
+    secrets: dict[str, list[str]] = field(default_factory=dict)
     made_at: list[float] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -93,7 +100,7 @@ class FakeCloud(BaseAdapter):
     def install(self, monkeypatch: pytest.MonkeyPatch) -> FakeCloud:
         from vecten_shared import google_clients
 
-        def session(info=None, *, token=None):
+        def session(info=None, *, token=None, quota_project=None):
             credentials = Credentials()
             if token is not None:
                 credentials.token = token
@@ -175,6 +182,8 @@ class FakeCloud(BaseAdapter):
             "iamcredentials": self._mint,
             "storage": self._storage,
             "dns": self._dns,
+            "sqladmin": self._sql,
+            "secretmanager": self._secrets,
         }[host]
         if host in ("cloudresourcemanager", "dns", "iam", "storage") and host not in self.apis:
             raise Refused(403, "PERMISSION_DENIED", "SERVICE_DISABLED")
@@ -321,6 +330,51 @@ class FakeCloud(BaseAdapter):
         if method == "PATCH":
             self.buckets[name] |= body
         return self.buckets[name]
+
+    def _sql(self, method: str, rest: str, query: dict, body: dict) -> dict:
+        kind, _, name = rest.removeprefix(f"projects/{self.project}/").partition("/")
+        if kind == "operations":
+            done: dict = {"name": name, "status": "DONE"}
+            if self.operation_error:
+                done["error"] = {"errors": [{"code": self.operation_error}]}
+            return done
+        if kind == "backups":
+            if method == "GET":
+                return {"backups": self.backups}
+            # Google answers 404 to an instance named in full here.
+            if body["instance"] not in self.instances:
+                raise Refused(404, "NOT_FOUND")
+            made = {"name": f"projects/{self.project}/backups/b{len(self.backups)}", **body}
+            self.backups.append({**made, "state": self.backup_state})
+            return {"name": "op-backup", "status": "PENDING"}
+        name, _, tail = name.partition("/")
+        if name not in self.instances:
+            raise Refused(404, "NOT_FOUND")
+        if tail == "users":
+            assert method == "PUT" and query["name"] == body["name"]
+            self.passwords[name, body["name"]] = body["password"]
+            return {"name": "op-user", "status": "RUNNING"}
+        return self.instances[name]
+
+    def _secrets(self, method: str, rest: str, query: dict, body: dict) -> dict:
+        name = rest.removeprefix(f"projects/{self.project}/secrets").strip("/")
+        if not name:
+            assert query["secretId"] not in self.secrets
+            self.secrets[query["secretId"]] = []
+            return {}
+        name, _, version = name.partition("/versions/")
+        name, _, verb = name.partition(":")
+        if name not in self.secrets:
+            raise Refused(404, "NOT_FOUND")
+        values = self.secrets[name]
+        if verb == "addVersion":
+            values.append(body["payload"]["data"])
+        elif not version:
+            return {"name": name}
+        elif not values:
+            raise Refused(404, "NOT_FOUND")
+        found = f"projects/{self.number}/secrets/{name}/versions/{len(values)}"
+        return {"name": found, "state": "ENABLED", "payload": {"data": values[-1]}}
 
     def _dns(self, method: str, rest: str, query: dict, body: dict) -> dict:
         project, _, name = rest.removeprefix("v1/projects/").partition("/managedZones")

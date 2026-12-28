@@ -476,8 +476,7 @@ def test_on_google_cloud_the_environments_own_project_holds_the_data(bigquery):
     add(bigquery, "prod", gcp_project="acme-prod", bigquery_location="EU")
     config = load_config(bigquery)
     assert config.deploy is not None
-    # The cloud is outside the declared Literal on purpose: no release deploys to it yet.
-    config.deploy.cloud = "gcp"  # ty: ignore[invalid-assignment]
+    config.deploy.cloud = "gcp"
     settings = bigquery_settings(config, check_tfvars(bigquery, config, "prod"))
     assert settings == BigQuerySettings("acme-prod", "EU", "acme-prod")
     second_environment(bigquery, gcp_project="acme-dev")
@@ -513,7 +512,6 @@ def test_a_bigquery_setting_that_is_no_text_is_refused(bigquery, cloud, key, lit
     path.write_text(path.read_text() + f"{key} = {literal}\n")
     config = load_config(bigquery)
     assert config.deploy is not None
-    # The cloud is outside the declared Literal on purpose: no release deploys to it yet.
     config.deploy.cloud = cloud
     with pytest.raises(Failure) as exc:
         check_tfvars(bigquery, config, "prod")
