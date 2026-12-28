@@ -79,6 +79,17 @@ class ConnectionSpec:
     job_project: str | None = None
 
 
+class SecretNotSet(Failure):
+    """What `get_secret` raises when the store holds no value under the name.
+
+    A value that cannot be read, or a store that cannot be asked, is a plain `Failure`, so a
+    caller with a default never takes it over a value someone stored.
+    """
+
+    def __init__(self, message: str):
+        super().__init__(ExitCode.PREREQUISITE, message)
+
+
 @dataclass(frozen=True)
 class LogTarget:
     kind: Literal["docker_volume", "bucket"]

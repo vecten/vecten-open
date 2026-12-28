@@ -502,6 +502,32 @@ def test_a_malformed_bigquery_setting_is_refused(bigquery, key, value):
     assert failure.code == ExitCode.CONFIG and f"{key}: {value!r}" in failure.message
 
 
+@pytest.mark.parametrize("cloud", ["aws", "gcp"])
+@pytest.mark.parametrize("key", ["bigquery_project", "bigquery_location", "bigquery_job_project"])
+@pytest.mark.parametrize("literal", ["false", "0", "[]", "{}"])
+def test_a_bigquery_setting_that_is_no_text_is_refused(bigquery, cloud, key, literal):
+    values = {"bigquery_project": "acme-prod", "bigquery_location": "EU"}
+    values.pop(key, None)
+    add(bigquery, "prod", gcp_project="acme-prod", **values)
+    path = env_tfvars_path(bigquery, "prod")
+    path.write_text(path.read_text() + f"{key} = {literal}\n")
+    config = load_config(bigquery)
+    assert config.deploy is not None
+    # The cloud is outside the declared Literal on purpose: no release deploys to it yet.
+    config.deploy.cloud = cloud
+    with pytest.raises(Failure) as exc:
+        check_tfvars(bigquery, config, "prod")
+    assert exc.value.code == ExitCode.CONFIG and f"{key}: " in exc.value.message
+
+
+def test_an_empty_job_project_is_the_data_project(bigquery):
+    add(bigquery, "prod", bigquery_project="acme-prod", bigquery_location="EU")
+    add(bigquery, "prod", bigquery_job_project="")
+    config = load_config(bigquery)
+    settings = bigquery_settings(config, check_tfvars(bigquery, config, "prod"))
+    assert settings is not None and settings.job_project == "acme-prod"
+
+
 @pytest.mark.parametrize(("key", "value"), [("project", "acme-other"), ("location", "US")])
 def test_prods_bigquery_settings_match_vecten_toml(bigquery, key, value):
     add(bigquery, "prod", bigquery_project="acme-prod", bigquery_location="EU")

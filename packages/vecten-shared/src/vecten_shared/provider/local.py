@@ -15,6 +15,7 @@ from vecten_shared.provider import (
     ConnectionSpec,
     DbName,
     LogTarget,
+    SecretNotSet,
     check_db_name,
     register_provider,
 )
@@ -94,9 +95,7 @@ class LocalProvider:
         # the .env file stays on the host.
         value = os.environ.get(name) if self.inside_compose else self._values().get(name)
         if value is None:
-            raise Failure(
-                ExitCode.PREREQUISITE, f"secret {name} is not set; run `vecten secret set {name}`"
-            )
+            raise SecretNotSet(f"secret {name} is not set; run `vecten secret set {name}`")
         if not value:
             where = "the environment" if self.inside_compose else ".env"
             raise Failure(

@@ -236,11 +236,19 @@ def check_tfvars(project_root: Path, config: VectenConfig, env: str) -> dict[str
     return values
 
 
+def _given(values: dict[str, Any], key: str) -> Any:
+    """The value of `key`, None where it is absent or empty. Any other value, `false` and `0`
+    included, was set by someone, so it is checked and never replaced by a default."""
+    value = values.get(key)
+    return None if value == "" else value
+
+
 def _bigquery_project(config: VectenConfig, values: dict[str, Any]) -> Any:
     """The data project one environment's tfvars name; on Google Cloud the environment's own
     project unless they name another."""
     own = config.deploy is not None and config.deploy.cloud == "gcp"
-    return values.get("bigquery_project") or (values.get("gcp_project") if own else None)
+    named = _given(values, "bigquery_project")
+    return _given(values, "gcp_project") if named is None and own else named
 
 
 def bigquery_settings(config: VectenConfig, values: dict[str, Any]) -> BigQuerySettings | None:
@@ -251,7 +259,7 @@ def bigquery_settings(config: VectenConfig, values: dict[str, Any]) -> BigQueryS
     return BigQuerySettings(
         project=project,
         location=str(values["bigquery_location"]),
-        job_project=str(values.get("bigquery_job_project") or project),
+        job_project=str(_given(values, "bigquery_job_project") or project),
     )
 
 
@@ -269,8 +277,8 @@ def _check_bigquery(
             )
         return
     project = _bigquery_project(config, values)
-    found = {"bigquery_project": project, "bigquery_location": values.get("bigquery_location")}
-    missing = [key for key, value in found.items() if value in (None, "")]
+    found = {"bigquery_project": project, "bigquery_location": _given(values, "bigquery_location")}
+    missing = [key for key, value in found.items() if value is None]
     if missing:
         raise Failure(
             ExitCode.PREREQUISITE,
@@ -279,8 +287,9 @@ def _check_bigquery(
             "dataset is created",
             details={"missing": missing},
         )
-    if values.get("bigquery_job_project"):
-        found["bigquery_job_project"] = values["bigquery_job_project"]
+    job_project = _given(values, "bigquery_job_project")
+    if job_project is not None:
+        found["bigquery_job_project"] = job_project
     for key, value in found.items():
         problem = bigquery_value_problem(key.removeprefix("bigquery_"), value)
         if problem:

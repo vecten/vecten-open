@@ -14,6 +14,7 @@ from vecten_shared.provider import (
     ConnectionSpec,
     LogTarget,
     PostgresTLS,
+    SecretNotSet,
     get_provider,
 )
 from vecten_shared.provider.aws import RUNTIME_WRITABLE, AwsRuntimeProvider
@@ -268,7 +269,7 @@ def test_get_secret_reads_the_mcp_scope(aws):
 
 
 def test_missing_secret_names_secret_set_for_the_environment(aws):
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         AwsRuntimeProvider(aws, "prod").get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert "vecten secret set HUBSPOT_API_KEY --env prod" in exc.value.message
@@ -282,6 +283,7 @@ def test_binary_secret_names_secret_set(aws):
         AwsRuntimeProvider(aws, "prod").get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert "no text value" in exc.value.message
+    assert not isinstance(exc.value, SecretNotSet)
     assert "vecten secret set HUBSPOT_API_KEY --env prod" in exc.value.message
 
 

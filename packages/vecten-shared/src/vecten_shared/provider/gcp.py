@@ -23,7 +23,7 @@ from urllib.parse import quote
 from vecten_shared import google_clients
 from vecten_shared.names import check_secret_name, secret_name_problem
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import SCOPES, LogTarget, scope_for
+from vecten_shared.provider import SCOPES, LogTarget, SecretNotSet, scope_for
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE, OutputsRuntimeProvider
 
 __all__ = [
@@ -194,9 +194,7 @@ class GcpRuntimeProvider(OutputsRuntimeProvider):
         except SecretManagerError as error:
             # A secret Terraform created with no version yet answers not found as well.
             if error.status == 404:
-                raise Failure(
-                    ExitCode.PREREQUISITE, f"secret {name} is not set in {self.env}; {set_hint}"
-                ) from None
+                raise SecretNotSet(f"secret {name} is not set in {self.env}; {set_hint}") from None
             raise _store_failure("AccessSecretVersion", error.reason) from None
         payload = doc.get("payload")
         data = payload.get("data") if isinstance(payload, dict) else None

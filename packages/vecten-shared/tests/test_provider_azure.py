@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import SCOPES, LogTarget, get_provider
+from vecten_shared.provider import SCOPES, LogTarget, SecretNotSet, get_provider
 from vecten_shared.provider.azure import (
     AzureRuntimeProvider,
     azure_secret_name,
@@ -103,7 +103,7 @@ def test_get_secret_reads_the_scope_vault(root, azure, name, scope, stored):
 
 
 def test_missing_secret_names_secret_set_for_the_environment(root, azure):
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         provider(root).get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert "vecten secret set HUBSPOT_API_KEY --env prod" in exc.value.message
@@ -123,7 +123,7 @@ def test_a_terraform_placeholder_reads_as_not_set_until_a_vm_writes_it(root, azu
     azure.vaults[f"{PREFIX}-mcp"]["MCP-SIGNING-KEY"] = ["unset"]
     azure.content_types[(f"{PREFIX}-mcp", "MCP-SIGNING-KEY")] = "vecten/unset"
     p = provider(root)
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         p.get_secret("MCP_SIGNING_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE and "not set" in exc.value.message
     assert "MCP_SIGNING_KEY" not in p.list_secrets()

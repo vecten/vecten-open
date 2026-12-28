@@ -13,7 +13,7 @@ from typing import Any
 
 from vecten_shared.names import check_secret_name
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import SCOPES, scope_for, secret_id, secret_prefix
+from vecten_shared.provider import SCOPES, SecretNotSet, scope_for, secret_id, secret_prefix
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE, OutputsRuntimeProvider
 
 __all__ = ["RUNTIME_WRITABLE", "AwsRuntimeProvider", "aws_reason"]
@@ -74,9 +74,7 @@ class AwsRuntimeProvider(OutputsRuntimeProvider):
             response = client.get_secret_value(SecretId=sid)
         except _aws_errors() as exc:
             if _error_code(exc) == _NOT_FOUND:
-                raise Failure(
-                    ExitCode.PREREQUISITE, f"secret {name} is not set in {self.env}; {set_hint}"
-                ) from None
+                raise SecretNotSet(f"secret {name} is not set in {self.env}; {set_hint}") from None
             raise _store_failure("GetSecretValue", exc) from None
         # Secrets Manager refuses an empty SecretString, so a missing one is a binary secret
         # written outside vecten.

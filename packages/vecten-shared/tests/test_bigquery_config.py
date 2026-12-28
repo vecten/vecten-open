@@ -18,7 +18,8 @@ from vecten_shared.config import (
 )
 from vecten_shared.declarations import secret_problem
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import ConnectionSpec, Provider, scope_for
+from vecten_shared.provider import ConnectionSpec, Provider, SecretNotSet, scope_for
+from vecten_shared.provider.local import LocalProvider
 from vecten_shared.provider.runtime import OutputsRuntimeProvider
 
 TOML = """users = 5
@@ -145,10 +146,10 @@ def test_no_extension_may_declare_a_google_credential(name, scope):
     assert secret_problem(name)
 
 
-def store(secrets, code=ExitCode.PREREQUISITE):
+def store(secrets, failure=None):
     def get_secret(name):
         if name not in secrets:
-            raise Failure(code, f"secret {name} cannot be read")
+            raise failure or SecretNotSet(f"secret {name} is not set")
         return secrets[name]
 
     # No list_secrets: a Google Cloud host may not list its secrets.
@@ -181,17 +182,19 @@ def test_without_a_stored_credential_the_hosts_own_identity_signs(monkeypatch):
         assert path is None
 
 
-def test_a_store_that_fails_is_not_read_as_an_absent_credential():
-    provider = store({}, code=ExitCode.TOOL_FAILED)
+# PREREQUISITE is also the code of a value that is not text and of a missing outputs file.
+@pytest.mark.parametrize("code", [ExitCode.TOOL_FAILED, ExitCode.PREREQUISITE])
+def test_a_credential_that_cannot_be_read_is_not_an_absent_one(code):
+    provider = store({}, Failure(code, "cannot be read"))
     with pytest.raises(Failure) as exc:
         google_clients.warehouse_credentials(provider, "platform")
-    assert exc.value.code == ExitCode.TOOL_FAILED
+    assert exc.value.code == code
     with (
         pytest.raises(Failure) as exc,
         google_clients.warehouse_credentials_file(provider, "platform"),
     ):
         pass
-    assert exc.value.code == ExitCode.TOOL_FAILED
+    assert exc.value.code == code
 
 
 def test_an_unusable_stored_credential_is_never_quoted():
@@ -199,3 +202,10 @@ def test_an_unusable_stored_credential_is_never_quoted():
     with pytest.raises(Failure) as exc:
         google_clients.warehouse_credentials(provider, "platform")
     assert exc.value.code == ExitCode.CONFIG and "s3cr3t" not in exc.value.message
+
+
+def test_an_empty_stored_credential_is_not_an_absent_one(tmp_path):
+    (tmp_path / ".env").write_text("GOOGLE_CREDENTIALS_JSON=\n")
+    provider = LocalProvider(tmp_path, inside_compose=False)
+    with pytest.raises(Failure, match="is empty"):
+        google_clients.warehouse_credentials(provider, "platform")

@@ -77,13 +77,14 @@ def credentials(info: str | None = None) -> Any:
 def _warehouse_configuration(
     provider: Provider, component: Literal["platform", "mcp"]
 ) -> str | None:
-    # A Google Cloud host may read its secrets but not list them, so absence shows as the read's
-    # refusal; every other failure is the store's and stands.
+    from vecten_shared.provider import SecretNotSet
+
+    # A Google Cloud host may read its secrets but not list them, so absence shows only in the
+    # read. Any other failure stands: the host's own identity must not replace a credential
+    # that is stored but unreadable.
     try:
         return provider.get_secret(WAREHOUSE_SECRETS[component])
-    except Failure as failure:
-        if failure.code != ExitCode.PREREQUISITE:
-            raise
+    except SecretNotSet:
         return None
 
 
