@@ -280,4 +280,17 @@ def test_renovate_reads_every_action_pin_and_the_ci_image_in_the_table():
     text = (REPO / table).read_text()
     matched = {m["depName"] for p in _renovate_patterns(table) for m in p.finditer(text)}
     actions = {uses.split("@")[0] for uses in VERSIONS.github_actions.values()}
-    assert matched == actions | {VERSIONS.ci_playwright_image.split(":")[0]}
+    ci_pins = {VERSIONS.ci_cache_action.split("@")[0], VERSIONS.ci_playwright_image.split(":")[0]}
+    assert matched == actions | ci_pins
+
+
+def test_renovate_reads_the_uv_the_audit_job_pins():
+    # uv audit is a preview feature, so the job pins uv; a pattern that stops matching freezes it.
+    workflow = ".github/workflows/audit.yml"
+    text = (REPO / workflow).read_text()
+    steps = yaml.safe_load(text)["jobs"]["audit"]["steps"]
+    pinned = [
+        s["with"]["version"] for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+    matched = [m["currentValue"] for p in _renovate_patterns(workflow) for m in p.finditer(text)]
+    assert matched == pinned

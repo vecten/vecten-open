@@ -3,6 +3,7 @@
   "description": [
     "Pull requests target the open release branch, as CONTRIBUTING.md requires; main takes release merges only.",
     "versions.toml holds the versions the product promises; `vecten update` and `vecten dev bump-version` change them, so dependency ranges stay as they are and only uv.lock moves within them.",
+    "Monthly lock maintenance is the one Python lock pull request: it re-resolves every package within its range, and pyproject.toml's exclude-newer holds it to releases at least 14 days old. Renovate's minimumReleaseAge is off for it: lock maintenance has no release timestamp, so the age would hold it pending forever.",
     "A publish.yml image-job action update also needs IMAGE_JOB_ACTIONS in test_publish_workflow.py changed by hand: that list is the deliberate review of what holds the registry credential."
   ],
   "extends": [
@@ -15,7 +16,7 @@
   ],
   "timezone": "Europe/Warsaw",
   "schedule": [
-    "before 6am on monday"
+    "* 0-5 1 * *"
   ],
   "minimumReleaseAge": "14 days",
   "prConcurrentLimit": 5,
@@ -34,8 +35,9 @@
   },
   "lockFileMaintenance": {
     "enabled": true,
+    "minimumReleaseAge": null,
     "schedule": [
-      "before 6am on monday"
+      "* 0-5 1 * *"
     ]
   },
   "vulnerabilityAlerts": {
@@ -78,7 +80,7 @@
       "customType": "regex",
       "description": "The uv the dependency audit job pins, since uv audit is experimental.",
       "managerFilePatterns": [
-        "/^\\.github/workflows/ci\\.yml$/"
+        "/^\\.github/workflows/audit\\.yml$/"
       ],
       "matchStrings": [
         "astral-sh/setup-uv@[0-9a-f]{40} # v[\\d.]+\\n\\s+with:\\n\\s+version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
@@ -100,26 +102,25 @@
       "groupSlug": "github-actions"
     },
     {
-      "description": "Lock-only moves within the declared ranges, in one weekly pull request with lock maintenance's cadence.",
+      "description": "Lock maintenance already moves these within their ranges, so they wait on the dependency dashboard. Not enabled=false: Renovate appends its vulnerability rules after these, and they reset approval but not enabled.",
       "matchManagers": [
         "pep621"
       ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
+      "matchDepNames": [
+        "!playwright"
       ],
-      "groupName": "Python lock",
-      "groupSlug": "python-lock"
+      "dependencyDashboardApproval": true
     },
     {
-      "description": "The browser group's playwright and its CI image are one Playwright release.",
+      "description": "The browser group's playwright and its CI image are one Playwright release. No minimum age: the image registry gives no release timestamps, so an age would hold the group pending forever; pyproject.toml exempts playwright from exclude-newer to match.",
       "matchDepNames": [
         "playwright",
         "mcr.microsoft.com/playwright/python"
       ],
       "groupName": "Playwright",
       "groupSlug": "playwright",
-      "rangeStrategy": "pin"
+      "rangeStrategy": "pin",
+      "minimumReleaseAge": null
     },
     {
       "description": "uv in the image build stage and in the audit job.",
@@ -129,6 +130,13 @@
       ],
       "groupName": "uv",
       "groupSlug": "uv"
+    },
+    {
+      "description": "The uv image registry gives no release timestamps, so the age would hold the uv group pending forever; the image's digest pin and the pull request's review stand in for it. The audit job's uv keeps the age.",
+      "matchDepNames": [
+        "ghcr.io/astral-sh/uv"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
       "description": "Image ARG defaults are build-images' versions.toml values, not Renovate's to change.",

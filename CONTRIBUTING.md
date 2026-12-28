@@ -97,12 +97,20 @@ To enable the supplied pre-commit hook in a fresh clone, run
 The root `.terraform-version` pins the exact Terraform version used by tfenv, tenv and repository CI.
 
 Renovate (`renovate.json`) opens dependency pull requests against the open release branch on
-Monday mornings, for releases at least 14 days old, and at once for a security advisory. It
-moves `uv.lock` within the declared ranges, the action pins in the workflows together with their
-copies in `versions.toml`, Playwright with its CI image, uv, and Terraform patches. The ranges
-and images `versions.toml` promises stay with `vecten dev bump-version`. An update to an action
-the publish workflow's images job runs also needs `IMAGE_JOB_ACTIONS` in
-`test_publish_workflow.py` changed by hand, which is that job's review.
+the first of each month, for releases at least 14 days old, and at once for a security
+advisory. One pull request re-resolves `uv.lock` within the declared ranges; the others move
+the action pins in the workflows together with their copies in `versions.toml`, Playwright with
+its CI image, uv, and Terraform patches. The ranges and images `versions.toml` promises stay
+with `vecten dev bump-version`. An update to an action the publish workflow's images job runs
+also needs `IMAGE_JOB_ACTIONS` in `test_publish_workflow.py` changed by hand, which is that
+job's review.
+
+`exclude-newer = "14 days"` in `pyproject.toml` holds every `uv lock` to releases at least 14
+days old, yours included, except playwright, which moves with its CI image. A dependency, or a security fix, that needs a newer release adds the
+package to `[tool.uv] exclude-newer-package` in the same pull request.
+
+Renovate reads `renovate.json` from `main` only, so the app is installed once a release has
+brought it there.
 
 ## Specs
 
@@ -192,6 +200,8 @@ distributions share one, and the tag is `v<version>`.
    Merging deletes the release branch. A pull request still based on it moves onto `main`,
    or is closed when the fork it came from no longer exists, and then only its author can
    open it again.
+   Close Renovate's open pull requests instead of moving them: it opens them again against
+   the new branch in its next monthly window, or at once for a security advisory.
 4. Merge the pull request to `main` with a merge commit.
 5. Tag the merge commit `v<version>` with an annotated tag and push the tag. The Terraform
    modules are fetched by this tag, so nothing deploys from the version before it exists.
