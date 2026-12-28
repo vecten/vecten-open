@@ -67,7 +67,7 @@ def audit_statements(sql, *, kind: WarehouseKind):
         return statement.sql[: -len(inner)], [statement.tree]
     if tokens and tokens[0].text.upper() == "SHOW":
         match kind:
-            case "postgres":
+            case "postgres" | "bigquery":
                 return read_statement(sql, kind=kind, row_cap=None).sql, []
             case "snowflake":
                 pass

@@ -8,7 +8,7 @@ from typing import Never, assert_never
 import dlt
 
 from vecten_platform.sync.context import RuntimeContext
-from vecten_shared.config import load_config
+from vecten_shared.config import load_config, not_on_bigquery
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import ConnectionSpec, snowflake_names
 
@@ -64,6 +64,8 @@ def build_destination(spec: ConnectionSpec, secret: str):
                     "warehouse": spec.warehouse,
                 }
             )
+        case "bigquery":
+            raise not_on_bigquery("loading with dlt")
         case unknown:
             if spec.auth != "password":
                 raise _refused_auth(spec)
@@ -85,6 +87,8 @@ def loader_connection(ctx: RuntimeContext) -> tuple[ConnectionSpec, str]:
             return spec, ctx.provider.get_secret(SNOWFLAKE_LOADER_KEY_SECRET)
         case "postgres":
             return spec, ctx.provider.get_secret(LOADER_SECRET)
+        case "bigquery":
+            raise not_on_bigquery("loading with dlt")
         case unreachable:
             assert_never(unreachable)
 

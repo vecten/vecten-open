@@ -6,7 +6,7 @@ from typing import assert_never
 
 from sqlglot import exp
 
-from vecten_shared.config import WarehouseKind
+from vecten_shared.config import WarehouseKind, not_on_bigquery
 from vecten_shared.osi.expressions import DialectMissing, selected_expression
 from vecten_shared.osi.extensions import read_vecten_extension
 from vecten_shared.osi.validate import GRAINS
@@ -205,6 +205,8 @@ class Compiler:
                 return "%s"
             case "snowflake":
                 return "?"
+            case "bigquery":
+                raise not_on_bigquery("a filter value")
             case unreachable:
                 assert_never(unreachable)
 

@@ -223,13 +223,14 @@ def dataset_database(config) -> str:
     """The database every generated `source` names, shared so `import` and the build agree.
 
     It is the database the deployed MCP reads: on Snowflake the one the platform's root
-    creates, named after the project, and on Postgres the instance's `warehouse` database.
+    creates, named after the project, and on Postgres the instance's `warehouse` database. On
+    BigQuery it is a name each environment's data project stands in for.
     """
     if config.warehouse.database:
         return config.warehouse.database
     kind: WarehouseKind = config.warehouse.kind
     match kind:
-        case "snowflake":
+        case "snowflake" | "bigquery":
             return config.project.name.replace("-", "_")
         case "postgres":
             return "warehouse"

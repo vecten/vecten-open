@@ -96,6 +96,8 @@ def read_statement(text, *, kind: WarehouseKind, row_cap=1000):
                     return ReadStatement(text.rstrip(";"), None, [], [])
                 case "snowflake":
                     pass
+                case "bigquery":
+                    raise ValueError("SHOW is not available on BigQuery")
                 case unreachable:
                     assert_never(unreachable)
         statements = [

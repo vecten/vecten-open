@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import LogTarget, gcp, get_provider
+from vecten_shared.provider import LogTarget, SecretNotSet, gcp, get_provider
 from vecten_shared.provider.gcp import GcpRuntimeProvider, gcp_secret_name
 
 
@@ -88,7 +88,7 @@ def test_the_longest_name_google_holds_is_accepted():
 @pytest.mark.parametrize("secrets", [{}, {f"{PREFIX}platform-HUBSPOT_API_KEY": []}])
 def test_a_secret_absent_or_without_a_version_names_secret_set(root, google, secrets):
     google.secrets = secrets
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         provider(root).get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert "vecten secret set HUBSPOT_API_KEY --env prod" in exc.value.message
@@ -100,6 +100,7 @@ def test_a_secret_without_text_is_refused(root, google, value):
     with pytest.raises(Failure) as exc:
         provider(root).get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE and "no text value" in exc.value.message
+    assert not isinstance(exc.value, SecretNotSet)
 
 
 def test_runtime_writes_only_the_rotated_names(root, google):

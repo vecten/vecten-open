@@ -54,6 +54,9 @@ DateFromParts Day DayOfWeek EndsWith GenerateSeries GetExtract LastDay Month Nvl
 Quarter RegexpExtract Split StartsWith Struct ToChar ToNumber TsOrDsToDate Uuid Week Year
 """.split(),
             )
+        case "bigquery":
+            # An app's SQL may call only the functions listed here, so none is allowed.
+            return frozenset()
         case unreachable:
             assert_never(unreachable)
 

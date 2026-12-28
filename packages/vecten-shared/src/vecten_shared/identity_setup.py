@@ -7,7 +7,7 @@ from importlib import resources
 from typing import assert_never
 from urllib.parse import urlparse
 
-from vecten_shared.config import WarehouseKind
+from vecten_shared.config import WarehouseKind, not_on_bigquery
 from vecten_shared.osi import OSI_VERSION
 from vecten_shared.osi.generate import classify
 
@@ -387,6 +387,8 @@ FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname IN ('cor
             )
         case "snowflake":
             pass
+        case "bigquery":
+            raise not_on_bigquery("the SQL setup script")
         case unreachable:
             assert_never(unreachable)
     if names is None or not names.account or not re.fullmatch(r"[A-Za-z0-9_.-]+", names.account):
@@ -511,7 +513,7 @@ def introspection_document(rows, kind: WarehouseKind):
     match kind:
         case "snowflake":
             dialect = "SNOWFLAKE"
-        case "postgres":
+        case "postgres" | "bigquery":
             dialect = "ANSI_SQL"
         case unreachable:
             assert_never(unreachable)

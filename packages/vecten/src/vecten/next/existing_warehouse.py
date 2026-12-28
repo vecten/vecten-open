@@ -26,6 +26,10 @@ def existing_warehouse_items(root: Path, config: VectenConfig, env: str) -> list
             if missing:
                 command = " && ".join(f"vecten secret set {name}" for name in missing)
                 items.append(Item("command", "Store the provisioner credentials locally", command))
+        case "bigquery":
+            # People sign in through a pool that trusts the deployed issuer.
+            if config.deploy is None:
+                return items
         case "snowflake":
             # The provisioner script generates the provisioner's key pair itself, and names the
             # deployed issuer, which only the deploy layer gives; Snowflake's External OAuth
@@ -46,11 +50,12 @@ def script_runs(root: Path, config: VectenConfig, env: str) -> list[tuple[int, l
     """The access version each confirmed run of the provisioner script that counts for `env`
     installed, 1 where the run recorded none."""
     # Postgres grants on the one existing warehouse whichever environment the script was run
-    # for. Snowflake's External OAuth names an issuer: `env`'s own, or prod's for the laptop.
+    # for. Snowflake's External OAuth and BigQuery's workforce pool name an issuer: `env`'s
+    # own, or prod's for the laptop.
     match config.warehouse.kind:
         case "postgres":
             names = [*config.environments, "local"]
-        case "snowflake":
+        case "snowflake" | "bigquery":
             names = [env, "local"] if env == "prod" else [env]
         case unreachable:
             assert_never(unreachable)
@@ -79,7 +84,7 @@ def access_rerun_item(root: Path, config: VectenConfig, env: str) -> Item | None
         case "snowflake":
             if not config.has("mcp"):
                 return None
-        case "postgres":
+        case "postgres" | "bigquery":
             return None
         case unreachable:
             assert_never(unreachable)

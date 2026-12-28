@@ -9,7 +9,7 @@ from vecten_platform.dbt.local_warehouse import LocalTarget
 
 # Importing the sync package turns dlt telemetry off, so it precedes every dlt import here.
 from vecten_platform.sync.fixtures import fixture_files, input_sample_files
-from vecten_shared.config import VectenConfig
+from vecten_shared.config import VectenConfig, not_on_bigquery
 from vecten_shared.output import ExitCode, Failure
 
 
@@ -41,6 +41,8 @@ def _destination(target: LocalTarget):
             )
         case "postgres":
             return build_destination(target.spec, target.password)
+        case "bigquery":
+            raise not_on_bigquery("replaying recorded data")
         case unreachable:
             assert_never(unreachable)
 

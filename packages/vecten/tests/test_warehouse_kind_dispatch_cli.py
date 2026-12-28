@@ -24,9 +24,9 @@ def unhandled():
     return pytest.raises(AssertionError, match="Expected code to be unreachable")
 
 
-def config(deploy=None) -> VectenConfig:
+def config(deploy=None, kind=UNHANDLED) -> VectenConfig:
     namespace = SimpleNamespace(
-        warehouse=SimpleNamespace(kind=UNHANDLED, existing=False, admin_user=None),
+        warehouse=SimpleNamespace(kind=kind, existing=False, admin_user=None),
         components=["platform", "mcp"],
         environments={},
         deploy=deploy,
@@ -142,3 +142,48 @@ def test_scaleway_generated_secrets():
 def test_deploy_layer_paths():
     with unhandled():
         DEPLOY_LAYER_PATHS("aws", UNHANDLED, ["platform"])
+
+
+def test_every_cli_branch_answers_for_bigquery(tmp_path, monkeypatch):
+    bigquery = config(kind="bigquery")
+    monkeypatch.setattr(admin, "load_config", lambda root: bigquery)
+    monkeypatch.setattr(mcp_onboarding, "script_config", lambda root: bigquery)
+    monkeypatch.setattr(mcp_onboarding, "mcp_url", lambda *args: "https://mcp.example")
+
+    def run_dbt():
+        with dbt_env.environment_dbt_env(tmp_path, bigquery, "prod", []):
+            pass
+
+    for run in (
+        run_dbt,
+        lambda: dbt._dbt_env(tmp_path, bigquery),
+        lambda: admin.add_admin(tmp_path, "ann", "prod"),
+        lambda: mcp_onboarding.setup_script(tmp_path, "local"),
+        lambda: mcp_onboarding._catalog_query(tmp_path, bigquery, "admin", "SELECT 1", None),
+    ):
+        with pytest.raises(Failure, match="not available on BigQuery"):
+            run()
+    # Postgres would price or create a warehouse instance; BigQuery has none.
+    costs = load_costs()
+    priced = [
+        costs.estimate("aws", "small", ["platform"], "standard", kind).monthly_usd
+        for kind in ("bigquery", "snowflake")
+    ]
+    assert priced[0] == priced[1]
+    layout = Layout(components=("platform", "mcp"), profile="standard", warehouse="bigquery")
+    assert "LOADER_PASSWORD" not in layout.generated_names()
+    assert not tfvars.has_snowflake_root(bigquery)
+    assert stack.local_components(bigquery) == ["platform"]
+    assert not [p for p in DEPLOY_LAYER_PATHS("aws", "bigquery", ["platform"]) if "snowflake" in p]
+    assert existing_warehouse.access_rerun_item(tmp_path, bigquery, "prod") is None
+    assert existing_warehouse.existing_warehouse_items(tmp_path, bigquery, "prod") == []
+    assert existing_warehouse.script_runs(tmp_path, bigquery, "prod") == []
+
+
+@pytest.mark.parametrize(
+    ("cloud", "names"),
+    [("aws", ["MCP_GOOGLE_CREDENTIALS_JSON"]), ("gcp", [])],
+)
+def test_a_google_cloud_host_needs_no_stored_credential(cloud, names):
+    deployed = config(deploy=SimpleNamespace(cloud=cloud), kind="bigquery")
+    assert secrets.provisioner_secret_names(deployed) == names

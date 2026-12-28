@@ -33,6 +33,11 @@ DEPLOYMENT_MANAGED: frozenset[str] = frozenset(
         "WAREHOUSE_ADMIN_PRIVATE_KEY",
         "SNOWFLAKE_LOADER_PRIVATE_KEY",
         "MCP_PROVISIONER_PRIVATE_KEY",
+        # The Google credential configurations each component and the deployment reach BigQuery
+        # with, on a host that has no Google identity of its own.
+        "GOOGLE_CREDENTIALS_JSON",
+        "MCP_GOOGLE_CREDENTIALS_JSON",
+        "DEPLOY_GOOGLE_CREDENTIALS",
     }
 )
 # Names the hosts and the stack set in every container's environment. A declared secret of the

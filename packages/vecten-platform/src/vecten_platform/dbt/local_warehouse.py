@@ -19,7 +19,7 @@ from typing import assert_never
 from unittest import mock
 
 from vecten_platform.dbt.profile import profile_env
-from vecten_shared.config import VectenConfig, WarehouseKind
+from vecten_shared.config import VectenConfig, WarehouseKind, not_on_bigquery
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import ConnectionSpec
 from vecten_shared.versions import VERSIONS
@@ -256,5 +256,7 @@ def local_target(config: VectenConfig, workdir: Path) -> Generator[LocalTarget]:
                 config.project.name, database=database, workdir=workdir
             ) as target:
                 yield target
+        case "bigquery":
+            raise not_on_bigquery("a local build")
         case unreachable:
             assert_never(unreachable)

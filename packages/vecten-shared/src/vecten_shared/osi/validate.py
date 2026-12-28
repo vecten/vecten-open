@@ -26,7 +26,7 @@ from vecten_shared.osi.issues import Issue, ModelError
 
 def _dialects(kind: WarehouseKind) -> tuple[str, ...]:
     match kind:
-        case "postgres":
+        case "postgres" | "bigquery":
             return ("ANSI_SQL",)
         case "snowflake":
             return ("SNOWFLAKE", "ANSI_SQL")

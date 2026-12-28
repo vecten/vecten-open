@@ -100,14 +100,15 @@ def _platform_items(root: Path) -> list[Item]:
 
 def _mcp_only_items(root: Path, config: VectenConfig) -> list[Item]:
     items: list[Item] = []
-    # Snowflake introspection signs in with a key pair it generates, so only Postgres asks.
+    # Snowflake introspection signs in with a key pair it generates and BigQuery's with the
+    # administrator's Google login, so only Postgres asks.
     stored = LocalProvider(root, inside_compose=False).list_secrets()
     match config.warehouse.kind:
         case "postgres":
             if ADMIN_SECRET not in stored:
                 title = "Store the warehouse admin credential"
                 items.append(Item("command", title, f"vecten secret set {ADMIN_SECRET}"))
-        case "snowflake":
+        case "snowflake" | "bigquery":
             pass
         case unreachable:
             assert_never(unreachable)

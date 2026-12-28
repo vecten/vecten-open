@@ -13,7 +13,7 @@ from vecten.cli.runner import JsonFlag, run_command
 from vecten_platform.dbt.deps import write_packages_yml
 from vecten_platform.dbt.profile import profile_env
 from vecten_platform.dbt.runner import base_env, run_dbt
-from vecten_shared.config import VectenConfig, load_config
+from vecten_shared.config import VectenConfig, load_config, not_on_bigquery
 from vecten_shared.output import ExitCode, Failure, Result, render
 
 if TYPE_CHECKING:
@@ -56,6 +56,8 @@ def _dbt_env(root: Path, config: VectenConfig) -> dict[str, str]:
     match config.warehouse.kind:
         case "snowflake":
             raise Failure(ExitCode.PREREQUISITE, SNOWFLAKE_UNREACHABLE)
+        case "bigquery":
+            raise not_on_bigquery("vecten dbt")
         case "postgres":
             pass
         case unreachable:

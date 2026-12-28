@@ -13,6 +13,7 @@ from vecten_shared.config import (
     EnvironmentFacts,
     WarehouseKind,
     load_config,
+    not_on_bigquery,
     save_config,
     source_layer_areas,
 )
@@ -91,6 +92,8 @@ def setup_script(root, env, confirm=False, public_key=None):
             snowflake = True
         case "postgres":
             snowflake = False
+        case "bigquery":
+            raise not_on_bigquery("vecten mcp provisioner-script")
         case unreachable:
             assert_never(unreachable)
     if snowflake and not config.deploy:
@@ -171,7 +174,7 @@ def catalog_rows(root, config, schemas, user):
         case "snowflake":
             # Snowflake stores an unquoted schema name in upper case.
             schemas = [schema.upper() for schema in schemas]
-        case "postgres":
+        case "postgres" | "bigquery":
             pass
         case unreachable:
             assert_never(unreachable)
@@ -231,6 +234,8 @@ def _catalog_query(root, config, user, sql, params):
                         "(snowflake://<user>@<account>/<database>) or pass --user",
                     )
                 conn = _snowflake_admin(root, warehouse, user)
+            case "bigquery":
+                raise not_on_bigquery("vecten mcp introspect")
             case unreachable:
                 assert_never(unreachable)
         with conn.cursor() as cursor:

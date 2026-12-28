@@ -6,12 +6,16 @@ because code on the VMs never holds the credentials they need.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import assert_never
 
 from vecten_shared.config import VectenConfig, load_config
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import (
+    BIGQUERY_JOB_PROJECT_VAR,
+    BIGQUERY_LOCATION_VAR,
+    BIGQUERY_PROJECT_VAR,
     POSTGRES_CA_DIR,
     ROLE_FOR_DB,
     ConnectionSpec,
@@ -103,6 +107,8 @@ class OutputsRuntimeProvider:
             match warehouse.kind:
                 case "snowflake":
                     return self._snowflake_warehouse()
+                case "bigquery":
+                    return self._bigquery_warehouse()
                 case "postgres":
                     if warehouse.existing:
                         return self._existing_postgres_warehouse()
@@ -163,6 +169,26 @@ class OutputsRuntimeProvider:
             auth="external_oauth",
             account=names.account,
             warehouse=names.warehouse,
+        )
+
+    def _bigquery_warehouse(self) -> ConnectionSpec:
+        # vecten.toml can name another environment's project, so it is no fallback here.
+        project = os.environ.get(BIGQUERY_PROJECT_VAR)
+        location = os.environ.get(BIGQUERY_LOCATION_VAR)
+        if not project or not location:
+            missing = BIGQUERY_LOCATION_VAR if project else BIGQUERY_PROJECT_VAR
+            raise Failure(
+                ExitCode.PREREQUISITE,
+                f"{missing} is not set on this host; run `vecten ship --env {self.env}`, which "
+                "writes it from the environment's tfvars",
+            )
+        return ConnectionSpec(
+            kind="bigquery",
+            database=project,
+            role="",
+            auth="google",
+            location=location,
+            job_project=os.environ.get(BIGQUERY_JOB_PROJECT_VAR) or project,
         )
 
     def log_target(self, env: str) -> LogTarget:

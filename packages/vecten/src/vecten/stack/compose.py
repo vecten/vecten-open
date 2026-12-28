@@ -27,7 +27,14 @@ from vecten_shared.declarations import component_for, secret_problem
 from vecten_shared.extension_record import RECORD_FILE, Extension, read_record
 from vecten_shared.names import SECRET_NAME, SECRET_RULE
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import POSTGRES_CA_DIR, SNOWFLAKE_ACCOUNT_VAR
+from vecten_shared.provider import (
+    BIGQUERY_JOB_PROJECT_VAR,
+    BIGQUERY_LOCATION_VAR,
+    BIGQUERY_PROJECT_VAR,
+    POSTGRES_CA_DIR,
+    SNOWFLAKE_ACCOUNT_VAR,
+    BigQuerySettings,
+)
 from vecten_shared.provider.environment import EnvironmentOutputs
 from vecten_shared.provider.local import local_pg_published_port
 from vecten_shared.services import SERVICE_COMPONENT, Bound, bound_services
@@ -581,20 +588,30 @@ def generate_compose(
     hosts: dict[str, str] | None = None,
     dags_paused_at_creation: bool = False,
     snowflake_account: str | None = None,
+    bigquery: BigQuerySettings | None = None,
 ) -> dict:
     """The Compose document; a vm stack passes `hosts` from `vm_hostnames(outputs)`.
 
-    `dags_paused_at_creation` and `snowflake_account` are the environment's tfvars settings;
+    `dags_paused_at_creation`, `snowflake_account` and `bigquery` are the environment's
+    tfvars settings;
     a local stack starts its DAGs paused whatever the first says, and signs in to no
     environment's account.
     """
     hosts = _hosts(mode, hosts)
-    # Each environment names its own Snowflake account in its tfvars, which the hosts lack.
+    # Each environment names its own Snowflake account or BigQuery project in its tfvars,
+    # which the hosts lack.
     account_env: dict[str, str] = {}
     match config.warehouse.kind:
         case "snowflake":
             if mode == "vm" and snowflake_account:
                 account_env = {SNOWFLAKE_ACCOUNT_VAR: snowflake_account}
+        case "bigquery":
+            if mode == "vm" and bigquery:
+                account_env = {
+                    BIGQUERY_PROJECT_VAR: bigquery.project,
+                    BIGQUERY_LOCATION_VAR: bigquery.location,
+                    BIGQUERY_JOB_PROJECT_VAR: bigquery.job_project,
+                }
         case "postgres":
             pass
         case unreachable:

@@ -2,6 +2,7 @@
 there instead of taking another kind's path."""
 
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock
@@ -12,6 +13,7 @@ from vecten_mcp import app_sql, runtime_setup
 from vecten_mcp.audit import audit_statements, receipt
 from vecten_mcp.queries import QueryService
 from vecten_shared.config import WarehouseKind
+from vecten_shared.output import Failure
 
 # A SQLGlot dialect that is no warehouse kind, so SQL still parses up to the dispatch.
 UNHANDLED = cast(WarehouseKind, "duckdb")
@@ -21,9 +23,9 @@ def unhandled():
     return pytest.raises(AssertionError, match="Expected code to be unreachable")
 
 
-def config():
+def config(kind=UNHANDLED):
     return SimpleNamespace(
-        warehouse=SimpleNamespace(kind=UNHANDLED),
+        warehouse=SimpleNamespace(kind=kind),
         mcp=SimpleNamespace(admins=[]),
         deploy=None,
         has=lambda component: True,
@@ -67,7 +69,7 @@ def test_build_watch():
         runtime_setup.build_watch(config())
 
 
-def test_warehouse_adapter(tmp_path, monkeypatch):
+def configure(tmp_path, monkeypatch, kind=UNHANDLED):
     monkeypatch.delenv("VECTEN_ENV", raising=False)
     monkeypatch.delenv("VECTEN_PROVIDER", raising=False)
     monkeypatch.delenv("VECTEN_MCP_PUBLIC_URL", raising=False)
@@ -77,5 +79,21 @@ def test_warehouse_adapter(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime_setup, "state_url", MagicMock())
     monkeypatch.setattr(runtime_setup, "admin_link_reader", MagicMock())
     monkeypatch.setattr(runtime_setup, "backend_name", lambda mcp, env: "password")
+    runtime_setup.configured_runtime(tmp_path, config(kind), SimpleNamespace())
+
+
+def test_warehouse_adapter(tmp_path, monkeypatch):
     with unhandled():
-        runtime_setup.configured_runtime(tmp_path, config(), SimpleNamespace())
+        configure(tmp_path, monkeypatch)
+
+
+def test_every_mcp_branch_answers_for_bigquery(tmp_path, monkeypatch):
+    refused = partial(pytest.raises, Failure, match="not available on BigQuery")
+    assert runtime_setup.build_watch(config("bigquery")) is None
+    assert app_sql.FUNCTIONS["bigquery"] == frozenset()
+    with pytest.raises(ValueError, match="not available on BigQuery"):
+        audit_statements("SHOW TABLES", kind="bigquery")
+    with refused():
+        runtime_setup.model_database(config("bigquery"), adapter=None)
+    with refused():
+        configure(tmp_path, monkeypatch, "bigquery")

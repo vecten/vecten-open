@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 import yaml
 
@@ -20,7 +20,7 @@ from vecten.intake.facts import (
     is_oidc_registered_key,
     is_promotion_key,
 )
-from vecten_shared.config import WarehouseKind, deploy_value_problem, parse_warehouse_locator
+from vecten_shared.config import OFFERED_WAREHOUSES, deploy_value_problem, parse_warehouse_locator
 from vecten_shared.names import CONNECTOR_RULE, connector_name_problem
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.records import write_text_atomic
@@ -71,7 +71,7 @@ ANSWER_KEYS: dict[str, AnswerKey] = {
             "Should the warehouse be Postgres, run for you, "
             "or a Snowflake account you already have?",
             "local",
-            get_args(WarehouseKind),
+            OFFERED_WAREHOUSES,
         ),
         AnswerKey(
             "warehouse_url", "url", "What is the locator of the existing warehouse?", "local"

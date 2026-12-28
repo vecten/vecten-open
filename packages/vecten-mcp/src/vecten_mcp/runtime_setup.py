@@ -20,9 +20,9 @@ from vecten_mcp.state import StateStore
 from vecten_mcp.warehouse.pool import PrincipalPools
 from vecten_mcp.warehouse.postgres import PostgresAdapter
 from vecten_mcp.warehouse.snowflake import SnowflakeAdapter
-from vecten_shared.config import WarehouseKind, source_layer_areas
+from vecten_shared.config import WarehouseKind, not_on_bigquery, source_layer_areas
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import get_provider, shipped_account, snowflake_names
+from vecten_shared.provider import SecretNotSet, get_provider, shipped_account, snowflake_names
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE
 from vecten_shared.records import write_text_atomic
 
@@ -107,8 +107,10 @@ class LocalMcpSecrets:
         if name in RUNTIME_WRITABLE and (self.directory / name).is_file():
             return (self.directory / name).read_text()
         value = os.environ.get(name)
+        if value is None:
+            raise SecretNotSet(f"required secret {name} is not set")
         if not value:
-            raise Failure(ExitCode.PREREQUISITE, f"required secret {name} is not set")
+            raise Failure(ExitCode.PREREQUISITE, f"required secret {name} is empty")
         return value
 
     def put_secret(self, name, value):
@@ -230,6 +232,8 @@ def model_database(config, adapter):
             return dataset_database(config), adapter.names.database
         case "postgres":
             return None
+        case "bigquery":
+            raise not_on_bigquery("the MCP's semantic model")
         case unreachable:
             assert_never(unreachable)
 
@@ -238,7 +242,8 @@ def build_watch(config):
     """What tells the MCP a dbt build replaced relations, or None where it need not know.
 
     Postgres has no equivalent of Snowflake's COPY GRANTS, so a rebuilt relation drops its
-    per-relation grants until the next reconciliation.
+    per-relation grants until the next reconciliation. BigQuery keeps access on the dataset
+    and a table's own access through a rebuild.
     """
     kind: WarehouseKind = config.warehouse.kind
     match kind:
@@ -248,7 +253,7 @@ def build_watch(config):
             from vecten_shared.osi.revision import read_build_finished
 
             return lambda: read_build_finished(os.environ)
-        case "snowflake":
+        case "snowflake" | "bigquery":
             return None
         case unreachable:
             assert_never(unreachable)
@@ -336,6 +341,8 @@ def configured_runtime(root, config, extensions):
             )
         case "snowflake":
             adapter = snowflake_adapter(config, env, secrets, keys)
+        case "bigquery":
+            raise not_on_bigquery("the MCP")
         case unreachable:
             assert_never(unreachable)
     pools = PrincipalPools(adapter, max_connections=int(os.environ.get("VECTEN_MCP_POOL_CAP", "2")))
@@ -380,7 +387,7 @@ def configured_runtime(root, config, extensions):
             runtime.password_rotation = PasswordRotation(
                 state, secrets, lambda password: connect_password("impersonator", password)
             )
-        case "snowflake":
+        case "snowflake" | "bigquery":
             pass
         case unreachable:
             assert_never(unreachable)

@@ -9,6 +9,16 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 - The platform and MCP runtimes can read secrets from Google Secret Manager and keep build
   records in Cloud Storage, a first part of Google Cloud support; `init` does not offer it yet.
+- The configuration knows BigQuery as a warehouse: its project and location per environment, and
+  the Google credentials that reach it. It is a first part of BigQuery support, refused until the
+  rest is there.
+
+### Changed
+
+- `GOOGLE_CREDENTIALS_JSON`, `MCP_GOOGLE_CREDENTIALS_JSON` and `DEPLOY_GOOGLE_CREDENTIALS` are now
+  reserved secret names, whatever the warehouse. Before upgrading a project that declares a secret
+  under one of them, rename it in the declaration and the code that reads it, and store its value
+  again with `vecten secret set`; otherwise its configuration no longer loads.
 
 ### Fixed
 

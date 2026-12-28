@@ -10,8 +10,9 @@ from vecten_platform.dbt import build_local, raw_replay
 from vecten_platform.dbt.local_warehouse import LocalTarget, local_target
 from vecten_platform.dbt.profile import profile_env
 from vecten_platform.sync.context import RuntimeContext
-from vecten_platform.sync.destination import loader_connection
+from vecten_platform.sync.destination import build_destination, loader_connection
 from vecten_shared.config import VectenConfig, WarehouseKind
+from vecten_shared.output import Failure
 from vecten_shared.provider import ConnectionSpec
 
 UNHANDLED = cast(WarehouseKind, "duckdb")
@@ -22,9 +23,9 @@ def unhandled():
     return pytest.raises(AssertionError, match="Expected code to be unreachable")
 
 
-def target(tmp_path):
+def target(tmp_path, spec=SPEC):
     return LocalTarget(
-        kind=UNHANDLED, spec=SPEC, password="pw", env={}, in_process=True, workdir=tmp_path
+        kind=spec.kind, spec=spec, password="pw", env={}, in_process=True, workdir=tmp_path
     )
 
 
@@ -62,3 +63,30 @@ def test_loader_connection(tmp_path):
     ctx = SimpleNamespace(env="prod", project_root=tmp_path, provider=provider)
     with unhandled():
         loader_connection(cast(RuntimeContext, ctx))
+
+
+def test_every_platform_branch_says_bigquery_is_not_available(tmp_path):
+    spec = ConnectionSpec(kind="bigquery", database="acme-data", role="", auth="google")
+    ctx = SimpleNamespace(
+        env="prod", project_root=tmp_path, provider=SimpleNamespace(connection=lambda env, db: spec)
+    )
+    config = SimpleNamespace(
+        warehouse=SimpleNamespace(kind="bigquery", database="dw"),
+        project=SimpleNamespace(name="acme"),
+    )
+
+    def build():
+        with local_target(cast(VectenConfig, config), tmp_path / "work"):
+            pass
+
+    for run in (
+        lambda: profile_env(spec, ""),
+        lambda: build_local._local_warehouse("bigquery"),
+        lambda: build_local._executor(target(tmp_path, spec)),
+        lambda: raw_replay._destination(target(tmp_path, spec)),
+        lambda: loader_connection(cast(RuntimeContext, ctx)),
+        lambda: build_destination(spec, ""),
+        build,
+    ):
+        with pytest.raises(Failure, match="not available on BigQuery"):
+            run()

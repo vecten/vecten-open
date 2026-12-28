@@ -20,9 +20,9 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 7 add a changel
 
 ## 1. Configuration and credentials
 
-- [ ] The kind, the locator, the three tfvars and the connection specification; BigQuery stays refused outside tests until group 7.
-- [ ] Google's default credentials, or the component's stored credential.
-- [ ] Tests: a missing location and a shared data project are refused; every place that branches on the kind has a BigQuery case or says that it is not available.
+- [x] The kind, the locator, the three tfvars and the connection specification; BigQuery stays refused outside tests until group 7.
+- [x] Google's default credentials, or the component's stored credential.
+- [x] Tests: a missing location and a shared data project are refused; every place that branches on the kind has a BigQuery case or says that it is not available.
 
 ## 2. Loading and modelling
 
