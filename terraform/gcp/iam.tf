@@ -32,16 +32,17 @@ locals {
     } } : {},
   )]...)
 
-  # The setup SQL runs in the agent, which generates the database credentials and reads them
-  # back; Airflow's own secrets and the MCP's rotated ones are written as the runtime account.
+  # The agent generates the database credentials on the setup host and Airflow's own keys on the
+  # platform's, so both go to the host account. DAG code runs as the runtime account and must not
+  # rewrite Airflow's keys; the MCP server rotates its two secrets under its runtime account.
   secret_writers = merge([for h, cs in local.host_components : merge(
-    h == local.setup_host ? { for n in local.generated_secrets : "${h}/host/${n}" => {
-      member = var.host_accounts[h].host, secret = n
-    } } : {},
     { for n in concat(
+      h == local.setup_host ? local.generated_secrets : [],
       contains(cs, "platform") ? local.airflow_app_secrets : [],
-      contains(cs, "mcp") ? local.rotated_secrets : [],
-      ) : "${h}/runtime/${n}" => {
+      ) : "${h}/host/${n}" => {
+      member = var.host_accounts[h].host, secret = n
+    } },
+    { for n in contains(cs, "mcp") ? local.rotated_secrets : [] : "${h}/runtime/${n}" => {
       member = var.host_accounts[h].runtime, secret = n
     } },
   )]...)

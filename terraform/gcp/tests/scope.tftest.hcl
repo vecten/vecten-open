@@ -84,11 +84,11 @@ run "hosts_write_only_the_secrets_they_make" {
       "mcp/host/mcp/MCP_STATE_DB_PASSWORD", "mcp/host/mcp/MCP_GATE_DB_PASSWORD",
       "mcp/host/mcp/MCP_PROVISIONER_PASSWORD", "mcp/host/mcp/MCP_IMPERSONATOR_PASSWORD",
       "mcp/runtime/mcp/MCP_SIGNING_KEY", "mcp/runtime/mcp/MCP_IMPERSONATOR_PASSWORD",
-      "platform/runtime/platform/AIRFLOW_FERNET_KEY", "platform/runtime/platform/AIRFLOW_API_SECRET_KEY",
-      "platform/runtime/platform/AIRFLOW_JWT_SECRET", "platform/runtime/platform/AIRFLOW_ADMIN_PASSWORD",
-      "platform/runtime/platform/AIRFLOW_BASIC_AUTH_PASSWORD",
+      "platform/host/platform/AIRFLOW_FERNET_KEY", "platform/host/platform/AIRFLOW_API_SECRET_KEY",
+      "platform/host/platform/AIRFLOW_JWT_SECRET", "platform/host/platform/AIRFLOW_ADMIN_PASSWORD",
+      "platform/host/platform/AIRFLOW_BASIC_AUTH_PASSWORD",
     ]))
-    error_message = "the setup host writes the generated credentials, each runtime account its own names"
+    error_message = "the agent writes the generated credentials and Airflow's keys, the MCP server the two it rotates"
   }
 
   assert {
@@ -99,6 +99,24 @@ run "hosts_write_only_the_secrets_they_make" {
   assert {
     condition     = (!anytrue([for m in values(google_secret_manager_secret_iam_member.reader) : strcontains(m.secret_id, "-setup-")]))
     error_message = "no single-secret binding reaches the setup scope"
+  }
+}
+
+run "containers_write_only_what_the_mcp_rotates" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for k, m in google_secret_manager_secret_iam_member.writer :
+      m.member == "serviceAccount:vecten-${split("/", k)[1] == "host" ? "host" : "run"}-${split("/", k)[0]}@example-project.iam.gserviceaccount.com"
+    ])
+    error_message = "a key marked host is bound to the host account, one marked runtime to the runtime account"
+  }
+  assert {
+    condition = toset([
+      for m in values(google_secret_manager_secret_iam_member.writer) : m.secret_id if strcontains(m.member, ":vecten-run-")
+    ]) == toset(["vecten-acme-prod-mcp-MCP_SIGNING_KEY", "vecten-acme-prod-mcp-MCP_IMPERSONATOR_PASSWORD"])
+    error_message = "DAG code runs as the platform's runtime account and must not rewrite Airflow's keys"
   }
 }
 
