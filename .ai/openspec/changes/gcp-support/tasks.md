@@ -45,7 +45,7 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 ## 5. VM agent
 
 - [x] `GcpBackend`, the metadata rule for every bridge with DNS open, and a third byte-identical copy of the agent; the rule in `AGENTS.md` names it.
-- [ ] Test on a VM that the rules are in place before the first container after a reboot.
+- [x] Test on a VM that the rules are in place before the first container after a reboot.
 
 ## 6. Ship
 
