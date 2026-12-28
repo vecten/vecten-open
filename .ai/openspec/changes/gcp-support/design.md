@@ -54,6 +54,10 @@ The metadata server gives the host account's token to anything that can reach it
 
 A root-owned service then gives containers the runtime account's token in the metadata server's own protocol. [Listening on one bridge's address does not keep other bridges out](spikes/G8.md), so a firewall rule does. The rules do not see a container on the host's network, so none may use it.
 
+The rule goes in before the VM's first container, not with its first release: the certificate renewal runs a container on a host nothing was shipped to. So user data carries the agent and installs its guard, which reads the cloud from the watcher's settings until a release exists. At a reboot the guard runs before Docker, and Docker stays down if it fails. The setup SQL runs on a bridge, not on the host's network as on the other clouds.
+
+The agent works as the runtime account wherever the host account holds no right: it reads the component's secrets and writes the ship status with a token it mints. The host account reads the bundles and the `setup` scope and writes the generated credentials.
+
 The VM agent stays on the standard library of Python 3.9. Its copy in `terraform/gcp` is byte-identical, as Scaleway's is.
 
 ## Postgres

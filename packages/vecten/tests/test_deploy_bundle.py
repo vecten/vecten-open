@@ -523,6 +523,21 @@ def test_a_scaleway_bundle_needs_the_bootstrapped_project_id(tmp_path):
     assert "vecten bootstrap" in exc.value.message
 
 
+def test_host_json_carries_the_google_cloud_contract(project):
+    set_facts(project, cloud_ids={"project": "example-project"})
+    config = load_config(project)
+    assert config.deploy is not None
+    config.deploy.cloud = "gcp"
+    bucket = "gs://vecten-acme-prod-artifacts-0123abcd"
+    outputs = EnvironmentOutputs.model_validate({**scaleway_outputs(), "bucket": bucket})
+    host = host_document(config, "prod", outputs, "mcp", COMMIT, {"size": "small"})
+    assert host["project_id"] == "example-project"
+    # The account bootstrap makes for this host's containers.
+    assert host["runtime_account"] == "vecten-mcp-run@example-project.iam.gserviceaccount.com"
+    assert host["plugin_dir"] == "/usr/local/lib/docker/cli-plugins"
+    agent.GcpBackend(host)
+
+
 def test_bundle_carries_feedback_manifest_and_mcp_mount(project, tmp_path):
     bundle = build(project, tmp_path / "out", host="mcp")
     manifest = json.loads(read(bundle, ".vecten/ship/feedback.json"))

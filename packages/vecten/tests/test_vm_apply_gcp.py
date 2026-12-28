@@ -58,7 +58,7 @@ class FakeGoogle:
         who = headers["Authorization"][len("Bearer ") :].split("-")[0]
         if url.startswith(MINT):
             assert who == "host" and url == f"{MINT}{RUNTIME}:generateAccessToken"
-            assert json.loads(body)["lifetime"] == "3600s"
+            assert body and json.loads(body)["lifetime"] == "3600s"
             self.issued["runtime"] += 1
             stamp = datetime.datetime.fromtimestamp(self.now + 3600, datetime.UTC)
             doc = {
@@ -101,7 +101,7 @@ class FakeGoogle:
             return 404, b'{"error": {"status": "NOT_FOUND"}}'
         versions = self.secrets[stored]
         if method == "POST":
-            assert who == "host" and path.endswith(":addVersion")
+            assert body and who == "host" and path.endswith(":addVersion")
             versions.append(base64.b64decode(json.loads(body)["payload"]["data"]).decode())
             return 200, json.dumps({"name": f"p/s/versions/{len(versions)}"}).encode()
         assert path.endswith("/versions/latest:access")
