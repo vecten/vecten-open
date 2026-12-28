@@ -205,9 +205,14 @@ def recorded_places(cloud_ids: Mapping[str, str]) -> list[Place]:
     return found
 
 
-def recorded_hosts(cloud_ids: Mapping[str, str]) -> set[str]:
-    """The hosts bootstrap made accounts for."""
-    return set(filter(None, cloud_ids.get("hosts", "").split(".")))
+def host_facts(hosts: Mapping[str, list[str]]) -> dict[str, str]:
+    """`hosts` as `cloud_ids` facts: each host with its components, which decide its rights."""
+    return {f"host_{host}": ".".join(components) for host, components in hosts.items()}
+
+
+def recorded_hosts(cloud_ids: Mapping[str, str]) -> dict[str, list[str]]:
+    """The hosts bootstrap gave accounts and rights to, each with its components."""
+    return {h: cloud_ids[f"host_{h}"].split(".") for h in HOST_KEYS if cloud_ids.get(f"host_{h}")}
 
 
 @dataclass(frozen=True)
@@ -928,7 +933,8 @@ def prepare(api: Api, target: Target, recorded: Mapping[str, str]) -> Prepared:
         cloud_ids={
             "project": target.gcp_project,
             "project_number": b.number,
-            "hosts": ".".join(hosts),
+            **host_facts(target.hosts),
+            "dns_zone": target.dns_zone,
             "dns_zone_name": zone,
             **place_facts(places),
         },

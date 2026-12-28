@@ -7,6 +7,7 @@ import functools
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +24,7 @@ from vecten.deploy.control import (
 from vecten.deploy.gcp import api as api_module
 from vecten.deploy.gcp import bootstrap, sql
 from vecten.deploy.gcp import control as gcp_control
-from vecten.deploy.gcp.control import TERRAFORM_SECRETS, GcpControlPlane
+from vecten.deploy.gcp.control import GcpControlPlane, terraform_secrets
 from vecten_shared.config import VectenConfig, load_config, save_config
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import get_provider
@@ -34,7 +35,9 @@ STATE, WAREHOUSE = "vecten-acme-prod-state", "vecten-acme-prod-warehouse"
 CLOUD_IDS = {
     "project": "example-project",
     "project_number": "123456789012",
-    "hosts": "platform.mcp",
+    "host_platform": "platform",
+    "host_mcp": "mcp",
+    "dns_zone": "example.com",
     "dns_zone_name": "example-com",
     "dns_place_1_project": "example-project",
     "dns_place_1_zone": "example-com",
@@ -248,7 +251,9 @@ def test_a_persons_login_counts_terraforms_calls_against_the_project(plane, monk
 @pytest.mark.parametrize(
     ("change", "named"),
     [
-        ({"profile": "minimal"}, "main"),
+        ({"profile": "minimal"}, "main (platform and mcp)"),
+        ({"components": ["platform"]}, "platform (platform), and"),
+        ({"dns_zone": "data.example.com"}, "'data.example.com'"),
         ({"domain": "new.example.com"}, "new.example.com"),
         ({"dns_zone_project": "example-dns"}, "data.example.com"),
         ({"gcp_project": "example-other"}, "example-other"),
@@ -261,6 +266,21 @@ def test_more_than_bootstrap_prepared_is_refused_before_terraform(plane, tfvars,
     assert exc.value.code == ExitCode.PREREQUISITE
     assert named in exc.value.message
     assert "vecten bootstrap --env prod" in exc.value.message
+
+
+def test_a_component_added_to_the_one_host_needs_bootstrap_again(plane, tfvars):
+    config = load_config(plane.project_root)
+    ids = config.environments["prod"].cloud_ids
+    kept = {k: v for k, v in ids.items() if not k.startswith("host_")}
+    config.environments["prod"].cloud_ids = {**kept, "host_main": "platform"}
+    save_config(plane.project_root, config)
+    tfvars.update(profile="minimal", components=["platform"])
+    assert plane.terraform_roots("prod")
+    tfvars["components"] = ["platform", "mcp"]
+    with pytest.raises(Failure) as exc:
+        plane.terraform_roots("prod")
+    assert exc.value.code == ExitCode.PREREQUISITE
+    assert exc.value.details["prepared"] == {"main": ["platform"]}
 
 
 def test_destroy_needs_no_new_preparation_but_the_same_project(plane, tfvars):
@@ -423,11 +443,35 @@ def test_a_secret_terraform_creates_waits_for_the_deploy(plane, cloud):
     assert "vecten-acme-prod-mcp-MCP_SIGNING_KEY" not in cloud.secrets
 
 
-def test_the_secrets_terraform_creates_match_the_module():
-    text = (ROOT / "terraform/gcp/secrets.tf").read_text()
-    shells = set(re.findall(r'"(?:platform|mcp)/([A-Z_]+)"', text))
-    admin = {f"SETUP_{key}_ADMIN_PASSWORD" for key in ("STATE", "WAREHOUSE")}
-    assert shells | admin == TERRAFORM_SECRETS
+def test_an_existing_warehouses_provisioner_password_can_be_stored(plane, cloud):
+    config = load_config(plane.project_root)
+    config.components = ["mcp"]
+    save_config(plane.project_root, config)
+    plane._config = None
+    plane.put_secret("MCP_PROVISIONER_PASSWORD", "theirs")
+    assert plane.get_secret("MCP_PROVISIONER_PASSWORD") == "theirs"
+
+
+def _module_secrets(components: set[str], warehouse: str) -> set[str]:
+    """The names terraform/gcp/secrets.tf declares, by the conditions it lists them under."""
+    text = (ROOT / "terraform/gcp/secrets.tf").read_text().split("shell_secrets ")[0]
+    facts = {
+        "local.has_platform": "platform" in components,
+        "local.has_mcp": "mcp" in components,
+        "local.managed_warehouse": "platform" in components and warehouse == "postgres",
+    }
+    names: set[str] = set()
+    for condition, listed in re.findall(r"((?:local\.\w+(?: && )?)+) \? \[(.*?)\]", text, re.S):
+        if all(facts[c] for c in condition.split(" && ")):
+            names |= set(re.findall(r'"(?:platform|mcp)/([A-Z_]+)"', listed))
+    return names
+
+
+@pytest.mark.parametrize("warehouse", ["postgres", "snowflake", "bigquery"])
+@pytest.mark.parametrize("components", [{"platform", "mcp"}, {"platform"}, {"mcp"}])
+def test_the_secrets_terraform_creates_match_the_module(components, warehouse):
+    declared = _module_secrets(components, warehouse)
+    assert declared and declared == terraform_secrets(components, warehouse)
 
 
 # --- destroy -----------------------------------------------------------------------------------
@@ -468,6 +512,50 @@ def test_an_instance_that_would_drop_its_backups_refuses_before_the_first(plane,
     assert cloud.backups == []
 
 
+class ReadsStateOnly:
+    """Terraform that lists the state and fails the test on anything that could change a cloud."""
+
+    keys: tuple[str, ...] = ("state", "warehouse")
+
+    def which(self):
+        return "/usr/local/bin/terraform"
+
+    def run(self, args, cwd, env=None):
+        assert args[0] == "init" or args[:2] == ["state", "list"], args
+        module = "module.environment.module.postgres"
+        lines = [f'{module}["{k}"].google_sql_database_instance.this\n' for k in self.keys]
+        return subprocess.CompletedProcess(args, 0, "".join(lines), "")
+
+
+def test_destroy_refuses_a_database_the_outputs_do_not_name(plane, cloud):
+    outputs = plane.store_outputs(OUTPUTS)
+    del outputs.postgres["warehouse"]
+    with pytest.raises(Failure) as exc:
+        destroy_environment(
+            plane, "prod", ReadsStateOnly(), delete_data=False, outputs=outputs, now=NOW
+        )
+    assert exc.value.code == ExitCode.REFUSED
+    assert exc.value.details == {"instances": ["warehouse"]}
+    assert "vecten deploy --env prod" in exc.value.message
+    assert cloud.backups == []
+
+
+def test_destroy_refuses_a_database_added_during_the_backups(plane, cloud):
+    outputs = plane.store_outputs(OUTPUTS)
+    del outputs.postgres["warehouse"]
+    terraform = ReadsStateOnly()
+    terraform.keys = ("state",)
+
+    def added(line):
+        terraform.keys = ("state", "warehouse")
+
+    with pytest.raises(Failure) as exc:
+        destroy_environment(
+            plane, "prod", terraform, delete_data=False, outputs=outputs, notify=added, now=NOW
+        )
+    assert exc.value.details == {"instances": ["warehouse"]}
+
+
 @pytest.mark.parametrize("broken", ["state", "operation", "refused"])
 def test_destroy_stops_when_a_backup_fails(plane, cloud, broken):
     if broken == "state":
@@ -477,15 +565,11 @@ def test_destroy_stops_when_a_backup_fails(plane, cloud, broken):
     else:
         cloud.fail["/backups"] = [fake.Refused(403, "PERMISSION_DENIED")]
 
-    class NoTerraform:
-        def __getattr__(self, name):
-            pytest.fail("terraform ran after a failed backup")
-
     with pytest.raises(Failure) as exc:
         destroy_environment(
             plane,
             "prod",
-            NoTerraform(),  # ty: ignore[invalid-argument-type]  # fails on any use
+            ReadsStateOnly(),
             delete_data=False,
             outputs=plane.store_outputs(OUTPUTS),
             now=NOW,

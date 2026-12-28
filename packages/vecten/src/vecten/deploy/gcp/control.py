@@ -8,7 +8,7 @@ workflow's federated identity in CI.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -53,25 +53,40 @@ CLOUD_ROOT = bootstrap.CLOUD_ROOT
 PUBLIC_CIDRS = "database_public_cidrs"
 ARTIFACTS_BUCKET = "module.environment.google_storage_bucket.artifacts"
 
-# The secrets the module declares: an apply fails on one that exists already.
-TERRAFORM_SECRETS = frozenset(
-    {
-        "AIRFLOW_DB_PASSWORD",
-        "LOADER_PASSWORD",
-        "MCP_STATE_DB_PASSWORD",
-        "MCP_GATE_DB_PASSWORD",
-        "MCP_PROVISIONER_PASSWORD",
-        "MCP_IMPERSONATOR_PASSWORD",
-        "MCP_SIGNING_KEY",
-        "AIRFLOW_FERNET_KEY",
-        "AIRFLOW_API_SECRET_KEY",
-        "AIRFLOW_JWT_SECRET",
-        "AIRFLOW_ADMIN_PASSWORD",
-        "AIRFLOW_BASIC_AUTH_PASSWORD",
-        "SETUP_STATE_ADMIN_PASSWORD",
-        "SETUP_WAREHOUSE_ADMIN_PASSWORD",
-    }
-)
+
+def _layout(hosts: Mapping[str, list[str]]) -> str:
+    return ", ".join(f"{host} ({' and '.join(runs)})" for host, runs in hosts.items())
+
+
+def terraform_secrets(components: Iterable[str], warehouse: str) -> set[str]:
+    """The secrets the module declares: an apply fails on one that exists already.
+
+    Over an existing warehouse the provisioner's password is the operator's to store.
+    """
+    platform, mcp = "platform" in components, "mcp" in components
+    managed_warehouse = platform and warehouse == "postgres"
+    names: set[str] = set()
+    if platform:
+        names |= {
+            "AIRFLOW_DB_PASSWORD",
+            "AIRFLOW_FERNET_KEY",
+            "AIRFLOW_API_SECRET_KEY",
+            "AIRFLOW_JWT_SECRET",
+            "AIRFLOW_ADMIN_PASSWORD",
+            "AIRFLOW_BASIC_AUTH_PASSWORD",
+        }
+    if mcp:
+        names |= {
+            "MCP_STATE_DB_PASSWORD",
+            "MCP_GATE_DB_PASSWORD",
+            "MCP_SIGNING_KEY",
+            "MCP_IMPERSONATOR_PASSWORD",
+        }
+    if managed_warehouse:
+        names.add("LOADER_PASSWORD")
+    if managed_warehouse and mcp:
+        names.add("MCP_PROVISIONER_PASSWORD")
+    return names
 
 
 class GcpControlPlane(GcpRuntimeProvider):
@@ -229,7 +244,7 @@ class GcpControlPlane(GcpRuntimeProvider):
         return roots
 
     def _check_prepared(
-        self, values: Mapping[str, Any], hosts: Mapping[str, Any], *, destroying: bool
+        self, values: Mapping[str, Any], hosts: Mapping[str, list[str]], *, destroying: bool
     ) -> None:
         """Refuse tfvars that ask for more than bootstrap prepared: the deploy account can
         neither make a host's accounts nor widen its own right to DNS records.
@@ -247,13 +262,20 @@ class GcpControlPlane(GcpRuntimeProvider):
             )
         if destroying:
             return
-        missing = sorted(set(hosts) - bootstrap.recorded_hosts(self._recorded()))
-        if missing:
+        # A host's rights follow its components, and the setup host's follow the whole layout.
+        prepared = bootstrap.recorded_hosts(self._recorded())
+        if prepared != hosts:
             raise Failure(
                 ExitCode.PREREQUISITE,
-                f"bootstrap prepared no accounts for the host {', '.join(missing)}, which the "
-                f"components and profile in {rel} need; {again}",
-                details={"hosts": missing},
+                f"the components and profile in {rel} need the hosts {_layout(hosts)}, and "
+                f"bootstrap prepared {_layout(prepared) or 'none'}; {again}",
+                details={"hosts": dict(hosts), "prepared": prepared},
+            )
+        if values["dns_zone"] != self.cloud_id("dns_zone"):
+            raise Failure(
+                ExitCode.PREREQUISITE,
+                f"{rel} sets dns_zone = {values['dns_zone']!r}, and bootstrap prepared "
+                f"{self.cloud_id('dns_zone')!r}; {again}",
             )
         zone_project = str(values.get("dns_zone_project") or project)
         place = bootstrap.Place(zone_project, self.cloud_id("dns_zone_name"), str(values["domain"]))
@@ -493,7 +515,10 @@ class GcpControlPlane(GcpRuntimeProvider):
 
     def put_secret(self, name: str, value: str) -> None:
         """Store a value, creating its secret first unless Terraform creates it."""
-        if name not in TERRAFORM_SECRETS:
+        config = self.config()
+        declared = terraform_secrets(config.components, config.warehouse.kind)
+        # Terraform makes the administrators' secrets too, one per instance.
+        if name not in declared and not name.startswith("SETUP_"):
             self._ensure_secret(name)
         super().put_secret(name, value)
 

@@ -143,7 +143,23 @@ def test_first_run_creates_everything(cloud):
         "VECTEN_GCP_PROJECT": "example-project",
     }
     assert done.repository_variables["VECTEN_GCP_PLAN_SERVICE_ACCOUNT_PROD"] == email("vecten-plan")
-    assert done.cloud_ids["hosts"] == "platform.mcp"
+    assert bootstrap.recorded_hosts(done.cloud_ids) == {"platform": ["platform"], "mcp": ["mcp"]}
+
+
+def test_facts_tell_one_layout_from_another_and_name_the_zone(cloud):
+    both = run(cloud, MINIMAL).cloud_ids
+    one = run(cloud, dataclasses.replace(MINIMAL, components=("platform",)), both).cloud_ids
+    assert bootstrap.recorded_hosts(both) == {"main": ["platform", "mcp"]}
+    assert bootstrap.recorded_hosts(one) == {"main": ["platform"]}
+    assert both["dns_zone"] == "example.com"
+
+
+def test_the_longest_domain_is_recorded(cloud):
+    labels = ".".join(["a" * 63, "b" * 63, "c" * 63])
+    domain = f"{labels}.{'d' * 49}.example.com"
+    assert len(domain) == 253
+    done = run(cloud, dataclasses.replace(TARGET, domain=domain))
+    assert bootstrap.recorded_places(done.cloud_ids)[0].domain == domain
 
 
 def test_second_run_writes_nothing(cloud):

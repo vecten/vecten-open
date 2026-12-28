@@ -52,6 +52,10 @@ HOST_TYPES = (
     "google_compute_instance",
 )
 POSTGRES_MODULE = "module.environment.module.postgres"
+_POSTGRES_INSTANCE = re.compile(
+    r'module\.environment\.module\.postgres\["([^"]+)"\]\.(?:aws_db_instance'
+    r"|scaleway_rdb_instance|azurerm_postgresql_flexible_server|google_sql_database_instance)\.this"
+)
 _POSTGRES_KEY = re.compile(r'module\.environment\.module\.postgres\["([^"]+)"\]')
 HOST_ADDRESS = re.compile(
     r'module\.environment\.module\.host\["(main|platform|mcp)"\]\.'
@@ -732,6 +736,25 @@ def held_state_lock(plane: ControlPlane, env: str, roots: Sequence[TerraformRoot
         )
 
 
+def _refuse_unrecorded_instances(env: str, state: list[str], outputs: EnvironmentOutputs) -> None:
+    """Refuse when Terraform holds a database the outputs do not name.
+
+    An apply that stops partway leaves one. The final snapshots follow the outputs, so the
+    destroy would delete that database with no snapshot of it.
+    """
+    held = {m.group(1) for address in state if (m := _POSTGRES_INSTANCE.fullmatch(address))}
+    unrecorded = sorted(held - set(outputs.postgres))
+    if unrecorded:
+        raise Failure(
+            ExitCode.REFUSED,
+            f"the database {', '.join(unrecorded)} of environment {env!r} is in the Terraform "
+            "state but not in the stored outputs, so destroy would delete it without a final "
+            f"snapshot; nothing was destroyed. Run `vecten deploy --env {env}` to record it, "
+            f"then destroy again; if no database holds anything to keep, use --delete-data {env}",
+            details={"instances": unrecorded},
+        )
+
+
 def destroy_environment(
     plane: ControlPlane,
     env: str,
@@ -754,6 +777,17 @@ def destroy_environment(
     """
     config = plane.config()
     require_bootstrapped(config, env)
+
+    def state_of(root: TerraformRoot) -> list[str]:
+        init_backend(
+            terraform,
+            root.root_dir,
+            plane.backend_config(env, root),
+            env=root.env,
+            secrets=root.secrets,
+        )
+        return terraform_state_list(terraform, root.root_dir, env=root.env, secrets=root.secrets)
+
     # Roots are resolved first: a Snowflake root refuses here for missing deploy secrets,
     # before a snapshot or a Terraform call.
     roots = environment_roots(plane, env, cloud_only=not delete_data, read_only=True)
@@ -765,6 +799,10 @@ def destroy_environment(
     if not delete_data:
         if outputs is None:
             raise Failure(ExitCode.INTERNAL, "destroy keeps the data only with the outputs")
+        # Before the first snapshot, so a refusal leaves none behind to pay for.
+        for root in roots:
+            if root.name == plane.cloud:
+                _refuse_unrecorded_instances(env, state_of(root), outputs)
         snapshots = plane.final_snapshots(
             outputs,
             now or datetime.now(UTC),
@@ -777,18 +815,14 @@ def destroy_environment(
     destroyed: list[str] = []
     already: list[str] = []
     for root in reversed(roots):
-        init_backend(
-            terraform,
-            root.root_dir,
-            plane.backend_config(env, root),
-            env=root.env,
-            secrets=root.secrets,
-        )
-        state = terraform_state_list(terraform, root.root_dir, env=root.env, secrets=root.secrets)
+        state = state_of(root)
         if not state:
             already.append(root.name)
             continue
         if root.name == plane.cloud:
+            if outputs is not None and not delete_data:
+                # Snapshots can take hours, in which a deploy may have added a database.
+                _refuse_unrecorded_instances(env, state, outputs)
             # The snapshot step already asked the cloud about every instance in the outputs.
             checked = set(outputs.postgres) if outputs is not None and not delete_data else set()
             root = plane.lift_protection(terraform, root, state, checked=checked, absent=absent)
