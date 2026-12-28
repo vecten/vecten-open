@@ -1522,7 +1522,7 @@ def stop_services(host: dict, run: Run) -> None:
             + ["--filter", f"label=com.docker.compose.project={host['compose_project']}"]
         )
         rows = [row.split("\t") for row in listing.stdout.splitlines()]
-        prefix = "" if host["cloud"] in GUARDED_ON_EVERY_BRIDGE else SERVICE_PREFIX
+        prefix = "" if host.get("cloud") in GUARDED_ON_EVERY_BRIDGE else SERVICE_PREFIX
         ids = [r[0] for r in rows if len(r) > 1 and r[1].startswith(prefix)]
         if ids:
             run(["docker", "stop", *ids])
