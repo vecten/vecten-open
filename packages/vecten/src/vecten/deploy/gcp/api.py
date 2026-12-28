@@ -102,7 +102,13 @@ class Api:
         while True:
             status, doc = self._send(method, url, body, params)
             if status < 400:
-                return doc if isinstance(doc, dict) else {}
+                if not isinstance(doc, dict):
+                    raise Failure(
+                        ExitCode.TOOL_FAILED,
+                        f"Google Cloud {method} {_service(url)} answered with something that is "
+                        "not a JSON object; run the command again",
+                    )
+                return doc
             error = GoogleError(method, _service(url), status, doc)
             tries += 1
             if self._just_enabled() and error.disabled_api:

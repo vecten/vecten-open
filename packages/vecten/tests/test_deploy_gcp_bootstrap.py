@@ -158,6 +158,15 @@ def test_project_labelled_for_another_environment_is_refused_before_any_write(cl
     assert cloud.writes == []
 
 
+def test_project_whose_labels_cannot_be_read_is_left_alone(cloud):
+    cloud.apis.remove("cloudresourcemanager")
+    cloud.labels = {"vecten_env": "staging"}
+    error = refusal(cloud)
+    assert error.code == ExitCode.PREREQUISITE
+    assert "gcloud services enable cloudresourcemanager.googleapis.com" in error.message
+    assert cloud.writes == [] and "cloudresourcemanager" not in cloud.apis
+
+
 def test_project_another_tfvars_names_is_refused_before_any_call(cloud):
     error = refusal(cloud, dataclasses.replace(TARGET, others={"staging": "example-project"}))
     assert error.code == ExitCode.REFUSED and "staging" in error.message
@@ -317,6 +326,30 @@ def test_retired_project_is_restored_for_a_new_repository_before_anyone_can_sign
     assert {m for _, m in cloud.grants(f"account {deploy}") if "acme" in m} == set()
 
 
+@pytest.mark.parametrize("came_back", ["deleted provider", "deleted pool", "disabled pool"])
+def test_a_failed_condition_write_leaves_nobody_trusted(cloud, came_back):
+    done = run(cloud)
+    provider = done.cloud_ids["provider"]
+    pool = provider.rpartition("/providers/")[0]
+    if came_back == "disabled pool":
+        cloud.pools[pool]["disabled"] = True
+    else:
+        cloud.pools[pool if "pool" in came_back else provider]["state"] = "DELETED"
+    other = dataclasses.replace(TARGET, subject_prefixes=("repo:beta/data", "repo:beta@33/data@44"))
+    cloud.fail["/providers/github"] = [fake.Refused(400, "INVALID_ARGUMENT")]
+    cloud.fail_method = "PATCH"
+    with pytest.raises(Failure):
+        run(cloud, other, done.cloud_ids)
+    assert "== '22'" in cloud.pools[provider]["attributeCondition"]
+    for account in ("vecten-deploy", "vecten-plan"):
+        assert cloud.grants(f"account {email(account)}") == set()
+
+    run(cloud, other, done.cloud_ids)
+    assert "== '44'" in cloud.pools[provider]["attributeCondition"]
+    trusted = {m for _, m in cloud.grants(f"account {email('vecten-deploy')}")}
+    assert trusted and not [m for m in trusted if "acme" in m]
+
+
 def test_provider_that_admits_more_is_corrected(cloud):
     done = run(cloud)
     provider = cloud.pools[done.cloud_ids["provider"]]
@@ -367,6 +400,19 @@ def test_removed_host_loses_its_bindings_then_its_accounts(cloud):
     assert unbound < next(i for i, o in enumerate(order) if o.startswith("DELETE"))
 
 
+@pytest.mark.parametrize(
+    "content", [b'{"version": 4, "resources": [{"modu', b"", b"[]", b"{}", b'{"resources": null}']
+)
+def test_unreadable_state_deletes_nothing(cloud, content):
+    done = run(cloud)
+    cloud.objects[bucket_of(cloud), "prod/gcp/default.tfstate"] = content
+    before, accounts, grants = len(cloud.writes), set(cloud.accounts), cloud.grants()
+    with pytest.raises(Failure):
+        run(cloud, MINIMAL, done.cloud_ids)
+    assert cloud.writes[before:] == []
+    assert (set(cloud.accounts), cloud.grants()) == (accounts, grants)
+
+
 def test_moved_domain_keeps_the_old_one_until_the_state_is_clear_of_it(cloud):
     first = run(cloud)
     deployed(cloud, "platform", records=("airflow.data.example.com",))
@@ -379,6 +425,21 @@ def test_moved_domain_keeps_the_old_one_until_the_state_is_clear_of_it(cloud):
     run(cloud, MOVED, second.cloud_ids)
     after = cloud.conditions(zone, member("vecten-deploy"))[role]
     assert "data.example.com" not in after and "'.new.example.com./A'" in after
+
+
+def test_move_to_a_subdomain_drops_the_parent_once_only_its_own_records_remain(cloud):
+    first = run(cloud)
+    below = dataclasses.replace(TARGET, domain="new.data.example.com")
+    zone, role = "zone example-project/example-com", f"projects/example-project/roles/{DNS_ROLE}"
+    new = "airflow.new.data.example.com"
+    deployed(cloud, "platform", records=("airflow.data.example.com", new))
+    second = run(cloud, below, first.cloud_ids)
+    assert "'.data.example.com./A'" in cloud.conditions(zone, member("vecten-deploy"))[role]
+
+    deployed(cloud, "platform", records=(new,))
+    run(cloud, below, second.cloud_ids)
+    after = cloud.conditions(zone, member("vecten-deploy"))[role]
+    assert "'.data.example.com./A'" not in after and "'.new.data.example.com./A'" in after
 
 
 def test_moved_zone_loses_the_roles_once_clear_and_a_vanished_one_is_skipped(cloud):

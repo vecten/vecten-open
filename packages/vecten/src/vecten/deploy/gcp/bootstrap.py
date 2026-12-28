@@ -174,6 +174,12 @@ class Place(NamedTuple):
     zone: str
     domain: str
 
+    def holds(self, project: str, zone: str, record: str) -> bool:
+        """Whether the record is at the domain or under it."""
+        return (project, zone) == (self.project, self.zone) and (
+            record == self.domain or record.endswith(f".{self.domain}")
+        )
+
 
 @dataclass(frozen=True)
 class Target:
@@ -341,8 +347,19 @@ class _Bootstrap:
                     details={"environment": env, "gcp_project": name},
                 )
         try:
-            found = self._read_project()
+            found = self.api.get(self.root)
         except GoogleError as error:
+            if error.disabled_api:
+                # Nothing tells whose project it is until its labels are read, so bootstrap may
+                # not turn this API on itself.
+                raise Failure(
+                    ExitCode.PREREQUISITE,
+                    f"the Cloud Resource Manager API is off in {name}, so vecten cannot see "
+                    "whether another environment uses the project; nothing was changed. Turn it "
+                    f"on with `gcloud services enable {PROJECT_API}.googleapis.com --project "
+                    f"{name}`, wait a minute and run bootstrap again",
+                    details={"gcp_project": name},
+                ) from None
             if error.status not in (403, 404):
                 raise
             found = None
@@ -366,16 +383,6 @@ class _Bootstrap:
             )
         self.number = str(found["name"]).rpartition("/")[2]
         return found
-
-    def _read_project(self) -> dict | None:
-        try:
-            return self.api.get(self.root)
-        except GoogleError as error:
-            if not error.disabled_api:
-                raise
-        # A project any environment uses has this API on, so turning it on touches none of them.
-        self.enabled((PROJECT_API,))
-        return self.api.get(self.root)
 
     def find_zone(self) -> str:
         """The name of the public zone that holds `dns_zone`."""
@@ -428,18 +435,31 @@ class _Bootstrap:
         """The cloud root's Terraform state, empty before the first deploy.
 
         A second operator's right to read it comes from this run, so a refusal is waited out.
+        Host accounts are deleted by what this returns, so only a missing object counts as empty.
         """
         key = quote(f"{state_prefix(self.t.env, CLOUD_ROOT)}/default.tfstate", safe="")
         url = f"{STORAGE}/b/{self.bucket}/o/{key}"
         started = self.api.clock()
         while True:
             try:
-                return self.api.get(url, {"alt": "media"}) or {}
+                found = self.api.get(url, {"alt": "media"})
             except GoogleError as error:
                 waited = self.api.clock() - started
                 if error.status != 403 or waited > SETTLE_LIMIT_SECONDS:
                     raise
-            self.api.sleep(SETTLE_POLL_SECONDS)
+                self.api.sleep(SETTLE_POLL_SECONDS)
+                continue
+            if found is None:
+                return {}
+            if not isinstance(found.get("resources"), list):
+                raise Failure(
+                    ExitCode.TOOL_FAILED,
+                    f"the Terraform state in gs://{self.bucket} is not readable as one, so "
+                    "vecten cannot tell which hosts and records exist; restore an earlier "
+                    "version of the object, then run bootstrap again",
+                    details={"bucket": self.bucket},
+                )
+            return found
 
     def earlier_places(self) -> list[Place]:
         """The places the last run recorded, less those whose zone is gone."""
@@ -461,11 +481,7 @@ class _Bootstrap:
             p
             for p in earlier
             if p != current
-            and any(
-                (project, name) == (p.project, p.zone)
-                and (record == p.domain or record.endswith(f".{p.domain}"))
-                for project, name, record in records
-            )
+            and any(p.holds(*record) and not current.holds(*record) for record in records)
         ]
         return [current, *dict.fromkeys(kept)]
 
@@ -542,6 +558,13 @@ class _Bootstrap:
         self.api.finish(IAM, self.api.request("POST", f"{IAM}/{name}:undelete", {}))
         self.ledger.restored.append(label)
 
+    def _untrust(self) -> None:
+        """Let nobody act as the two accounts. A pool or provider that comes back still admits
+        its old repository until the provider's condition is written, which can fail."""
+        for account_id in (DEPLOY, PLAN):
+            if self.api.get(self.account_url(account_id)):
+                self.account_policy(account_id, [])
+
     def identity_pool(self) -> None:
         """The pool and its GitHub provider, with the provider's condition set before any
         account trusts the pool."""
@@ -554,13 +577,10 @@ class _Bootstrap:
             self.api.finish(IAM, answer)
             self.ledger.created.append("identity pool")
         elif pool.get("state") == "DELETED":
-            # The provider comes back trusting its old repository, so no account may trust the
-            # pool while it does.
-            for account_id in (DEPLOY, PLAN):
-                if self.api.get(self.account_url(account_id)):
-                    self.account_policy(account_id, [])
+            self._untrust()
             self._restored(name, "identity pool")
         if pool is not None and pool.get("disabled"):
+            self._untrust()
             self._patch(name, {"disabled": False}, "disabled", "identity pool")
 
         body = {
@@ -581,6 +601,7 @@ class _Bootstrap:
             self.ledger.created.append("identity provider")
             return
         if found.get("state") == "DELETED":
+            self._untrust()
             self._restored(self.provider_name, "identity provider")
         # A mapping, audience or signing key someone added would admit more than the condition says.
         oidc = found.get("oidc") or {}

@@ -44,6 +44,10 @@ class Credentials(google.auth.credentials.Credentials):
         self.token = OPERATOR_TOKEN
 
 
+class Raw(bytes):
+    """An object's bytes, answered as they are."""
+
+
 class Refused(Exception):
     def __init__(self, status: int, state: str, reason: str | None = None):
         super().__init__(state)
@@ -77,6 +81,8 @@ class FakeCloud(BaseAdapter):
     signed: list[tuple[str, str | None]] = field(default_factory=list)
     # Refusals still to give, by the end of the path.
     fail: dict[str, list[Refused]] = field(default_factory=dict)
+    # The only method `fail` applies to, when set.
+    fail_method: str | None = None
     slept: float = 0.0
     never_minted: bool = False
     made_at: list[float] = field(default_factory=list)
@@ -148,19 +154,19 @@ class FakeCloud(BaseAdapter):
         self.signed.append((path, request.headers.get("Authorization")))
         try:
             for end, queue in self.fail.items():
-                if path.endswith(end) and queue:
+                if path.endswith(end) and queue and self.fail_method in (None, request.method):
                     raise queue.pop(0)
             status, doc = 200, self.answer(request, path, query, body)
         except Refused as refused:
             status, doc = refused.status, refused.body
         response = requests.Response()
         response.status_code = status
-        response._content = json.dumps(doc).encode()
+        response._content = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
         response.raw = io.BytesIO(response._content)
         response.request, response.url = request, request.url
         return response
 
-    def answer(self, request, path: str, query: dict, body: dict) -> dict:
+    def answer(self, request, path: str, query: dict, body: dict) -> dict | Raw:
         host, _, rest = path.partition("/")
         handler = {
             "cloudresourcemanager": self._projects,
@@ -296,7 +302,7 @@ class FakeCloud(BaseAdapter):
             raise Refused(403, "PERMISSION_DENIED")
         return {"accessToken": DEPLOY_TOKEN}
 
-    def _storage(self, method: str, rest: str, query: dict, body: dict) -> dict:
+    def _storage(self, method: str, rest: str, query: dict, body: dict) -> dict | Raw:
         rest = rest.removeprefix("v1/")
         if rest == "b":
             self.buckets[body["name"]] = {**body, "projectNumber": self.number}
@@ -311,7 +317,7 @@ class FakeCloud(BaseAdapter):
             key = (name, tail.removeprefix("o/"))
             if key not in self.objects:
                 raise Refused(404, "NOT_FOUND")
-            return json.loads(self.objects[key])
+            return Raw(self.objects[key])
         if method == "PATCH":
             self.buckets[name] |= body
         return self.buckets[name]
