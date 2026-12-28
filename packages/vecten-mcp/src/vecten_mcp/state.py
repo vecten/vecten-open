@@ -1,5 +1,6 @@
 """Transactional MCP state; bearer material is hashed by its owning service."""
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from uuid import uuid4
 
@@ -256,6 +257,20 @@ class StateStore:
     def transaction(self):
         with self.engine.begin() as conn:
             yield conn
+
+    @contextmanager
+    def try_lock(self, number: int) -> Generator[bool]:
+        """Whether this caller alone holds lock `number` for the block; it never waits.
+
+        Postgres frees the lock when the block ends or the connection dies. Under SQLite, which
+        only one server process opens, every caller holds it.
+        """
+        if self.engine.dialect.name != "postgresql":
+            yield True
+            return
+        with self.engine.begin() as conn:
+            taken = text("SELECT pg_try_advisory_xact_lock(:number)")
+            yield conn.execute(taken, {"number": number}).scalar_one()
 
     def close(self):
         self.engine.dispose()

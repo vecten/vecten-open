@@ -226,6 +226,24 @@ def _outputs():
     )
 
 
+def test_preparation_runs_under_the_hosts_lock_before_anything_ships(fakes, tmp_path):
+    arm, data = fakes
+    seen = vm_runs(arm, data)
+    bundle = tmp_path / "main.tar.gz"
+    bundle.write_bytes(b"bundle")
+
+    def prepare():
+        with pytest.raises(Failure) as exc:
+            with ship.host_lock(AzureBlobStore("vteenv", "env", ""), "main", "another ship"):
+                pass
+        assert "main" in exc.value.message
+        raise Failure(ExitCode.TOOL_FAILED, "no secret store")
+
+    with pytest.raises(Failure, match="no secret store"):
+        ship.ship_host(_outputs(), "main", bundle, COMMIT, CLIENT, prepare=prepare)
+    assert seen == [] and f"bundles/main/{COMMIT}.tar.gz" not in data.container("vteenv", "env")
+
+
 def test_a_failed_agent_run_reports_its_line(fakes, tmp_path):
     arm, data = fakes
     vm_runs(

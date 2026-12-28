@@ -6,6 +6,8 @@ description = "Workspace root for Vecten Open; not published."
 
 [tool.uv]
 package = false
+# dlt requires orjson, whose advisories have no fixed release, and runs on simplejson without it.
+override-dependencies = ["orjson; python_version < '0'"]
 
 [tool.uv.workspace]
 members = ["packages/*"]

@@ -581,6 +581,10 @@ has a bound login route. On Scaleway, run `vecten bootstrap --env <env>` first t
 Run `vecten deploy --env <env>` to apply the new infrastructure permissions and ship the
 updated commit, then `gh workflow enable ship.yml` to resume shipping on push.
 
+An environment bootstrapped with vecten 0.2.1 or older lets the platform VM's key, and so DAG
+code, replace Airflow's own secrets. Run `vecten bootstrap --env <env>` once with a newer version
+to take that right away; the secrets keep their values.
+
 Run `vecten bootstrap --env <env>` again after changing `components` or `profile`, then
 `vecten deploy --env <env>` straight after. Bootstrap gives a new host its application and key
 and deletes those of a host the configuration no longer has; that host's VM keeps running until
@@ -699,11 +703,12 @@ repeat, and it generates the database passwords the stack uses: `AIRFLOW_DB_PASS
 and `MCP_IMPERSONATOR_PASSWORD` in the `mcp` scope, each only when the project has what it
 serves. Terraform creates each of those secrets empty, so a VM key only ever adds a version to a
 secret that exists; the setup host's key may add versions to and read back exactly those names,
-so that a replaced instance gets the same passwords again. The platform VM generates the Airflow
+so that a replaced instance gets the same passwords again. `vecten ship` generates the Airflow
 application secrets (`AIRFLOW_FERNET_KEY`, `AIRFLOW_API_SECRET_KEY`, `AIRFLOW_JWT_SECRET`,
-`AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_BASIC_AUTH_PASSWORD`) on its first ship, and its key may add
-versions to exactly those five names, which DAG code on that VM can do as well. When an MCP VM
-exists, the platform VM, which runs DAG code, holds no admin credential.
+`AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_BASIC_AUTH_PASSWORD`) that have no value yet, with the key it
+runs under. The VM's key may read them and not write them, so DAG code, which holds that key,
+cannot replace them. When an MCP VM exists, the platform VM, which runs DAG code, holds no admin
+credential.
 
 Containers receive their secrets as environment variables. Docker keeps each container's
 environment in `/var/lib/docker/containers/<id>/config.v2.json`, readable by root only. The two
@@ -1224,11 +1229,11 @@ project has what it serves. Terraform creates each secret a VM writes as a place
 content type `vecten/unset`, because a role on one secret needs the secret to exist; a
 placeholder reads as unset, and the VM's first write replaces it. The setup host's identity
 holds Key Vault Secrets Officer on exactly those names, so that a replaced server gets the same
-passwords again. The platform VM generates the Airflow application secrets
+passwords again. `vecten ship` generates the Airflow application secrets
 (`AIRFLOW_FERNET_KEY`, `AIRFLOW_API_SECRET_KEY`, `AIRFLOW_JWT_SECRET`, `AIRFLOW_ADMIN_PASSWORD`,
-`AIRFLOW_BASIC_AUTH_PASSWORD`) on its first ship, and its identity may write exactly those five
-names, which DAG code on that VM can do as well. When an MCP VM exists, the platform VM, which
-runs DAG code, holds no admin credential.
+`AIRFLOW_BASIC_AUTH_PASSWORD`) that have no value yet, under the identity that runs it. The VM
+may read them and not write them, so DAG code, which signs in as the VM, cannot replace them.
+When an MCP VM exists, the platform VM, which runs DAG code, holds no admin credential.
 
 Containers receive their secrets as environment variables, and sign in to Key Vault and the
 `env` container as the VM's identity, which `AZURE_CLIENT_ID` names. Docker keeps each

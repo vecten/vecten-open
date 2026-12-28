@@ -20,9 +20,20 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   reserved secret names, whatever the warehouse. Before upgrading a project that declares a secret
   under one of them, rename it in the declaration and the code that reads it, and store its value
   again with `vecten secret set`; otherwise its configuration no longer loads.
+- Syncs read and write JSON with `simplejson` instead of `orjson`, which has known security
+  advisories (one critical) and no fixed release. Loaded values stay the same. `orjson` still gets
+  installed with `dlt` but is not used; setting `DLT_USE_JSON=orjson` brings it back.
 
 ### Fixed
 
+- On Azure and Scaleway, DAG code could replace Airflow's encryption and sign-in keys, because the
+  platform VM was allowed to write them. `vecten ship` now generates them. In an existing
+  environment, the next `vecten deploy` takes that right from the VM on Azure, and on Scaleway
+  `vecten bootstrap --env <env>` does, run once. Existing keys stay as they are.
+- `database_public_cidrs` refuses `/0` however it is written (`0.0.0.0/00` was accepted), and
+  refuses IPv6 ranges, on AWS, Azure and Scaleway.
+- Two MCP servers running at once no longer rotate the `impersonator` password together,
+  which could leave the stored password different from the database's.
 - Claude Code can sign in to the MCP: a client metadata document that registers an
   `http://localhost` redirect may now use the port it picks at sign-in, as one that registers
   `127.0.0.1` already could ([#288](https://github.com/vecten/vecten-open/issues/288)).
