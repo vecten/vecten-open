@@ -141,6 +141,10 @@ def gcp_host_accounts(host: str) -> tuple[str, str]:
     return f"{PREFIX}{host}-host", f"{PREFIX}{host}-run"
 
 
+def account_email(project: str, account_id: str) -> str:
+    return f"{account_id}@{project}.iam.gserviceaccount.com"
+
+
 def deploy_role_name(project: str, env: str) -> str:
     """The IAM role CI assumes over OIDC; at most 59 characters, under IAM's 64."""
     return f"{name_prefix(project, env)}-deploy"

@@ -53,17 +53,17 @@ def write(vm: str, path: str, text: str, mode: str = "0644") -> None:
     docker("exec", vm, "chmod", mode, path)
 
 
-def host_json() -> str:
+def host_json(cloud: str = "aws", network: str = "vecten-+") -> str:
     doc: dict[str, str | list[str]] = {key: "" for key in agent.HOST_KEYS}
     doc.update(
         {
             "host": "platform",
-            "cloud": "aws",
+            "cloud": cloud,
             "components": ["platform"],
             "env": "prod",
             "connector_secrets": [],
             "service_secrets": [],
-            "service_network": "vecten-+",
+            "service_network": network,
         }
     )
     return json.dumps(doc)
@@ -146,3 +146,41 @@ def test_docker_starts_where_no_release_was_shipped(vm):
     write(vm, "/usr/local/sbin/iptables", FAILING_IPTABLES, "0755")
     assert start_docker(vm).returncode == 0
     assert active(vm, "docker.service") == "active"
+
+
+METADATA_RULES = [
+    "-A DOCKER-USER -d 169.254.169.254/32 -p tcp -m tcp --dport 53 -j RETURN",
+    "-A DOCKER-USER -d 169.254.169.254/32 -p udp -m udp --dport 53 -j RETURN",
+    "-A DOCKER-USER -d 169.254.169.254/32 -j DROP",
+]
+
+
+def chain(vm: str) -> list[str]:
+    listing = docker("exec", vm, "iptables", "-w", "30", "-S", "DOCKER-USER").stdout
+    return [line for line in listing.splitlines() if line.startswith("-A")]
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+def test_on_google_cloud_every_bridge_is_guarded_before_docker(vm, shipped):
+    if shipped:
+        path = f"{agent.RELEASES}/c1/{agent.SHIP_DIR}/host.json"
+        write(vm, path, host_json("gcp", ""))
+    else:
+        docker("exec", vm, "rm", f"{agent.RELEASES}/current")
+        config = {key: "x" for key in agent.WATCH_KEYS} | {"cloud": "gcp", "components": ["mcp"]}
+        write(vm, str(agent.WATCH_CONFIG), json.dumps(config))
+    assert start_docker(vm).returncode == 0
+    assert chain(vm) == METADATA_RULES
+    # A lost drop comes back below the DNS rules, never above them.
+    docker("exec", vm, "iptables", "-D", "DOCKER-USER", "-d", "169.254.169.254", "-j", "DROP")
+    docker("exec", vm, "python3", str(agent.GUARD_AGENT), "guard")
+    assert chain(vm)[:3] == METADATA_RULES
+
+
+def test_on_google_cloud_a_failed_guard_keeps_docker_down_before_any_release(vm):
+    docker("exec", vm, "rm", f"{agent.RELEASES}/current")
+    config = {key: "x" for key in agent.WATCH_KEYS} | {"cloud": "gcp", "components": ["mcp"]}
+    write(vm, str(agent.WATCH_CONFIG), json.dumps(config))
+    write(vm, "/usr/local/sbin/iptables", FAILING_IPTABLES, "0755")
+    assert start_docker(vm).returncode != 0
+    assert active(vm, "docker.service") != "active"

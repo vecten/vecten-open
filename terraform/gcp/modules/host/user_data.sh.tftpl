@@ -23,12 +23,30 @@ apt_get() {
 retry apt_get update
 retry apt_get install -y --no-install-recommends docker.io python3 ca-certificates curl
 
-# Docker, the boot unit and the renewal timer come before the plugin downloads, so a download
-# that gives up still leaves a host that restarts its stack after a reboot; the agent
-# installs a missing plugin on the next ship.
+# Docker, the units and the timers come before the plugin downloads, so a download that gives
+# up still leaves a host that restarts its stack after a reboot and picks up the next ship;
+# the agent installs a missing plugin when it ships.
 systemctl enable --now docker
 
-install -d -m 0755 /opt/vecten/releases /var/www/certbot /etc/letsencrypt
+install -d -m 0755 /opt/vecten/releases /opt/vecten/agent /var/www/certbot /etc/letsencrypt
+
+# The watcher runs this copy of the agent, so it pulls the first bundle before any release
+# exists on the host.
+base64 -d <<'AGENT' | gunzip -c > /opt/vecten/agent/apply.py.new
+${agent_gzip_base64}
+AGENT
+chmod 0755 /opt/vecten/agent/apply.py.new
+mv /opt/vecten/agent/apply.py.new /opt/vecten/agent/apply.py
+
+# Before the first release the watcher and the guard know their host only from here.
+install -d -m 0755 /etc/vecten
+cat > /etc/vecten/watch.json <<'WATCH'
+${watch_config}
+WATCH
+
+# The metadata server gives the host account's token to whoever reaches it. The rule has to
+# stand before the first container, and before Docker restarts any after a reboot.
+/usr/bin/python3 /opt/vecten/agent/apply.py install-guard
 
 # /run/vecten is tmpfs and empty after a reboot; the agent rebuilds it before Compose starts.
 cat > /etc/systemd/system/vecten-boot.service <<'UNIT'
@@ -46,6 +64,34 @@ ExecStart=/usr/bin/python3 /opt/vecten/releases/current/.vecten/ship/apply.py bo
 
 [Install]
 WantedBy=multi-user.target
+UNIT
+
+# A ship runs inside one watch run, so the start timeout bounds a ship rather than a poll; the
+# timer never starts a second run while one is still active.
+cat > /etc/systemd/system/vecten-watch.service <<'UNIT'
+[Unit]
+Description=Vecten: ship the commit this host's release pointer names
+Requires=docker.service
+After=docker.service network-online.target vecten-boot.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30min
+ExecStart=/usr/bin/python3 /opt/vecten/agent/apply.py watch
+UNIT
+
+cat > /etc/systemd/system/vecten-watch.timer <<'UNIT'
+[Unit]
+Description=Vecten: check the release pointer every 15 seconds
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
 UNIT
 
 # systemd expands $ in ExecStart lines, so the shell's command substitution is written $$( ).
@@ -77,6 +123,7 @@ UNIT
 systemctl daemon-reload
 systemctl enable vecten-boot.service
 systemctl enable --now vecten-certbot-renew.timer
+systemctl enable --now vecten-watch.timer
 
 compose_url="https://github.com/docker/compose/releases/download/v${compose_plugin_version}/docker-compose-linux-x86_64"
 workdir="$(mktemp -d)"

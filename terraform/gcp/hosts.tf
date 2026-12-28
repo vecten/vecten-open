@@ -13,4 +13,16 @@ module "host" {
   buildx_plugin_version  = local.buildx_plugin_version
   certbot_image          = local.certbot_image
   labels                 = merge(local.labels, { "vecten_host" = each.key })
+
+  # The watcher's settings before the first release; host.json repeats them for the agent.
+  watch_config = {
+    cloud           = "gcp"
+    host            = each.key
+    components      = each.value
+    bucket          = "gs://${google_storage_bucket.artifacts.name}"
+    region          = var.region
+    project_id      = var.gcp_project
+    secret_prefix   = local.secret_prefix
+    runtime_account = var.host_accounts[each.key].runtime
+  }
 }

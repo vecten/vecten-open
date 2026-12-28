@@ -45,6 +45,7 @@ src = ["packages/vecten/src", "packages/vecten-platform/src", "packages/vecten-m
 [tool.ruff.per-file-target-version]
 "packages/vecten/src/vecten/deploy/vm/apply.py" = "py39"
 "terraform/scaleway/modules/host/agent/apply.py" = "py39"
+"terraform/gcp/modules/host/agent/apply.py" = "py39"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

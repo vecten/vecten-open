@@ -25,7 +25,7 @@ from vecten.deploy.control import (
 from vecten.deploy.gcp import bootstrap, sql
 from vecten.deploy.gcp.api import Api
 from vecten.deploy.guards import in_actions, require_bootstrapped
-from vecten.deploy.names import gcp_host_accounts, rds_identifier
+from vecten.deploy.names import account_email, gcp_host_accounts, rds_identifier
 from vecten.deploy.outputs import (
     outputs_key,
     outputs_text,
@@ -208,7 +208,7 @@ class GcpControlPlane(GcpRuntimeProvider):
                 zip(
                     ("host", "runtime"),
                     (
-                        bootstrap.account_email(self.cloud_id("project"), name)
+                        account_email(self.cloud_id("project"), name)
                         for name in gcp_host_accounts(host)
                     ),
                     strict=True,

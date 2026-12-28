@@ -642,12 +642,13 @@ def test_scaleway_module_decodes_the_sizing_slice():
     assert 'jsondecode(file("${path.module}/sizing.json"))' in (SCALEWAY / "locals.tf").read_text()
 
 
-def test_bootstrap_agent_copy_is_the_package_agent():
+@pytest.mark.parametrize("module", [SCALEWAY, GCP], ids=["scaleway", "gcp"])
+def test_bootstrap_agent_copy_is_the_package_agent(module):
     # User data writes this copy so the watcher runs before the first bundle; the bundle then
     # ships the package's agent, so the two must not drift.
-    copy = SCALEWAY / "modules" / "host" / "agent" / "apply.py"
+    copy = module / "modules" / "host" / "agent" / "apply.py"
     assert copy.read_bytes() == AGENT.read_bytes()
-    main = (SCALEWAY / "modules" / "host" / "main.tf").read_text()
+    main = (module / "modules" / "host" / "main.tf").read_text()
     assert 'base64gzip(file("${path.module}/agent/apply.py"))' in main
 
 

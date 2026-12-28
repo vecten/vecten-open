@@ -6,6 +6,8 @@ locals {
     compose_plugin_version = var.compose_plugin_version
     buildx_plugin_version  = var.buildx_plugin_version
     certbot_image          = var.certbot_image
+    agent_gzip_base64      = base64gzip(file("${path.module}/agent/apply.py"))
+    watch_config           = jsonencode(var.watch_config)
   })
 }
 
