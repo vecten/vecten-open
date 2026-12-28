@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
   the Google credentials that reach it. It is a first part of BigQuery support, refused until the
   rest is there.
 - `terraform/gcp` is the Terraform module for a Google Cloud environment. No command uses it yet.
+- The Google Cloud part of `vecten bootstrap`: the project's APIs, state bucket, GitHub sign-in,
+  service accounts and their roles. The command does not offer Google Cloud yet.
 
 ### Changed
 

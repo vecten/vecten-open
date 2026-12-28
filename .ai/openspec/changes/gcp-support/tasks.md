@@ -31,9 +31,9 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 
 ## 3. Bootstrap
 
-- [ ] Names, the REST client and `bootstrap`: labels, APIs, state bucket, pool, provider, accounts, bindings and the DNS role.
-- [ ] One table lists the deploy account's roles by the capabilities of the [AWS inventory](../scope-aws-deploy-role/inventory.md). A test fails when either side has a row the other lacks, and when a role can set a policy on the project or on an account.
-- [ ] Tests: a second run changes nothing; a project of another environment is refused before any write; a deleted pool is restored and its condition rewritten before sign-in; entries of deleted accounts are removed; a missing zone or project exits 3; a removed host loses its bindings, then its accounts; a changed domain keeps the old one until the state is clear of it.
+- [x] Names, the REST client and `bootstrap`: labels, APIs, state bucket, pool, provider, accounts, bindings and the DNS role.
+- [x] One table lists the deploy account's roles by the capabilities of the [AWS inventory](../scope-aws-deploy-role/inventory.md). A test fails when either side has a row the other lacks, and when a role can set a policy on the project or on an account.
+- [x] Tests: a second run changes nothing; a project of another environment is refused before any write; a deleted pool is restored and its condition rewritten before sign-in; entries of deleted accounts are removed; a missing zone or project exits 3; a removed host loses its bindings, then its accounts; a changed domain keeps the old one until the state is clear of it.
 
 ## 4. Provision, admin access, snapshots and destroy
 

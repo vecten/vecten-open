@@ -2,12 +2,17 @@
 
 ### Requirement: One Google Cloud project per environment
 
-On Google Cloud an environment SHALL have a project of its own, which the operator creates, links to billing and names as `gcp_project` in the environment's tfvars; vecten SHALL create no project. `bootstrap` SHALL label the project `vecten_project` and `vecten_env`, and before any write it SHALL refuse with exit 4 a project whose labels name another Vecten project or environment, or that another environment's tfvars name. Every resource that accepts labels, of those `bootstrap` and the Terraform module declare, SHALL carry the same two labels. Service accounts and DNS records accept none; the names of the service accounts SHALL begin with `vecten-`.
+On Google Cloud an environment SHALL have a project of its own, which the operator creates, links to billing and names as `gcp_project` in the environment's tfvars; vecten SHALL create no project. `bootstrap` SHALL label the project `vecten_project` and `vecten_env`, and before any write it SHALL refuse with exit 4 a project whose labels name another Vecten project or environment, or that another environment's tfvars name. The labels are read through the Cloud Resource Manager API; where that is off, `bootstrap` SHALL change nothing and exit 3 with the command that turns it on, because it cannot yet tell whose project it is. Every resource that accepts labels, of those `bootstrap` and the Terraform module declare, SHALL carry the same two labels. Service accounts and DNS records accept none; the names of the service accounts SHALL begin with `vecten-`.
 
 #### Scenario: Project already in use
 
 - **WHEN** `bootstrap --env staging` runs and `gcp_project` names the project that holds `prod`
 - **THEN** the command exits 4 naming `prod`, and nothing is written
+
+#### Scenario: Labels not readable
+
+- **WHEN** `bootstrap --env staging` runs and the Cloud Resource Manager API is off in the project
+- **THEN** the command exits 3 with the command that enables the API, and nothing is written
 
 #### Scenario: Leftovers found by label
 

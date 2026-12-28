@@ -113,10 +113,15 @@ def warehouse_credentials_file(
         yield Path(file.name)
 
 
-def session(info: str | None = None) -> Any:
-    """A `requests` session that signs each request with `credentials(info)`."""
+def session(info: str | None = None, *, token: str | None = None) -> Any:
+    """A `requests` session that signs each request with `credentials(info)`, or with the access
+    token `token`, which it cannot renew."""
     from google.auth.transport.requests import AuthorizedSession
 
+    if token is not None:
+        from google.oauth2.credentials import Credentials
+
+        return AuthorizedSession(Credentials(token=token))
     return AuthorizedSession(credentials(info))
 
 
