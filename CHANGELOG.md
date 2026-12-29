@@ -16,7 +16,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The Google Cloud part of `vecten bootstrap`: the project's APIs, state bucket, GitHub sign-in,
   service accounts and their roles.
 - The Google Cloud parts of `deploy`, `user add-admin` and `destroy`, which backs every database
-  up before it removes anything. `init` does not offer Google Cloud yet and `ship` refuses it.
+  up before it removes anything. `init` does not offer Google Cloud yet.
+- `vecten ship` reaches Google Cloud: each VM pulls its release and reports back, as on Scaleway.
 - The agent on the VMs knows Google Cloud: it reads secrets and releases with the VM's own
   accounts, and keeps every container off the address that hands out the VM's credentials.
 

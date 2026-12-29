@@ -1,16 +1,8 @@
 """Shipping to Scaleway hosts by pull, and handing each host its key.
 
-Scaleway has no run-command API, so CI never reaches into a VM. It uploads
-`bundles/<host>/<commit>.tar.gz` to the artifacts bucket and rewrites
-`bundles/<host>/pointer.json`; the host's `vecten-watch.timer` reads the pointer, ships the
-bundle with the release's own agent and writes `<first component>/ship-status/<commit>.json`
-(`{ok, line, requested_at, running}`, `running` naming the commit the host runs once the agent
-is done, after any rollback of its own). A status counts only when its `requested_at` is the one
-CI wrote, since an earlier ship of the same commit left a status of its own.
-
-The pointer names the host's last good release between ships, because the next ship rolls back
-to whatever it names: a rejected commit is replaced by the one the host reports running, and a
-rejected first ship leaves no pointer at all.
+Scaleway has no run-command API, so CI never reaches into a VM: `vecten.deploy.pull_ship`
+describes how a host pulls its release. A server that replaced another skips a pointer stamped
+before it held its key.
 
 A host's key reaches it once, through its instance metadata: `deploy` sets the user data entry
 `vecten-key`, waits for the watcher's `<first component>/key-ack/<sha256(access key)>.json`,
@@ -29,24 +21,29 @@ on refresh. Instances API paths, from the Scaleway Go SDK
 from __future__ import annotations
 
 import json
-import re
 import tempfile
 import time
 import uuid
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from vecten import git_extensions
-from vecten.deploy import shipping
+from vecten.deploy import pull_ship, shipping
 from vecten.deploy.bundle import (
     build_host_bundle,
     prepare_bundle_metadata,
 )
 from vecten.deploy.names import name_prefix
+from vecten.deploy.pull_ship import FIRST_SHIP_WINDOW
+from vecten.deploy.pull_ship import SHIP_WINDOW as SHIP_WINDOW
+from vecten.deploy.pull_ship import STATUS_POLL_SECONDS as STATUS_POLL_SECONDS
+from vecten.deploy.pull_ship import pointer_key as pointer_key
+from vecten.deploy.pull_ship import status_key as status_key
 from vecten.deploy.scaleway import clients
 from vecten.deploy.scaleway.bootstrap import (
     HOST_KEY_SCOPE,
@@ -56,7 +53,7 @@ from vecten.deploy.scaleway.bootstrap import (
     read_latest,
 )
 from vecten.deploy.scaleway.clients import ApiError, s3_errors, s3_failure, s3_missing, s3_status
-from vecten.deploy.shipping import HEALTH, bundle_key, component_url, ship_order
+from vecten.deploy.shipping import ship_order
 from vecten_shared.config import VectenConfig
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider.environment import EnvironmentOutputs
@@ -65,9 +62,6 @@ from vecten_shared.provider.scaleway import scaleway_secret_path
 if TYPE_CHECKING:
     from vecten.deploy.scaleway import ScalewayProvider
 
-FIRST_SHIP_WINDOW = 900
-SHIP_WINDOW = 600
-STATUS_POLL_SECONDS = 10
 KEY_ACK_WINDOW = 900
 KEY_POLL_SECONDS = 10
 KEY_ENTRY = "vecten-key"
@@ -76,125 +70,14 @@ SECRETS_LOCK = "locks/airflow-secrets"
 SECRETS_LOCK_WINDOW = 120
 SECRETS_LOCK_POLL_SECONDS = 3
 SERVER_PAGE = 100
-REPORTED_LIMIT = 300
-REDACTED = "***"
-# The clause the agent appends to its line once it has put the previous release back.
-AGENT_ROLLED_BACK = "; rolled back to "
-_COMMIT = re.compile(r"[0-9a-f]{40}")
-_UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 
 sleep = time.sleep
 clock = time.monotonic
 poll = shipping.poll
 
 
-def now() -> datetime:
-    return datetime.now(UTC)
-
-
 def zone_of(region: str) -> str:
     return f"{region}-1"
-
-
-def pointer_key(host: str) -> str:
-    return f"bundles/{host}/pointer.json"
-
-
-def status_key(component: str, commit: str) -> str:
-    return f"{component}/ship-status/{commit}.json"
-
-
-# --- objects ------------------------------------------------------------------------------
-
-
-def _read_json(s3: Any, bucket: str, key: str) -> Any:
-    """The object's JSON, None when it is absent or holds no JSON."""
-    try:
-        body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
-    except s3_errors() as exc:
-        if s3_missing(exc):
-            return None
-        raise s3_failure(f"GetObject of {key}", exc) from None
-    try:
-        return json.loads(body)
-    except ValueError, UnicodeDecodeError:
-        return None
-
-
-def read_pointer(s3: Any, bucket: str, host: str) -> dict[str, Any] | None:
-    doc = _read_json(s3, bucket, pointer_key(host))
-    if not isinstance(doc, dict) or not _COMMIT.fullmatch(str(doc.get("commit", ""))):
-        return None
-    return doc
-
-
-def write_pointer(s3: Any, bucket: str, host: str, commit: str, *, force: bool) -> str:
-    """Point `host` at `commit` and return the pointer's `requested_at`.
-
-    `force` makes the watcher ship a commit it already runs, recreating its containers.
-    """
-    requested = now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    _put_pointer(s3, bucket, host, {"commit": commit, "requested_at": requested, "force": force})
-    return requested
-
-
-def _put_pointer(s3: Any, bucket: str, host: str, doc: dict[str, Any]) -> None:
-    try:
-        s3.put_object(
-            Bucket=bucket,
-            Key=pointer_key(host),
-            Body=json.dumps(doc).encode("utf-8"),
-            ContentType="application/json",
-        )
-    except s3_errors() as exc:
-        raise s3_failure(f"PutObject of {pointer_key(host)}", exc) from None
-
-
-def delete_pointer(s3: Any, bucket: str, host: str) -> None:
-    try:
-        s3.delete_object(Bucket=bucket, Key=pointer_key(host))
-    except s3_errors() as exc:
-        raise s3_failure(f"DeleteObject of {pointer_key(host)}", exc) from None
-
-
-def restore_pointer(
-    s3: Any, bucket: str, host: str, previous: dict[str, Any] | None, *, new_server: bool
-) -> None:
-    """Point `host` back at the commit a ship replaced, so the pointer names the last good
-    release.
-
-    The pointer gets a new request, because the watcher records a request as handled only once
-    its status is written: after a lost status it still holds the replaced pointer as handled.
-    With a new one it ships nothing when it runs that commit and ships it back otherwise. A
-    server that may be new gets the replaced pointer unchanged, which its watcher skips as
-    meant for the server it replaced.
-    """
-    if previous is None:
-        delete_pointer(s3, bucket, host)
-    elif new_server:
-        _put_pointer(s3, bucket, host, previous)
-    else:
-        write_pointer(s3, bucket, host, str(previous["commit"]), force=False)
-
-
-def last_good(status: dict[str, Any], rejected: str, previous: dict[str, Any] | None) -> str | None:
-    """The release to point a host back at once `rejected` failed on it: the commit its watcher
-    reports running, else the one the pointer named before; never `rejected` itself."""
-    running = str(status.get("running") or "")
-    if _COMMIT.fullmatch(running) and running != rejected:
-        return running
-    if previous is not None and previous["commit"] != rejected:
-        return str(previous["commit"])
-    return None
-
-
-def upload(s3: Any, bucket: str, host: str, commit: str, bundle: Path) -> None:
-    key = bundle_key(host, commit)
-    try:
-        with bundle.open("rb") as handle:
-            s3.put_object(Bucket=bucket, Key=key, Body=handle)
-    except s3_errors() as exc:
-        raise s3_failure(f"PutObject of {key}", exc) from None
 
 
 def _create_lock(s3: Any, bucket: str, holder: str) -> bool:
@@ -206,7 +89,7 @@ def _create_lock(s3: Any, bucket: str, holder: str) -> bool:
         if s3_status(exc)[1] not in (409, 412):
             raise s3_failure(f"PutObject of {SECRETS_LOCK}", exc) from None
         # A retry after a lost answer is refused by the object the first try created.
-        found = _read_json(s3, bucket, SECRETS_LOCK)
+        found = pull_ship.read_json(S3Bucket(s3, bucket), SECRETS_LOCK)
         return isinstance(found, dict) and found.get("holder") == holder
     return True
 
@@ -245,31 +128,41 @@ def ensure_airflow_secrets(plane: ScalewayProvider, s3: Any, bucket: str) -> Non
             shipping.ensure_airflow_secrets(plane)
 
 
-def wait_status(
-    s3: Any, bucket: str, component: str, commit: str, requested: str, window: int
-) -> dict[str, Any] | None:
-    """The status the watcher wrote for the pointer `requested`; None after `window` s."""
-    deadline = clock() + window
-    while True:
-        doc = _read_json(s3, bucket, status_key(component, commit))
-        if (
-            isinstance(doc, dict)
-            and doc.get("requested_at") == requested
-            and isinstance(doc.get("ok"), bool)
-        ):
-            return doc
-        if clock() >= deadline:
-            return None
-        sleep(STATUS_POLL_SECONDS)
+@dataclass(frozen=True)
+class S3Bucket:
+    """The artifacts bucket as `pull_ship` uses it, under the deploy key."""
 
+    s3: Any
+    bucket: str
 
-def reported_line(status: dict[str, Any], known: set[str]) -> str:
-    """The watcher's line, printable, without any value read in this run, at most 300
-    characters: the VM's output is not trusted."""
-    line = _UNPRINTABLE.sub(" ", str(status.get("line") or "")).strip()
-    for value in sorted((v for v in known if v), key=len, reverse=True):
-        line = line.replace(value, REDACTED)
-    return line[:REPORTED_LIMIT]
+    def get(self, key: str) -> bytes | None:
+        try:
+            return self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except s3_errors() as exc:
+            if s3_missing(exc):
+                return None
+            raise s3_failure(f"GetObject of {key}", exc) from None
+
+    def put(self, key: str, data: bytes) -> None:
+        try:
+            self.s3.put_object(
+                Bucket=self.bucket, Key=key, Body=data, ContentType="application/json"
+            )
+        except s3_errors() as exc:
+            raise s3_failure(f"PutObject of {key}", exc) from None
+
+    def put_file(self, key: str, path: Path) -> None:
+        try:
+            with path.open("rb") as handle:
+                self.s3.put_object(Bucket=self.bucket, Key=key, Body=handle)
+        except s3_errors() as exc:
+            raise s3_failure(f"PutObject of {key}", exc) from None
+
+    def delete(self, key: str) -> None:
+        try:
+            self.s3.delete_object(Bucket=self.bucket, Key=key)
+        except s3_errors() as exc:
+            raise s3_failure(f"DeleteObject of {key}", exc) from None
 
 
 # --- ship -----------------------------------------------------------------------------------
@@ -335,31 +228,14 @@ def ship_host(
     *,
     first: bool = False,
 ) -> list[str]:
-    """Upload `bundle`, point `host` at it, wait for its watcher, poll its components and
-    point it back at the previous commit when a poll fails; the orphaned service volumes
-    the watcher reported.
+    """Ship `bundle` to `host` through its watcher; the orphaned service volumes it reported."""
 
-    A failed agent run is not rolled back from here: the agent restores the previous release
-    itself when it fails after its swap, and its line says so. Only the pointer moves back, to
-    the last good release, and CI waits for that only when the host does not run it already.
-    A ship that times out, or a first ship whose poll fails, leaves the pointer as it found it.
-    """
-    target = outputs.hosts[host]
-    component = target.components[0]
-    bucket = outputs.bucket
-    previous = read_pointer(s3, bucket, host)
-    window = SHIP_WINDOW if previous and not first else FIRST_SHIP_WINDOW
-    upload(s3, bucket, host, commit, bundle)
-    # Without a pointer the host's release is unknown: a first ship whose poll failed left
-    # `commit` running, and only `force` makes the watcher ship it again.
-    force = previous is None or previous["commit"] == commit
-    if "platform" in target.components:
-        # The host's key cannot write these, so they exist before its agent looks for them.
-        ensure_airflow_secrets(plane, s3, bucket)
-    requested = write_pointer(s3, bucket, host, commit, force=force)
-    status = wait_status(s3, bucket, component, commit, requested, window)
-    if status is None:
-        restore_pointer(s3, bucket, host, previous, new_server=first)
+    def prepare() -> None:
+        if "platform" in outputs.hosts[host].components:
+            # The host's key cannot write these, so they exist before its agent looks for them.
+            ensure_airflow_secrets(plane, s3, outputs.bucket)
+
+    def no_answer(window: int) -> str:
         if window == FIRST_SHIP_WINDOW:
             # A server with no release skips a pointer stamped before its key acknowledgement,
             # and CI's clock stamps the one while the VM's clock stamps the other.
@@ -369,92 +245,18 @@ def ship_host(
             )
         else:
             causes = "the VM may still be booting or may not hold its key yet"
-        if previous is None:
-            pointer = "the pointer is removed"
-        else:
-            pointer = (
-                f"the pointer is back on {previous['commit']}, which a watcher still shipping "
-                f"{commit} ships after it"
-            )
-        raise Failure(
-            ExitCode.TOOL_FAILED,
-            f"host {host}: the watcher did not pick up bundle {commit} within {window} s; "
-            f"{causes}, which `vecten deploy --env {plane.env}` places; {pointer}",
-            details={"host": host, "commit": commit},
-        )
-    if not status["ok"]:
-        line = reported_line(status, plane.known_values())
-        logged = status.get("log")
-        log = shipping.log_excerpt(logged if isinstance(logged, list) else [], plane.known_values())
-        message = f"shipping to host {host} failed"
-        if line:
-            message += f": {line}"
-        rolled_back = AGENT_ROLLED_BACK in line
-        good = last_good(status, commit, previous)
-        if good is None:
-            delete_pointer(s3, bucket, host)
-        elif good == status.get("running"):
-            write_pointer(s3, bucket, host, good, force=False)
-        else:
-            # The host does not run `good`, so this pointer makes its watcher ship it.
-            rolled_back, outcome = _point_back(plane, s3, bucket, host, component, good, False)
-            message += f"; {outcome}"
-        raise Failure(
-            ExitCode.TOOL_FAILED,
-            message + shipping.container_log_message(log),
-            details={"host": host, "rolled_back": rolled_back, "container_log": log},
-        )
-    for name in target.components:
-        url = component_url(outputs, name)
-        if poll(url, window, healthy=HEALTH[name].healthy):
-            continue
-        message = f"{name} did not answer healthy at {url} within {window} s; "
-        rolled_back = False
-        if previous is None:
-            delete_pointer(s3, bucket, host)
-            message += f"host {host} has no earlier release to roll back to"
-        else:
-            back = str(previous["commit"])
-            # The rollback ships a release the watcher may already run: the one that failed
-            # its poll, when this ship re-shipped it.
-            rolled_back, outcome = _point_back(
-                plane, s3, bucket, host, component, back, back == commit
-            )
-            message += outcome
-        raise Failure(
-            ExitCode.TOOL_FAILED,
-            message,
-            details={"component": name, "host": host, "url": url, "rolled_back": rolled_back},
-        )
+        return f"{causes}, which `vecten deploy --env {plane.env}` places"
 
-    volumes = status.get("volumes")
-    return shipping.volume_names(volumes) if isinstance(volumes, list) else []
-
-
-def _point_back(
-    plane: ScalewayProvider,
-    s3: Any,
-    bucket: str,
-    host: str,
-    component: str,
-    back: str,
-    force: bool,
-) -> tuple[bool, str]:
-    """Point `host` at `back`, wait for its watcher, and say whether it is back on it.
-
-    A rollback that fails leaves the pointer on `back`: no release is known to work there.
-    """
-    requested = write_pointer(s3, bucket, host, back, force=force)
-    undone = wait_status(s3, bucket, component, back, requested, SHIP_WINDOW)
-    if undone is None:
-        return False, (
-            f"the watcher on host {host} did not pick up the rollback to {back} "
-            f"within {SHIP_WINDOW} s"
-        )
-    if undone["ok"]:
-        return True, f"host {host} is back on {back}"
-    line = reported_line(undone, plane.known_values())
-    return False, f"the rollback on host {host} failed too: {line}"
+    return pull_ship.PullShip(
+        store=S3Bucket(s3, outputs.bucket),
+        outputs=outputs,
+        known_values=plane.known_values,
+        no_answer=no_answer,
+        prepare=prepare,
+        sleep=sleep,
+        clock=clock,
+        poll=poll,
+    ).ship_host(host, bundle, commit, first=first, new_server=first)
 
 
 # --- keys -----------------------------------------------------------------------------------
