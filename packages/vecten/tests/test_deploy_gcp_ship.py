@@ -20,6 +20,7 @@ from vecten_shared.provider.environment import EnvironmentOutputs
 from .deploy_fixtures import COMMIT, render_aws, set_facts
 from .scaleway_fakes import FakeTime, FakeWatcher, scaleway_outputs
 
+PREVIOUS = b"the bundle that was healthy"
 OLD = "fedcba9876543210fedcba9876543210fedcba98"
 BUCKET = "vecten-acme-prod-artifacts-0123abcd"
 AIRFLOW_URL = "https://airflow.data.acme.com/api/v2/monitor/health"
@@ -115,6 +116,7 @@ def env(tmp_path, monkeypatch):
 
 
 def _shipped_before(env, host, commit=OLD):
+    env.bucket.objects[f"bundles/{host}/{commit}.tar.gz"] = PREVIOUS
     doc = {"commit": commit, "requested_at": "2026-10-01T00:00:00.000000Z"}
     env.bucket.objects[f"bundles/{host}/pointer.json"] = json.dumps(doc).encode()
     env.watcher.running[host] = commit
@@ -225,3 +227,111 @@ def test_a_component_that_stays_unhealthy_is_rolled_back(env):
         env.ship()
     assert f"host mcp is back on {OLD}" in caught.value.message
     assert env.watcher.running["mcp"] == OLD
+
+
+def _shipped_archives(env):
+    """The archive the host would pull at each pointer the CLI writes."""
+    pulled = []
+
+    def look(_bucket, key, body):
+        if key == "bundles/mcp/pointer.json":
+            doc = json.loads(body)
+            archive = env.bucket.objects[f"bundles/mcp/{doc['commit']}.tar.gz"]
+            pulled.append((archive == PREVIOUS, doc["force"]))
+
+    env.bucket.on_put.insert(0, look)
+    return pulled
+
+
+@pytest.mark.parametrize("failure", ["unhealthy", "rejected", "silent"])
+def test_the_same_commit_shipped_again_rolls_back_to_its_earlier_bundle(env, failure):
+    _shipped_before(env, "mcp", COMMIT)
+    pulled = _shipped_archives(env)
+    if failure == "unhealthy":
+        env.failing.add(MCP_URL)
+    elif failure == "rejected":
+        env.watcher.results[("mcp", COMMIT)] = (False, "vecten agent: boom", COMMIT)
+    else:
+        env.watcher.silent.add("mcp")
+    with pytest.raises(Failure):
+        env.ship()
+    # Forced, because the host may run the new bundle under the same commit.
+    assert pulled == [(False, True), (True, True)]
+
+
+def test_a_commit_whose_bundle_is_gone_has_nothing_to_roll_back_to(env):
+    _shipped_before(env, "mcp", COMMIT)
+    del env.bucket.objects[f"bundles/mcp/{COMMIT}.tar.gz"]
+    env.failing.add(MCP_URL)
+    with pytest.raises(Failure, match="no earlier release to roll back to"):
+        env.ship()
+    assert env.bucket.pointer("mcp") is None
+
+
+def _failing_status_reads(env, monkeypatch, times):
+    read, left = env.bucket.get, [times]
+
+    def get(key):
+        if key.startswith("ship-status/") and left[0]:
+            left[0] -= 1
+            raise Failure(ExitCode.TOOL_FAILED, "Cloud Storage download failed: HTTP 503")
+        return read(key)
+
+    monkeypatch.setattr(env.bucket, "get", get)
+
+
+def test_a_status_read_that_fails_for_a_while_does_not_end_the_ship(env, monkeypatch):
+    _failing_status_reads(env, monkeypatch, 3)
+    assert env.ship() == ["mcp", "platform"]
+
+
+@pytest.mark.parametrize("before", [OLD, COMMIT, None])
+def test_a_status_that_stays_unreadable_puts_the_last_good_release_back(env, monkeypatch, before):
+    if before:
+        _shipped_before(env, "mcp", before)
+    _failing_status_reads(env, monkeypatch, 10_000)
+    with pytest.raises(Failure, match="HTTP 503"):
+        env.ship()
+    pointer = env.bucket.pointer("mcp")
+    if before is None:
+        assert pointer is None
+    else:
+        assert (pointer["commit"], pointer["force"]) == (before, before == COMMIT)
+        assert env.bucket.objects[f"bundles/mcp/{before}.tar.gz"] == PREVIOUS
+
+
+def test_an_interrupted_health_check_puts_the_last_good_release_back(env, monkeypatch):
+    _shipped_before(env, "mcp")
+
+    def interrupted(url, timeout, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ship_mod, "poll", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        env.ship()
+    assert env.bucket.pointer("mcp")["commit"] == OLD
+
+
+@pytest.mark.parametrize("ended", ["unreadable", "unhealthy", "rejected"])
+def test_a_pointer_that_cannot_be_put_back_is_named(env, monkeypatch, ended):
+    _shipped_before(env, "mcp")
+    if ended == "unreadable":
+        _failing_status_reads(env, monkeypatch, 10_000)
+    elif ended == "unhealthy":
+        env.failing.add(MCP_URL)
+    else:
+        env.watcher.results[("mcp", COMMIT)] = (False, "vecten agent: boom")
+    write = env.bucket.put
+
+    def put(key, data):
+        if key.endswith("pointer.json") and json.loads(data)["commit"] == OLD:
+            raise Failure(ExitCode.TOOL_FAILED, "Cloud Storage upload failed: HTTP 503")
+        write(key, data)
+
+    monkeypatch.setattr(env.bucket, "put", put)
+    with pytest.raises(Failure) as caught:
+        env.ship()
+    message = caught.value.message
+    assert f"bundles/mcp/pointer.json may name {COMMIT}" in message
+    reason = {"unreadable": "download failed", "unhealthy": "healthy at", "rejected": "boom"}
+    assert reason[ended] in message

@@ -149,7 +149,7 @@ class S3Bucket:
     def put(self, key: str, data: bytes) -> None:
         try:
             self.s3.put_object(
-                Bucket=self.bucket, Key=key, Body=data, ContentType="application/json"
+                Bucket=self.bucket, Key=key, Body=data, ContentType="application/octet-stream"
             )
         except s3_errors() as exc:
             raise s3_failure(f"PutObject of {key}", exc) from None

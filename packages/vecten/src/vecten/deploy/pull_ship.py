@@ -80,7 +80,7 @@ def _put_pointer(store: Bucket, host: str, doc: dict[str, Any]) -> None:
 
 
 def restore_pointer(
-    store: Bucket, host: str, previous: dict[str, Any] | None, *, new_server: bool
+    store: Bucket, host: str, previous: dict[str, Any] | None, *, new_server: bool, force: bool
 ) -> None:
     """Point `host` back at the commit a ship replaced, so the pointer names the last good
     release.
@@ -89,14 +89,15 @@ def restore_pointer(
     its status is written: after a lost status it still holds the replaced pointer as handled.
     With a new one it ships nothing when it runs that commit and ships it back otherwise. A
     server that may be new gets the replaced pointer unchanged, which its watcher skips as
-    meant for the server it replaced.
+    meant for the server it replaced. `force` is for a ship of the commit the pointer named:
+    the host may run its new bundle under the same name.
     """
     if previous is None:
         store.delete(pointer_key(host))
     elif new_server:
         _put_pointer(store, host, previous)
     else:
-        write_pointer(store, host, str(previous["commit"]), force=False)
+        write_pointer(store, host, str(previous["commit"]), force=force)
 
 
 def last_good(status: dict[str, Any], rejected: str, previous: dict[str, Any] | None) -> str | None:
@@ -117,6 +118,13 @@ def reported_line(status: dict[str, Any], known: set[str]) -> str:
     for value in sorted((v for v in known if v), key=len, reverse=True):
         line = line.replace(value, REDACTED)
     return line[:REPORTED_LIMIT]
+
+
+def _left_pointing(host: str, commit: str, failure: Failure) -> str:
+    return (
+        f"the last good release of host {host} could not be put back ({failure.message}), so "
+        f"{pointer_key(host)} may name {commit}, which was not found healthy"
+    )
 
 
 @dataclass(frozen=True)
@@ -141,10 +149,17 @@ class PullShip:
     def wait_status(
         self, host: str, commit: str, requested: str, window: int
     ) -> dict[str, Any] | None:
-        """The status the watcher wrote for the pointer `requested`; None after `window` s."""
+        """The status the watcher wrote for the pointer `requested`; None after `window` s.
+
+        A read that fails is repeated within the window, because the host ships on regardless.
+        """
         deadline = self.clock() + window
         while True:
-            doc = read_json(self.store, self.status_key(host, commit))
+            doc, unread = None, None
+            try:
+                doc = read_json(self.store, self.status_key(host, commit))
+            except Failure as failure:
+                unread = failure
             if (
                 isinstance(doc, dict)
                 and doc.get("requested_at") == requested
@@ -152,6 +167,8 @@ class PullShip:
             ):
                 return doc
             if self.clock() >= deadline:
+                if unread is not None:
+                    raise unread
                 return None
             self.sleep(STATUS_POLL_SECONDS)
 
@@ -165,7 +182,8 @@ class PullShip:
         A failed agent run is not rolled back from here: the agent restores the previous release
         itself when it fails after its swap, and its line says so. Only the pointer moves back, to
         the last good release, and CI waits for that only when the host does not run it already.
-        A ship that times out, or a first ship whose poll fails, leaves the pointer as it found it.
+        A ship that times out, or a first ship whose poll fails, leaves the pointer as it found it,
+        and so does one that an error or an interrupt ends before the release proved healthy.
 
         `first` gives the host the first-ship window whatever its pointer says, and `new_server`
         says its watcher skips the pointer of a server it replaced.
@@ -173,29 +191,50 @@ class PullShip:
         store = self.store
         target = self.outputs.hosts[host]
         previous = read_pointer(store, host)
+        key = bundle_key(host, commit)
+        # A commit's bundle also holds the outputs and authorities of its day, so shipping the
+        # commit again replaces the bundle a rollback needs.
+        replaced = None
+        if previous is not None and previous["commit"] == commit:
+            replaced = store.get(key)
+            if replaced is None:
+                previous = None
         window = SHIP_WINDOW if previous and not first else FIRST_SHIP_WINDOW
-        store.put_file(bundle_key(host, commit), bundle)
         # Without a pointer the host's release is unknown: a first ship whose poll failed left
         # `commit` running, and only `force` makes the watcher ship it again.
         force = previous is None or previous["commit"] == commit
-        self.prepare()
-        requested = write_pointer(store, host, commit, force=force)
-        status = self.wait_status(host, commit, requested, window)
-        if status is None:
-            restore_pointer(store, host, previous, new_server=new_server)
-            if previous is None:
-                pointer = "the pointer is removed"
-            else:
-                pointer = (
-                    f"the pointer is back on {previous['commit']}, which a watcher still shipping "
-                    f"{commit} ships after it"
-                )
-            raise Failure(
-                ExitCode.TOOL_FAILED,
-                f"host {host}: the watcher did not pick up bundle {commit} within {window} s; "
-                f"{self.no_answer(window)}; {pointer}",
-                details={"host": host, "commit": commit},
-            )
+
+        def undo(*, moved: bool) -> None:
+            if replaced is not None:
+                store.put(key, replaced)
+            if moved:
+                again = replaced is not None
+                restore_pointer(store, host, previous, new_server=new_server, force=again)
+
+        moved = False
+        unhealthy = None
+        try:
+            store.put_file(key, bundle)
+            self.prepare()
+            moved = True
+            requested = write_pointer(store, host, commit, force=force)
+            status = self.wait_status(host, commit, requested, window)
+            if status is None:
+                raise self._timed_out(host, commit, previous, window)
+            if status["ok"]:
+                unhealthy = self._unhealthy(target.components, window)
+        except BaseException as exc:
+            try:
+                undo(moved=moved)
+            except Failure as failure:
+                raise Failure(
+                    ExitCode.TOOL_FAILED,
+                    f"shipping to host {host} ended early "
+                    f"({exc.message if isinstance(exc, Failure) else type(exc).__name__}); "
+                    f"{_left_pointing(host, commit, failure)}",
+                    details={"host": host, "commit": commit},
+                ) from exc
+            raise
         if not status["ok"]:
             line = reported_line(status, self.known_values())
             logged = status.get("log")
@@ -207,34 +246,39 @@ class PullShip:
                 message += f": {line}"
             rolled_back = AGENT_ROLLED_BACK in line
             good = last_good(status, commit, previous)
-            if good is None:
-                store.delete(pointer_key(host))
-            elif good == status.get("running"):
-                write_pointer(store, host, good, force=False)
-            else:
-                # The host does not run `good`, so this pointer makes its watcher ship it.
-                rolled_back, outcome = self._point_back(host, good, False)
-                message += f"; {outcome}"
+            try:
+                if good is None and replaced is not None:
+                    rolled_back, outcome = self._point_back(host, commit, replaced)
+                    message += f"; {outcome}"
+                elif good is None:
+                    store.delete(pointer_key(host))
+                elif good == status.get("running"):
+                    write_pointer(store, host, good, force=False)
+                else:
+                    # The host does not run `good`, so this pointer makes its watcher ship it.
+                    rolled_back, outcome = self._point_back(host, good)
+                    message += f"; {outcome}"
+            except Failure as failure:
+                message += f"; {_left_pointing(host, commit, failure)}"
             raise Failure(
                 ExitCode.TOOL_FAILED,
                 message + shipping.container_log_message(log),
                 details={"host": host, "rolled_back": rolled_back, "container_log": log},
             )
-        for name in target.components:
-            url = component_url(self.outputs, name)
-            if self.poll(url, window, healthy=HEALTH[name].healthy):
-                continue
+        if unhealthy is not None:
+            name, url = unhealthy
             message = f"{name} did not answer healthy at {url} within {window} s; "
             rolled_back = False
-            if previous is None:
-                store.delete(pointer_key(host))
-                message += f"host {host} has no earlier release to roll back to"
-            else:
-                back = str(previous["commit"])
-                # The rollback ships a release the watcher may already run: the one that failed
-                # its poll, when this ship re-shipped it.
-                rolled_back, outcome = self._point_back(host, back, back == commit)
-                message += outcome
+            try:
+                if previous is None:
+                    store.delete(pointer_key(host))
+                    message += f"host {host} has no earlier release to roll back to"
+                else:
+                    back = str(previous["commit"])
+                    rolled_back, outcome = self._point_back(host, back, replaced)
+                    message += outcome
+            except Failure as failure:
+                message += _left_pointing(host, commit, failure)
             raise Failure(
                 ExitCode.TOOL_FAILED,
                 message,
@@ -244,13 +288,45 @@ class PullShip:
         volumes = status.get("volumes")
         return shipping.volume_names(volumes) if isinstance(volumes, list) else []
 
-    def _point_back(self, host: str, back: str, force: bool) -> tuple[bool, str]:
+    def _timed_out(
+        self, host: str, commit: str, previous: dict[str, Any] | None, window: int
+    ) -> Failure:
+        if previous is None:
+            pointer = "the pointer is removed"
+        else:
+            pointer = (
+                f"the pointer is back on {previous['commit']}, which a watcher still shipping "
+                f"{commit} ships after it"
+            )
+        return Failure(
+            ExitCode.TOOL_FAILED,
+            f"host {host}: the watcher did not pick up bundle {commit} within {window} s; "
+            f"{self.no_answer(window)}; {pointer}",
+            details={"host": host, "commit": commit},
+        )
+
+    def _unhealthy(self, components: list[str], window: int) -> tuple[str, str] | None:
+        """The first component that does not answer healthy, and its URL."""
+        for name in components:
+            url = component_url(self.outputs, name)
+            if not self.poll(url, window, healthy=HEALTH[name].healthy):
+                return name, url
+        return None
+
+    def _point_back(self, host: str, back: str, replaced: bytes | None = None) -> tuple[bool, str]:
         """Point `host` at `back`, wait for its watcher, and say whether it is back on it.
 
+        `replaced` is the bundle this ship replaced under the same commit: it goes back first,
+        and the host ships it although it runs that commit.
         A rollback that fails leaves the pointer on `back`: no release is known to work there.
         """
-        requested = write_pointer(self.store, host, back, force=force)
-        undone = self.wait_status(host, back, requested, SHIP_WINDOW)
+        if replaced is not None:
+            self.store.put(bundle_key(host, back), replaced)
+        requested = write_pointer(self.store, host, back, force=replaced is not None)
+        try:
+            undone = self.wait_status(host, back, requested, SHIP_WINDOW)
+        except Failure as failure:
+            return False, f"whether host {host} is back on {back} is unknown: {failure.message}"
         if undone is None:
             return False, (
                 f"the watcher on host {host} did not pick up the rollback to {back} "

@@ -33,6 +33,9 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
+- On Scaleway, shipping a commit again replaced the bundle its rollback needs, so a ship that
+  turned out unhealthy was rolled back to itself. The earlier bundle now goes back first. A ship
+  that an error or a cancelled run ends early also puts the last good release back.
 - On Azure and Scaleway, DAG code could replace Airflow's encryption and sign-in keys, because the
   platform VM was allowed to write them. `vecten ship` now generates them. In an existing
   environment, the next `vecten deploy` takes that right from the VM on Azure, and on Scaleway
