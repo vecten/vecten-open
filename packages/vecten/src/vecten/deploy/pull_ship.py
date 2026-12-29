@@ -8,7 +8,8 @@ the agent is done, after any rollback of its own). A status counts only when its
 is the one CI wrote, since an earlier ship of the same commit left a status of its own.
 
 The pointer names the host's last good release between ships, because the next ship rolls back
-to whatever it names: a rejected commit is replaced by the one the host reports running, and a
+to whatever it names. Only a release whose components answered healthy stays there: after a
+rejected commit the pointer goes back to the one before, whatever the host reports running, and a
 rejected first ship leaves no pointer at all.
 """
 
@@ -18,7 +19,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -35,6 +36,7 @@ REPORTED_LIMIT = 300
 REDACTED = "***"
 # The clause the agent appends to its line once it has put the previous release back.
 AGENT_ROLLED_BACK = "; rolled back to "
+_REQUESTED = "%Y-%m-%dT%H:%M:%S.%fZ"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 
@@ -70,13 +72,22 @@ def write_pointer(store: Bucket, host: str, commit: str, *, force: bool) -> str:
 
     `force` makes the watcher ship a commit it already runs, recreating its containers.
     """
-    requested = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    requested = datetime.now(UTC).strftime(_REQUESTED)
     _put_pointer(store, host, {"commit": commit, "requested_at": requested, "force": force})
     return requested
 
 
 def _put_pointer(store: Bucket, host: str, doc: dict[str, Any]) -> None:
     store.put(pointer_key(host), json.dumps(doc).encode("utf-8"))
+
+
+def _just_after(requested: Any) -> Any:
+    """The next moment after a pointer's `requested_at`; a value CI did not write is returned."""
+    try:
+        moment = datetime.strptime(str(requested), _REQUESTED)
+    except ValueError:
+        return requested
+    return (moment + timedelta(microseconds=1)).strftime(_REQUESTED)
 
 
 def restore_pointer(
@@ -88,27 +99,17 @@ def restore_pointer(
     The pointer gets a new request, because the watcher records a request as handled only once
     its status is written: after a lost status it still holds the replaced pointer as handled.
     With a new one it ships nothing when it runs that commit and ships it back otherwise. A
-    server that may be new gets the replaced pointer unchanged, which its watcher skips as
-    meant for the server it replaced. `force` is for a ship of the commit the pointer named:
-    the host may run its new bundle under the same name.
+    server that may be new gets a request just after the replaced one, which its watcher skips
+    as meant for the server it replaced; one that already runs a release takes it. `force` is
+    for a ship of the commit the pointer named: the host may run its new bundle under that name.
     """
     if previous is None:
         store.delete(pointer_key(host))
     elif new_server:
-        _put_pointer(store, host, previous)
+        requested = _just_after(previous.get("requested_at"))
+        _put_pointer(store, host, {**previous, "requested_at": requested, "force": force})
     else:
         write_pointer(store, host, str(previous["commit"]), force=force)
-
-
-def last_good(status: dict[str, Any], rejected: str, previous: dict[str, Any] | None) -> str | None:
-    """The release to point a host back at once `rejected` failed on it: the commit its watcher
-    reports running, else the one the pointer named before; never `rejected` itself."""
-    running = str(status.get("running") or "")
-    if _COMMIT.fullmatch(running) and running != rejected:
-        return running
-    if previous is not None and previous["commit"] != rejected:
-        return str(previous["commit"])
-    return None
 
 
 def reported_line(status: dict[str, Any], known: set[str]) -> str:
@@ -180,8 +181,8 @@ class PullShip:
         the watcher reported.
 
         A failed agent run is not rolled back from here: the agent restores the previous release
-        itself when it fails after its swap, and its line says so. Only the pointer moves back, to
-        the last good release, and CI waits for that only when the host does not run it already.
+        itself when it fails after its swap, and its line says so. The pointer moves back to the
+        last good release, and CI waits for the host to ship it only when it does not run it.
         A ship that times out, or a first ship whose poll fails, leaves the pointer as it found it,
         and so does one that an error or an interrupt ends before the release proved healthy.
 
@@ -245,18 +246,15 @@ class PullShip:
             if line:
                 message += f": {line}"
             rolled_back = AGENT_ROLLED_BACK in line
-            good = last_good(status, commit, previous)
             try:
-                if good is None and replaced is not None:
-                    rolled_back, outcome = self._point_back(host, commit, replaced)
-                    message += f"; {outcome}"
-                elif good is None:
+                if previous is None:
                     store.delete(pointer_key(host))
-                elif good == status.get("running"):
-                    write_pointer(store, host, good, force=False)
+                elif replaced is None and status.get("running") == previous["commit"]:
+                    write_pointer(store, host, str(previous["commit"]), force=False)
                 else:
-                    # The host does not run `good`, so this pointer makes its watcher ship it.
-                    rolled_back, outcome = self._point_back(host, good)
+                    # The agent went back to the release it ran last, which may never have been
+                    # healthy, so this pointer makes the watcher ship the one that was.
+                    rolled_back, outcome = self._point_back(host, str(previous["commit"]), replaced)
                     message += f"; {outcome}"
             except Failure as failure:
                 message += f"; {_left_pointing(host, commit, failure)}"

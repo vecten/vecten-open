@@ -965,7 +965,7 @@ def test_a_poll_failure_after_a_rejected_ship_rolls_back_to_the_last_good_releas
     assert _current_pointer(env, "mcp")["commit"] == OLD
 
 
-def test_the_rollback_target_is_the_commit_the_watcher_reports_running(env):
+def test_a_release_the_agent_restored_that_was_never_healthy_is_no_rollback_target(env):
     _shipped_before(env, "mcp")
     # The agent's own rollback landed on a release other than the one the pointer named.
     env.watcher.results[("mcp", COMMIT)] = (
@@ -973,9 +973,11 @@ def test_the_rollback_target_is_the_commit_the_watcher_reports_running(env):
         f"vecten agent: boom; rolled back to {NEXT}",
         NEXT,
     )
-    with pytest.raises(Failure):
+    with pytest.raises(Failure) as caught:
         _ship(env)
-    assert _current_pointer(env, "mcp")["commit"] == NEXT
+    assert _current_pointer(env, "mcp")["commit"] == OLD
+    assert env.watcher.running["mcp"] == OLD
+    assert caught.value.message.endswith(f"; host mcp is back on {OLD}")
 
 
 def test_an_agent_that_kept_the_rejected_release_points_back_at_the_previous_one(env):
@@ -1022,16 +1024,39 @@ def test_a_ship_that_times_out_points_back_at_the_previous_commit_with_a_new_req
     )
 
 
-def test_a_keyed_host_that_times_out_gets_the_previous_pointer_back_unchanged(env):
+def test_a_keyed_host_that_times_out_gets_a_pointer_as_old_as_the_previous_one(env):
     _shipped_before(env, "mcp")
-    before = _pointer(env, "mcp")
+    before = _current_pointer(env, "mcp")
     env.watcher.silent.add("mcp")
     outputs = EnvironmentOutputs.model_validate(env.outputs)
     with pytest.raises(Failure):
         ship_mod.ship_hosts(
             env.plane, env.root, load_config(env.root), "prod", outputs, COMMIT, frozenset({"mcp"})
         )
-    assert _pointer(env, "mcp") == before
+    after = _current_pointer(env, "mcp")
+    assert after == {**before, "requested_at": after["requested_at"], "force": False}
+    assert _moment(after) - _moment(before) == timedelta(microseconds=1)
+
+
+def _moment(pointer):
+    return datetime.fromisoformat(pointer["requested_at"])
+
+
+def test_a_keyed_host_gets_the_replaced_bundle_back_when_its_commit_is_shipped_again(env):
+    _shipped_before(env, "mcp", COMMIT)
+    before = _current_pointer(env, "mcp")
+    env.watcher.silent.add("mcp")
+    outputs = EnvironmentOutputs.model_validate(env.outputs)
+    with pytest.raises(Failure):
+        ship_mod.ship_hosts(
+            env.plane, env.root, load_config(env.root), "prod", outputs, COMMIT, frozenset({"mcp"})
+        )
+    # Still older than the key, so a server without a release skips it; `force` makes one that
+    # took the new bundle ship the earlier one under the same commit.
+    after = _current_pointer(env, "mcp")
+    assert after == {**before, "requested_at": after["requested_at"], "force": True}
+    assert _moment(after) - _moment(before) == timedelta(microseconds=1)
+    assert env.storage.body(env.bucket, f"bundles/mcp/{COMMIT}.tar.gz") == b"previous bundle"
 
 
 def test_retrying_a_first_ship_whose_poll_failed_forces_it(env):

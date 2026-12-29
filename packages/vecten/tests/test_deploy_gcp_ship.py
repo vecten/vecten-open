@@ -259,6 +259,39 @@ def test_the_same_commit_shipped_again_rolls_back_to_its_earlier_bundle(env, fai
     assert pulled == [(False, True), (True, True)]
 
 
+def test_an_agent_back_on_an_unhealthy_release_is_sent_the_healthy_one(env):
+    env.ship(OLD)
+    env.failing.add(MCP_URL)
+    with pytest.raises(Failure, match=f"back on {OLD}"):
+        env.ship()
+    env.failing.clear()
+    healthy = env.bucket.objects[f"bundles/mcp/{OLD}.tar.gz"]
+    # Shipped again, the good commit fails to start and the agent restores the unhealthy one.
+    pointed = []
+
+    def restores(_bucket, key, body):
+        if key == "bundles/mcp/pointer.json":
+            pointed.append(json.loads(body)["commit"])
+            if len(pointed) > 1:
+                env.watcher.results.clear()
+
+    env.bucket.on_put.insert(0, restores)
+    line = f"vecten agent: compose up failed; rolled back to {COMMIT}"
+    env.watcher.results[("mcp", OLD)] = (False, line, COMMIT)
+    with pytest.raises(Failure) as caught:
+        env.ship(OLD)
+    assert caught.value.message.endswith(f"; host mcp is back on {OLD}")
+    assert env.bucket.pointer("mcp")["commit"] == OLD and env.watcher.running["mcp"] == OLD
+    assert env.bucket.objects[f"bundles/mcp/{OLD}.tar.gz"] == healthy
+
+
+def test_a_rejected_first_ship_trusts_no_release_the_host_reports(env):
+    env.watcher.results[("mcp", COMMIT)] = (False, f"vecten agent: x; rolled back to {OLD}", OLD)
+    with pytest.raises(Failure):
+        env.ship()
+    assert env.bucket.pointer("mcp") is None
+
+
 def test_a_commit_whose_bundle_is_gone_has_nothing_to_roll_back_to(env):
     _shipped_before(env, "mcp", COMMIT)
     del env.bucket.objects[f"bundles/mcp/{COMMIT}.tar.gz"]
