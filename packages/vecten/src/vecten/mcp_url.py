@@ -12,10 +12,8 @@ from pathlib import Path
 
 from vecten.deploy.tfvars import env_tfvars_path, no_tfvars, read_tfvars
 from vecten_shared.config import VectenConfig
+from vecten_shared.local_front_door import LOCAL_MCP_URL
 from vecten_shared.output import ExitCode, Failure
-
-# `vecten up` serves the laptop's MCP here.
-LOCAL_MCP_URL = "https://mcp.localhost:8443"
 
 
 def environment_domain(project_root: Path, config: VectenConfig, env: str) -> str:

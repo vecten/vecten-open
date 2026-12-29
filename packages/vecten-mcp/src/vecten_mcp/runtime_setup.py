@@ -21,6 +21,7 @@ from vecten_mcp.warehouse.pool import PrincipalPools
 from vecten_mcp.warehouse.postgres import PostgresAdapter
 from vecten_mcp.warehouse.snowflake import SnowflakeAdapter
 from vecten_shared.config import WarehouseKind, not_on_bigquery, source_layer_areas
+from vecten_shared.local_front_door import LOCAL_MCP_URL
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import SecretNotSet, get_provider, shipped_account, snowflake_names
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE
@@ -288,7 +289,7 @@ def configured_runtime(root, config, extensions):
         )
     )
     issuer = os.environ.get("VECTEN_MCP_PUBLIC_URL") or (
-        "https://mcp.localhost:8443" if env == "local" else f"https://mcp.{config.deploy.domain}"
+        LOCAL_MCP_URL if env == "local" else f"https://mcp.{config.deploy.domain}"
     )
     keys = SigningKeys(secrets, issuer)
     selected = backend_name(config.mcp, env)
