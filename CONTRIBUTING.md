@@ -161,6 +161,11 @@ Name the issue a pull request fixes with a closing keyword at the start of a lin
 (`Fixes #123.`); the issue closes when the pull request merges into the release branch, not
 when the release reaches `main`. A keyword in inline code, a code block or a quote closes nothing.
 
+Issues carry labels from [`.github/labels.yml`](.github/labels.yml): `bug` or `enhancement` from
+the issue form, one `area:` per package, image or Terraform root, and a `priority:` and `status:`
+during triage. A maintainer applies changes to that file with `make labels APPLY=1`, which
+creates or updates labels and never deletes one.
+
 ## Releasing
 
 For maintainers. Versions follow [Semantic Versioning](https://semver.org/), the four
