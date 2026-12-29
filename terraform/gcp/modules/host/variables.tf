@@ -48,6 +48,20 @@ variable "certbot_image" {
   type        = string
 }
 
+variable "watch_config" {
+  description = "What the watcher reads on every run, and the guard before any release exists on the VM: cloud, host, components, bucket, region, project, secret prefix and runtime account."
+  type = object({
+    cloud           = string
+    host            = string
+    components      = list(string)
+    bucket          = string
+    region          = string
+    project_id      = string
+    secret_prefix   = string
+    runtime_account = string
+  })
+}
+
 variable "labels" {
   description = "Labels on the VM, its disk and its address."
   type        = map(string)

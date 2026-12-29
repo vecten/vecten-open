@@ -54,6 +54,14 @@ The metadata server gives the host account's token to anything that can reach it
 
 A root-owned service then gives containers the runtime account's token in the metadata server's own protocol. [Listening on one bridge's address does not keep other bridges out](spikes/G8.md), so a firewall rule does. The rules do not see a container on the host's network, so none may use it.
 
+The rule goes in before the VM's first container, not with its first release: the certificate renewal runs a container on a host nothing was shipped to. So user data carries the agent and installs its guard, which reads the cloud from the watcher's settings until a release exists. At a reboot the guard runs before Docker, and Docker stays down if it fails. The setup SQL runs on a bridge, not on the host's network as on the other clouds.
+
+On 28 December 2026 a throwaway VM ran the module's user data, with two containers that kept asking for a token across a reboot. The guard was done 6.6 seconds before Docker was up, neither container got a token, and names always resolved. A container on the host's network did get one.
+
+The agent works as the runtime account wherever the host account holds no right: it reads the component's secrets and writes the ship status with a token it mints. The host account reads the bundles and the `setup` scope and writes the generated credentials.
+
+Which components a host runs can change after its first boot, and its runtime account's rights change with them. User data runs once, so Terraform also keeps the watcher's settings in a metadata entry, `vecten-watch`, which the watcher reads on every run. A run that cannot read it stops before the pointer and the timer repeats it, because a ship on outdated settings would report to a folder CI does not watch.
+
 The VM agent stays on the standard library of Python 3.9. Its copy in `terraform/gcp` is byte-identical, as Scaleway's is.
 
 ## Postgres

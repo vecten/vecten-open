@@ -137,6 +137,39 @@ run "the_boot_disk_outlives_the_vm_and_grows_alone" {
   }
 }
 
+run "user_data_installs_the_agent_the_guard_and_the_watcher" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for m in values(module.host) : strcontains(m.settings.metadata["user-data"], base64gzip(file("${path.module}/modules/host/agent/apply.py")))])
+    error_message = "user data carries the agent, so the guard and the watcher run before any bundle"
+  }
+
+  assert {
+    condition = alltrue([for m in values(module.host) : alltrue([
+      length(split("apply.py install-guard", m.settings.metadata["user-data"])) == 2,
+      !strcontains(split("apply.py install-guard", m.settings.metadata["user-data"])[0], "docker run"),
+      strcontains(split("apply.py install-guard", m.settings.metadata["user-data"])[1], "systemctl enable --now vecten-watch.timer"),
+    ])])
+    error_message = "the guard is installed before anything that starts a container"
+  }
+
+  assert {
+    condition = alltrue([for h, m in module.host : alltrue([
+      m.settings.watch_config.cloud == "gcp",
+      m.settings.watch_config.host == h,
+      m.settings.watch_config.components == output.hosts[h].components,
+      m.settings.watch_config.bucket == output.bucket,
+      m.settings.watch_config.secret_prefix == output.secret_prefix,
+      m.settings.watch_config.project_id == var.gcp_project,
+      m.settings.watch_config.runtime_account == var.host_accounts[h].runtime,
+      strcontains(m.settings.metadata["user-data"], jsonencode(m.settings.watch_config)),
+      m.settings.metadata["vecten-watch"] == jsonencode(m.settings.watch_config),
+    ])])
+    error_message = "the watcher knows its host, bucket, secrets and runtime account from user data, and later changes from vecten-watch"
+  }
+}
+
 run "a_volume_below_30_is_refused" {
   command = plan
 

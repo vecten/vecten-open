@@ -27,7 +27,7 @@ import yaml
 
 from vecten import git_extensions
 from vecten.deploy.feedback import feedback_manifest
-from vecten.deploy.names import name_prefix
+from vecten.deploy.names import account_email, gcp_host_accounts, name_prefix
 from vecten.deploy.outputs import outputs_text
 from vecten.deploy.postgres_tls import RDS_ROOTS, external_ca
 from vecten.deploy.sizing import tier
@@ -286,8 +286,8 @@ def _host_tier(host: str, cloud: str, tfvars: dict[str, Any]) -> dict[str, Any]:
 
 
 def _project_id(config: VectenConfig, env: str, cloud: str) -> str:
-    """The Scaleway resources project the VM's Secret Manager calls name; empty on AWS."""
-    if cloud != "scaleway":
+    """The project the VM's Secret Manager calls name; empty where a call needs none."""
+    if cloud not in ("scaleway", "gcp"):
         return ""
     facts = config.environments.get(env)
     project_id = facts.cloud_ids.get("project") if facts else None
@@ -312,6 +312,7 @@ def host_document(
     if config.deploy is None:
         raise Failure(ExitCode.REFUSED, "no deploy answers; run `vecten init --deploy` first")
     cloud = config.deploy.cloud
+    project_id = _project_id(config, env, cloud)
     sizing = _host_tier(host, cloud, tfvars)
     components = list(outputs.hosts[host].components)
     service_secrets, service_network = host_services(
@@ -325,7 +326,7 @@ def host_document(
         "env": env,
         "project": config.project.name,
         "region": outputs.region,
-        "project_id": _project_id(config, env, cloud),
+        "project_id": project_id,
         "bucket": outputs.bucket,
         "commit": commit,
         "setup_host": outputs.setup_host == host,
@@ -347,6 +348,8 @@ def host_document(
         "service_secrets": service_secrets,
         "service_network": service_network,
     }
+    if cloud == "gcp":
+        doc["runtime_account"] = account_email(project_id, gcp_host_accounts(host)[1])
     if "platform" in components and (
         accounts := effective_resources(config, record or {}).api_accounts
     ):
@@ -384,14 +387,19 @@ def _write_postgres_authorities(
         if key not in {"state", "warehouse"}:
             raise Failure(ExitCode.CONFIG, f"unknown managed PostgreSQL instance {key!r}")
         target = directory / f"{key}.pem"
-        if config.deploy.cloud == "scaleway":
-            if not authorities or not authorities.get(key):
-                raise Failure(ExitCode.PREREQUISITE, f"missing Scaleway CA for instance {key}")
-            target.write_bytes(authorities[key])
-        elif config.deploy.cloud == "aws":
-            shutil.copyfile(RDS_ROOTS, target)
-        else:
-            shutil.copyfile(certifi.where(), target)
+        match config.deploy.cloud:
+            case "scaleway" | "gcp" as cloud:
+                # Neither signs its databases with a public authority.
+                if not authorities or not authorities.get(key):
+                    label = {"scaleway": "Scaleway", "gcp": "Cloud SQL"}[cloud]
+                    raise Failure(ExitCode.PREREQUISITE, f"missing {label} CA for instance {key}")
+                target.write_bytes(authorities[key])
+            case "aws":
+                shutil.copyfile(RDS_ROOTS, target)
+            case "azure":
+                shutil.copyfile(certifi.where(), target)
+            case unreachable:
+                assert_never(unreachable)
     match config.warehouse.kind:
         case "postgres":
             if config.warehouse.existing:

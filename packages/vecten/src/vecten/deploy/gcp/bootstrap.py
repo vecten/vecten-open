@@ -31,7 +31,7 @@ from vecten.deploy.gcp.policies import (
     service_account,
     update,
 )
-from vecten.deploy.names import gcp_bucket_name, gcp_host_accounts
+from vecten.deploy.names import account_email, gcp_bucket_name, gcp_host_accounts
 from vecten_shared import google_clients
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import scope_for
@@ -165,10 +165,6 @@ def hosts_of(components: Iterable[str], profile: str) -> dict[str, list[str]]:
 
 def setup_host(hosts: Mapping[str, list[str]]) -> str:
     return next(h for h in ("main", "mcp", "platform") if h in hosts)
-
-
-def account_email(project: str, account_id: str) -> str:
-    return f"{account_id}@{project}.iam.gserviceaccount.com"
 
 
 class Place(NamedTuple):

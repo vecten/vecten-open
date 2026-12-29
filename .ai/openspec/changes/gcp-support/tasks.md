@@ -44,8 +44,8 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 
 ## 5. VM agent
 
-- [ ] `GcpBackend`, the metadata rule for every bridge with DNS open, and a third byte-identical copy of the agent; the rule in `AGENTS.md` names it.
-- [ ] Test on a VM that the rules are in place before the first container after a reboot.
+- [x] `GcpBackend`, the metadata rule for every bridge with DNS open, and a third byte-identical copy of the agent; the rule in `AGENTS.md` names it.
+- [x] Test on a VM that the rules are in place before the first container after a reboot.
 
 ## 6. Ship
 
@@ -55,6 +55,7 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 ## 7. Runtime identity
 
 - [ ] The token service, its port rule and `GCE_METADATA_HOST` in the stack.
+- [ ] The Google Cloud log settings in the stack, and an entry for each database's name in the hosts file of every container that connects to one.
 - [ ] Tests: no answer without the header; the host account's token is never returned; only the Airflow and MCP bridges reach the port; a client that outlives its first token gets a second.
 
 ## 8. Scaffold, commands and documentation

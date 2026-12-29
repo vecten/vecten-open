@@ -51,6 +51,7 @@ LEDGER = {
         ("terraform/gcp/main.tf", "cloud:gcp"),
         ("packages/vecten/src/vecten/deploy/gcp/ship.py", "cloud:gcp"),
         ("terraform/gcp/postgres.tf", "cloud:gcp"),
+        ("terraform/gcp/modules/host/agent/apply.py", "cloud:gcp"),
         ("packages/vecten/src/vecten/deploy/vm/apply.py", "shared"),
         ("packages/vecten-mcp/src/vecten_mcp/warehouse/snowflake.py", "warehouse:snowflake"),
         (

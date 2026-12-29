@@ -26,6 +26,7 @@ output "settings" {
     disk_gb             = google_compute_disk.boot.size
     disk_type           = google_compute_disk.boot.type
     keeps_disk          = !google_compute_instance.this.boot_disk[0].auto_delete
+    watch_config        = var.watch_config
     metadata            = google_compute_instance.this.metadata
     network_interfaces  = length(google_compute_instance.this.network_interface)
     secure_boot         = google_compute_instance.this.shielded_instance_config[0].enable_secure_boot
