@@ -39,7 +39,8 @@ class FakeGoogle:
         self.objects = {}
         self.stale_reads = 0
         self.expiry_format = "%Y-%m-%dT%H:%M:%SZ"
-        self.watch = None
+        self.watch = settings()
+        self.watch_status = 200
 
     def create(self, name, scope, *versions, host=False):
         stored = f"{PREFIX}-{scope}-{name}"
@@ -60,7 +61,7 @@ class FakeGoogle:
             return 200, json.dumps(doc).encode()
         if url == WATCH:
             assert method == "GET" and headers == {"Metadata-Flavor": "Google"}
-            return (404, b"") if self.watch is None else (200, json.dumps(self.watch).encode())
+            return self.watch_status, json.dumps(self.watch).encode()
         who = headers["Authorization"][len("Bearer ") :].split("-")[0]
         if url.startswith(MINT):
             assert who == "host" and url == f"{MINT}{RUNTIME}:generateAccessToken"
@@ -476,10 +477,26 @@ def test_the_watcher_follows_a_component_that_moved_to_another_host(agent, fake,
     assert "is missing" in watch()
     assert f"mcp/ship-status/{COMMIT}.json" in fake.objects
     assert agent.load_watch_config(agent.WATCH_CONFIG) == settings()
-    # Without an answer the settings last read serve.
-    fake.watch = None
-    assert "was handled" in watch()
-    assert agent.load_watch_config(agent.WATCH_CONFIG) == settings()
+
+
+@pytest.mark.parametrize("status", [503, 404])
+def test_a_pointer_waits_until_the_current_settings_can_be_read(agent, fake, tmp_path, status):
+    write_config(agent)
+    fake.components = ("platform", "mcp")
+    fake.watch = settings(components=["platform", "mcp"])
+    fake.watch_status = status
+    pointer = {"commit": COMMIT, "requested_at": "2026-12-28T12:00:00Z"}
+    fake.objects["bundles/mcp/pointer.json"] = json.dumps(pointer).encode()
+
+    def watch():
+        return agent.watch(tmp_path / "releases", FakeRun(), http=fake, sleep=lambda s: None)
+
+    with pytest.raises(agent.AgentError, match=f"vecten-watch metadata entry .* HTTP {status}"):
+        watch()
+    assert set(fake.objects) == {"bundles/mcp/pointer.json"}
+    fake.watch_status = 200
+    assert "is missing" in watch()
+    assert f"platform/ship-status/{COMMIT}.json" in fake.objects
 
 
 def test_unusable_watch_settings_fail_the_run_and_keep_the_file(agent, fake, tmp_path):

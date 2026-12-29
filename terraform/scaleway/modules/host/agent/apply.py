@@ -2342,17 +2342,17 @@ def _parse_watch_config(text: str, path: str) -> dict:
 
 
 def _current_watch_config(config: dict, send: Http) -> dict:
-    """The settings Terraform last applied, kept on disk for a run the metadata server fails.
+    """The settings Terraform last applied, or a failed run that the timer repeats.
 
-    User data writes the file at first boot only, while a later apply can move a component to
-    another host and take this host's rights on that component's folder and secrets.
+    User data writes the file at first boot only, and a later apply can change this host's
+    components. A ship on outdated settings reports where CI does not look and marks the
+    pointer handled, so the file never stands in for an answer.
     """
-    try:
-        status, raw = send("GET", GOOGLE_METADATA_WATCH, {"Metadata-Flavor": "Google"})
-    except AgentError:
-        return config
+    status, raw = _retried(
+        lambda: send("GET", GOOGLE_METADATA_WATCH, {"Metadata-Flavor": "Google"})
+    )
     if status != 200:
-        return config
+        raise AgentError(f"the vecten-watch metadata entry answered HTTP {status}")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
