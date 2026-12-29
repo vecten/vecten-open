@@ -164,8 +164,9 @@ run "user_data_installs_the_agent_the_guard_and_the_watcher" {
       m.settings.watch_config.project_id == var.gcp_project,
       m.settings.watch_config.runtime_account == var.host_accounts[h].runtime,
       strcontains(m.settings.metadata["user-data"], jsonencode(m.settings.watch_config)),
+      m.settings.metadata["vecten-watch"] == jsonencode(m.settings.watch_config),
     ])])
-    error_message = "the watcher knows its host, bucket, secrets and runtime account from user data"
+    error_message = "the watcher knows its host, bucket, secrets and runtime account from user data, and later changes from vecten-watch"
   }
 }
 

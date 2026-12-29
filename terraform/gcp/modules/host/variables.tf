@@ -49,7 +49,7 @@ variable "certbot_image" {
 }
 
 variable "watch_config" {
-  description = "What the watcher needs before any release exists on the VM: cloud, host, components, bucket, region, project, secret prefix and runtime account."
+  description = "What the watcher reads on every run, and the guard before any release exists on the VM: cloud, host, components, bucket, region, project, secret prefix and runtime account."
   type = object({
     cloud           = string
     host            = string

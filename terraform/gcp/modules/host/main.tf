@@ -70,10 +70,11 @@ resource "google_compute_instance" "this" {
   }
 
   # Metadata lands in state and is readable on the VM, so it holds no credential. cloud-init
-  # reads user-data at first boot only. The other three keep project-wide SSH keys and the
-  # serial console from opening a login.
+  # reads user-data at first boot only, so the watcher reads vecten-watch on every run. The
+  # other three keep project-wide SSH keys and the serial console from opening a login.
   metadata = {
     user-data              = local.user_data
+    vecten-watch           = jsonencode(var.watch_config)
     enable-oslogin         = "TRUE"
     block-project-ssh-keys = "TRUE"
     serial-port-enable     = "FALSE"

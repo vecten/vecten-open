@@ -14,7 +14,7 @@ module "host" {
   certbot_image          = local.certbot_image
   labels                 = merge(local.labels, { "vecten_host" = each.key })
 
-  # The watcher's settings before the first release; host.json repeats them for the agent.
+  # The watcher's settings; each release carries its own copy for its agent.
   watch_config = {
     cloud           = "gcp"
     host            = each.key

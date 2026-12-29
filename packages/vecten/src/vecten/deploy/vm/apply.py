@@ -180,6 +180,8 @@ AZURE_UNSET = "vecten/unset"
 GOOGLE_METADATA_TOKEN = (
     "http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token"
 )
+# Terraform keeps the watcher's settings in this metadata entry current.
+GOOGLE_METADATA_WATCH = "http://169.254.169.254/computeMetadata/v1/instance/attributes/vecten-watch"
 GOOGLE_CREDENTIALS_API = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts"
 GOOGLE_SECRETS_API = "https://secretmanager.googleapis.com/v1"
 GOOGLE_STORAGE = "https://storage.googleapis.com"
@@ -996,6 +998,21 @@ def _google_error(raw: bytes) -> str:
     return f" {status}" if isinstance(status, str) and _PLAIN_TYPE.fullmatch(status) else ""
 
 
+_GOOGLE_TIMESTAMP = re.compile(
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d{1,9})?(Z|[+-]\d\d:\d\d)", re.ASCII
+)
+
+
+def _google_timestamp(text: str) -> float:
+    """The whole second of a protobuf Timestamp, which may carry up to nine fractional digits
+    and an offset. Python 3.9's fromisoformat takes neither a Z nor every such fraction."""
+    found = _GOOGLE_TIMESTAMP.fullmatch(text)
+    if found is None:
+        raise ValueError("no timestamp")
+    offset = "+00:00" if found[2] == "Z" else found[2]
+    return datetime.datetime.fromisoformat(found[1] + offset).timestamp()
+
+
 class GcpBackend(Backend):
     """Secret Manager and Cloud Storage over REST, as one of the host's two service accounts.
 
@@ -1060,9 +1077,7 @@ class GcpBackend(Backend):
         body = {"scope": [GOOGLE_SCOPE], "lifetime": f"{GOOGLE_TOKEN_LIFETIME_SECONDS}s"}
 
         def read(doc: dict) -> tuple[str, float]:
-            # fromisoformat accepts a trailing Z only from 3.11, and the agent runs on 3.9.
-            expires = datetime.datetime.strptime(doc["expireTime"], "%Y-%m-%dT%H:%M:%SZ")
-            return doc["accessToken"], expires.replace(tzinfo=_UTC).timestamp()
+            return doc["accessToken"], _google_timestamp(doc["expireTime"])
 
         return self._token(
             "runtime",
@@ -2303,8 +2318,16 @@ def boot(
 
 def load_watch_config(path: Path) -> dict:
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
+        raise AgentError(f"cannot read {path}: {type(exc).__name__}") from None
+    return _parse_watch_config(text, str(path))
+
+
+def _parse_watch_config(text: str, path: str) -> dict:
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
         raise AgentError(f"cannot read {path}: {type(exc).__name__}") from None
     if not isinstance(doc, dict):
         raise AgentError(f"{path} is not a JSON object")
@@ -2316,6 +2339,28 @@ def load_watch_config(path: Path) -> dict:
     if not isinstance(doc["components"], list) or not doc["components"]:
         raise AgentError(f"{path} names no components")
     return doc
+
+
+def _current_watch_config(config: dict, send: Http) -> dict:
+    """The settings Terraform last applied, kept on disk for a run the metadata server fails.
+
+    User data writes the file at first boot only, while a later apply can move a component to
+    another host and take this host's rights on that component's folder and secrets.
+    """
+    try:
+        status, raw = send("GET", GOOGLE_METADATA_WATCH, {"Metadata-Flavor": "Google"})
+    except AgentError:
+        return config
+    if status != 200:
+        return config
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise AgentError("the vecten-watch metadata entry is not text") from None
+    latest = _parse_watch_config(text, "the vecten-watch metadata entry")
+    if latest != config:
+        _replace_file(WATCH_CONFIG, text.encode("utf-8"), 0o644)
+    return latest
 
 
 def _read_text(path: Path) -> str | None:
@@ -2587,6 +2632,8 @@ def watch(
             return "another watch run holds the lock"
         with step("watch config"):
             config = load_watch_config(WATCH_CONFIG)
+            if config["cloud"] == "gcp":
+                config = _current_watch_config(config, send)
         if config["cloud"] == "scaleway":
             with step("key"):
                 key = ensure_key(send, config, STATE_DIR)

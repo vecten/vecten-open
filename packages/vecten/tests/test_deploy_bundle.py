@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from vecten.deploy.aws.ship import component_url
-from vecten.deploy.bundle import build_host_bundle, host_document
+from vecten.deploy.bundle import _write_postgres_authorities, build_host_bundle, host_document
 from vecten.deploy.vm import apply as agent
 from vecten_shared.config import load_config, save_config
 from vecten_shared.output import ExitCode, Failure
@@ -536,6 +536,20 @@ def test_host_json_carries_the_google_cloud_contract(project):
     assert host["runtime_account"] == "vecten-mcp-run@example-project.iam.gserviceaccount.com"
     assert host["plugin_dir"] == "/usr/local/lib/docker/cli-plugins"
     agent.GcpBackend(host)
+
+
+def test_a_google_cloud_bundle_carries_the_cloud_sql_authorities(project, tmp_path):
+    config = load_config(project)
+    assert config.deploy is not None
+    config.deploy.cloud = "gcp"
+    outputs = EnvironmentOutputs.model_validate(scaleway_outputs())
+    authorities = {key: f"{key} CA".encode() for key in outputs.postgres}
+    assert authorities
+    _write_postgres_authorities(project, tmp_path / "ca", config, outputs, authorities)
+    written = {path.stem: path.read_bytes() for path in (tmp_path / "ca").iterdir()}
+    assert written == authorities
+    with pytest.raises(Failure, match="missing Cloud SQL CA for instance"):
+        _write_postgres_authorities(project, tmp_path / "none", config, outputs, None)
 
 
 def test_bundle_carries_feedback_manifest_and_mcp_mount(project, tmp_path):

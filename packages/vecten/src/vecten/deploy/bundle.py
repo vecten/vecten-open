@@ -387,14 +387,19 @@ def _write_postgres_authorities(
         if key not in {"state", "warehouse"}:
             raise Failure(ExitCode.CONFIG, f"unknown managed PostgreSQL instance {key!r}")
         target = directory / f"{key}.pem"
-        if config.deploy.cloud == "scaleway":
-            if not authorities or not authorities.get(key):
-                raise Failure(ExitCode.PREREQUISITE, f"missing Scaleway CA for instance {key}")
-            target.write_bytes(authorities[key])
-        elif config.deploy.cloud == "aws":
-            shutil.copyfile(RDS_ROOTS, target)
-        else:
-            shutil.copyfile(certifi.where(), target)
+        match config.deploy.cloud:
+            case "scaleway" | "gcp" as cloud:
+                # Neither signs its databases with a public authority.
+                if not authorities or not authorities.get(key):
+                    label = {"scaleway": "Scaleway", "gcp": "Cloud SQL"}[cloud]
+                    raise Failure(ExitCode.PREREQUISITE, f"missing {label} CA for instance {key}")
+                target.write_bytes(authorities[key])
+            case "aws":
+                shutil.copyfile(RDS_ROOTS, target)
+            case "azure":
+                shutil.copyfile(certifi.where(), target)
+            case unreachable:
+                assert_never(unreachable)
     match config.warehouse.kind:
         case "postgres":
             if config.warehouse.existing:

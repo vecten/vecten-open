@@ -60,6 +60,8 @@ On 28 December 2026 a throwaway VM ran the module's user data, with two containe
 
 The agent works as the runtime account wherever the host account holds no right: it reads the component's secrets and writes the ship status with a token it mints. The host account reads the bundles and the `setup` scope and writes the generated credentials.
 
+Which components a host runs can change after its first boot, and its runtime account's rights change with them. User data runs once, so Terraform also keeps the watcher's settings in a metadata entry, `vecten-watch`, which the watcher reads on every run. The file user data wrote serves when the metadata server does not answer.
+
 The VM agent stays on the standard library of Python 3.9. Its copy in `terraform/gcp` is byte-identical, as Scaleway's is.
 
 ## Postgres

@@ -13,6 +13,7 @@ PREFIX = "vecten-acme-prod"
 BUCKET = "gs://vecten-acme-prod-artifacts-0a1b2c3d"
 RUNTIME = "vecten-mcp-run@example-project.iam.gserviceaccount.com"
 METADATA = "http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token"
+WATCH = "http://169.254.169.254/computeMetadata/v1/instance/attributes/vecten-watch"
 MINT = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
 SECRETS = f"https://secretmanager.googleapis.com/v1/projects/{PROJECT}/secrets/"
 OBJECTS = "https://storage.googleapis.com/storage/v1/b/vecten-acme-prod-artifacts-0a1b2c3d/o/"
@@ -37,6 +38,8 @@ class FakeGoogle:
         self.host_names = set()
         self.objects = {}
         self.stale_reads = 0
+        self.expiry_format = "%Y-%m-%dT%H:%M:%SZ"
+        self.watch = None
 
     def create(self, name, scope, *versions, host=False):
         stored = f"{PREFIX}-{scope}-{name}"
@@ -55,6 +58,9 @@ class FakeGoogle:
             self.issued["host"] += 1
             doc = {"access_token": f"host-{self.issued['host']}", "expires_in": 3599}
             return 200, json.dumps(doc).encode()
+        if url == WATCH:
+            assert method == "GET" and headers == {"Metadata-Flavor": "Google"}
+            return (404, b"") if self.watch is None else (200, json.dumps(self.watch).encode())
         who = headers["Authorization"][len("Bearer ") :].split("-")[0]
         if url.startswith(MINT):
             assert who == "host" and url == f"{MINT}{RUNTIME}:generateAccessToken"
@@ -63,7 +69,7 @@ class FakeGoogle:
             stamp = datetime.datetime.fromtimestamp(self.now + 3600, datetime.UTC)
             doc = {
                 "accessToken": f"runtime-{self.issued['runtime']}",
-                "expireTime": stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "expireTime": stamp.strftime(self.expiry_format),
             }
             return 200, json.dumps(doc).encode()
         if url.startswith(SECRETS):
@@ -223,6 +229,22 @@ def test_tokens_are_kept_until_shortly_before_they_expire(agent, fake):
     fake.now += 3600 - 200
     store.read_secret("MCP_SIGNING_KEY")
     assert fake.issued == {"host": 2, "runtime": 2}
+
+
+@pytest.mark.parametrize("ending", [".123Z", ".123456Z", ".123456789Z", ".5Z", "+00:00"])
+def test_every_documented_expiry_precision_is_read(agent, fake, ending):
+    fake.expiry_format = f"%Y-%m-%dT%H:%M:%S{ending}"
+    fake.create("MCP_SIGNING_KEY", "mcp", "v")
+    store = backend(agent, fake)
+    assert store.read_secret("MCP_SIGNING_KEY") == "v"
+    assert store._tokens["runtime"][1] == fake.now + 3600
+
+
+@pytest.mark.parametrize("ending", ["", ".Z", ".1234567890Z", "Zx"])
+def test_an_unreadable_expiry_gives_no_token(agent, fake, ending):
+    fake.expiry_format = f"%Y-%m-%dT%H:%M:%S{ending}"
+    with pytest.raises(agent.AgentError, match="no token for the runtime account"):
+        backend(agent, fake).read_secret("MCP_SIGNING_KEY")
 
 
 def test_a_refused_token_names_the_account_and_no_detail(agent, fake):
@@ -439,6 +461,33 @@ def test_the_watcher_ships_the_pointed_release_once_and_reports_it(agent, fake, 
     assert status["ok"] and status["running"] == COMMIT
     assert status["requested_at"] == pointer["requested_at"]
     assert "was handled" in watch() and run.ships == 1
+
+
+def test_the_watcher_follows_a_component_that_moved_to_another_host(agent, fake, tmp_path):
+    write_config(agent, components=["platform", "mcp"])
+    fake.watch = settings()
+    releases = tmp_path / "releases"
+    pointer = {"commit": COMMIT, "requested_at": "2026-12-28T12:00:00Z"}
+    fake.objects["bundles/mcp/pointer.json"] = json.dumps(pointer).encode()
+
+    def watch():
+        return agent.watch(releases, FakeRun(), http=fake, sleep=lambda s: None)
+
+    assert "is missing" in watch()
+    assert f"mcp/ship-status/{COMMIT}.json" in fake.objects
+    assert agent.load_watch_config(agent.WATCH_CONFIG) == settings()
+    # Without an answer the settings last read serve.
+    fake.watch = None
+    assert "was handled" in watch()
+    assert agent.load_watch_config(agent.WATCH_CONFIG) == settings()
+
+
+def test_unusable_watch_settings_fail_the_run_and_keep_the_file(agent, fake, tmp_path):
+    write_config(agent)
+    fake.watch = settings(components=[])
+    with pytest.raises(agent.AgentError, match="vecten-watch metadata entry names no components"):
+        agent.watch(tmp_path / "releases", FakeRun(), http=fake)
+    assert agent.load_watch_config(agent.WATCH_CONFIG) == settings()
 
 
 def test_the_agent_is_written_for_the_oldest_host_python():
