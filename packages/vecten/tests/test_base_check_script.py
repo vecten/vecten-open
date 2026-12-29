@@ -93,19 +93,40 @@ def test_the_upstream_remote_is_the_base_in_a_fork(base_check, tmp_path, remote,
     assert (verdict.base, verdict.behind) == ("upstream/release/0.3.0", 1)
 
 
-def test_two_open_release_branches_are_refused(base_check, tmp_path, remote, clone):
+def test_two_open_release_branches_leave_the_base_unsettled(base_check, tmp_path, remote, clone):
+    # A release cut has both open: the next branch exists before the current one merges.
     land_on_remote(tmp_path, remote, "release/0.4.0", "next.py")
-    with pytest.raises(base_check.BaseCheckError) as raised:
+    with pytest.raises(base_check.BaseUnsettled) as raised:
         base_check.check_base(clone, base=None)
     assert "release/0.3.0, release/0.4.0" in str(raised.value)
-    assert "BASE=" in str(raised.value)
 
 
-def test_an_unreachable_remote_fails_naming_it(base_check, tmp_path, clone):
-    git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
-    with pytest.raises(base_check.BaseCheckError) as raised:
+def test_no_open_release_branch_leaves_the_base_unsettled(base_check, remote, clone):
+    git(remote, "branch", "-m", "release/0.3.0", "main")
+    with pytest.raises(base_check.BaseUnsettled, match="found none"):
         base_check.check_base(clone, base=None)
-    assert "origin" in str(raised.value) and "BASE=" in str(raised.value)
+
+
+def test_an_unreachable_remote_leaves_the_base_unsettled_naming_it(base_check, tmp_path, clone):
+    git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    with pytest.raises(base_check.BaseUnsettled, match="could not reach remote origin"):
+        base_check.check_base(clone, base=None)
+
+
+def test_a_clone_without_a_known_remote_leaves_the_base_unsettled(base_check, clone):
+    git(clone, "remote", "rename", "origin", "elsewhere")
+    with pytest.raises(base_check.BaseUnsettled, match="no remote named upstream or origin"):
+        base_check.check_base(clone, base=None)
+
+
+def test_a_hotfix_branch_is_compared_with_main(base_check, tmp_path, remote, clone):
+    git(remote, "branch", "main", "release/0.3.0")
+    git(clone, "switch", "-q", "-c", "hotfix/leak")
+    land_on_remote(tmp_path, remote, "release/0.3.0", "merged.py")
+    verdict = base_check.check_base(clone, base=None)
+    assert (verdict.base, verdict.behind) == ("origin/main", 0)
+    land_on_remote(tmp_path, remote, "main", "released.py")
+    assert base_check.check_base(clone, base=None).behind == 1
 
 
 def test_a_given_base_is_compared_without_the_network(base_check, tmp_path, clone):
@@ -127,12 +148,27 @@ def test_the_command_exits_one_and_names_the_fix_when_behind(tmp_path, remote, c
     assert result.returncode == 1
     assert "1 commit behind origin/release/0.3.0" in result.stderr
     assert "git rebase origin/release/0.3.0" in result.stderr
+    assert "BASE=$(git merge-base HEAD origin/release/0.3.0)" in result.stderr
 
 
-def test_the_command_exits_two_when_the_base_cannot_be_settled(tmp_path, clone):
+def test_the_command_warns_and_exits_zero_when_the_base_is_unsettled(base_check, tmp_path, clone):
     git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
     result = subprocess.run(
         [sys.executable, str(SCRIPT)], cwd=clone, capture_output=True, text=True, check=False
     )
+    assert result.returncode == 0
+    assert result.stderr.startswith(f"{base_check.WARNING_PREFIX}base check skipped: ")
+    # preflight finds the warning by its line, so git's multi-line errors must fold into it.
+    assert len(result.stderr.splitlines()) == 1
+
+
+def test_the_command_exits_two_when_the_given_base_does_not_exist(clone):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--base", "no-such-commit"],
+        cwd=clone,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert result.returncode == 2
-    assert result.stderr.startswith("base check: ")
+    assert result.stderr.startswith("base check: ") and "no-such-commit" in result.stderr

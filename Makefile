@@ -35,7 +35,7 @@ setup: ## One-time setup: packages, the pre-commit hook, a tool check (BROWSERS=
 sync: ## Install every package and the dev group from the lock
 	uv sync --locked --all-packages
 
-base: ## Fail when the branch lacks commits of its base: BASE=<commit>, or the remote's open release branch
+base: ## Fail when the branch lacks commits of its base: BASE=<commit>, or the remote's open release branch (main for a hotfix); warns when it can't tell
 	uv run --no-project python scripts/base_check.py $(if $(BASE),--base '$(BASE)')
 
 lint: ## Ruff lint and format check of the working tree
