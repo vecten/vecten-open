@@ -45,6 +45,13 @@ are out of sync.
 `make setup` installs the packages, enables the pre-commit hook and reports which tools each
 test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
 
+The dev container in `.devcontainer/` has the pinned Python and Terraform, and installs the
+packages when it is created. It keeps its virtual environment outside the checkout, so it never
+replaces yours, and it leaves Git hooks alone: run `make hooks` to enable the pre-commit hook. Open
+it from a full clone; in a Git worktree the packages install but Git does not work. Choose "vecten
+with Docker" for the Docker tests and image builds. That one runs privileged, so do not treat it
+as a sandbox for code you do not trust.
+
 `make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, ty, the comment
 lint on what your branch adds, the wheel and versions checks, and the unit suite. `make help`
 lists the other targets, one per command below.
