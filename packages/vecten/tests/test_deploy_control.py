@@ -25,12 +25,12 @@ def test_aws_returns_an_aws_provider_satisfying_the_protocol(tmp_path):
 
 def test_an_unknown_cloud_is_a_config_error_listing_the_supported_ones(tmp_path):
     with pytest.raises(Failure) as caught:
-        get_control_plane("gcp", tmp_path, "prod")
+        get_control_plane("oracle", tmp_path, "prod")
     assert caught.value.code == ExitCode.CONFIG
-    assert "'gcp'" in caught.value.message
+    assert "'oracle'" in caught.value.message
     assert "'aws'" in caught.value.message and "'scaleway'" in caught.value.message
-    assert "'azure'" in caught.value.message
-    assert SUPPORTED_CLOUDS == ("aws", "scaleway", "azure")
+    assert "'azure'" in caught.value.message and "'gcp'" in caught.value.message
+    assert SUPPORTED_CLOUDS == ("aws", "scaleway", "azure", "gcp")
 
 
 def test_scaleway_gets_a_scaleway_provider_satisfying_the_protocol(tmp_path):
@@ -59,7 +59,8 @@ def test_run_imports_no_aws_name_at_module_level():
 
 
 def test_require_deploy_cloud_accepts_both_clouds(tmp_path):
-    for cloud in SUPPORTED_CLOUDS:
+    # `init` does not offer Google Cloud, so no project can be rendered for it.
+    for cloud in [c for c in SUPPORTED_CLOUDS if c != "gcp"]:
         root = render_aws(tmp_path / cloud, cloud=cloud)
         assert run.require_deploy_cloud(load_config(root)).cloud == cloud
 

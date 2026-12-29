@@ -5,7 +5,7 @@ import os
 import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, assert_never
 
 from sqlalchemy import URL
 
@@ -20,9 +20,9 @@ from vecten_mcp.state import StateStore
 from vecten_mcp.warehouse.pool import PrincipalPools
 from vecten_mcp.warehouse.postgres import PostgresAdapter
 from vecten_mcp.warehouse.snowflake import SnowflakeAdapter
-from vecten_shared.config import source_layer_areas
+from vecten_shared.config import WarehouseKind, not_on_bigquery, source_layer_areas
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import get_provider, shipped_account, snowflake_names
+from vecten_shared.provider import SecretNotSet, get_provider, shipped_account, snowflake_names
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE
 from vecten_shared.records import write_text_atomic
 
@@ -107,8 +107,10 @@ class LocalMcpSecrets:
         if name in RUNTIME_WRITABLE and (self.directory / name).is_file():
             return (self.directory / name).read_text()
         value = os.environ.get(name)
+        if value is None:
+            raise SecretNotSet(f"required secret {name} is not set")
         if not value:
-            raise Failure(ExitCode.PREREQUISITE, f"required secret {name} is not set")
+            raise Failure(ExitCode.PREREQUISITE, f"required secret {name} is empty")
         return value
 
     def put_secret(self, name, value):
@@ -222,24 +224,39 @@ def snowflake_adapter(config, env, secrets, keys, connect=None):
 def model_database(config, adapter):
     """(the database `osi/` sources name, the environment's database) on Snowflake, where a
     shared account gives each environment its own; None on Postgres."""
-    if config.warehouse.kind != "snowflake":
-        return None
-    from vecten_shared.osi.generate import dataset_database
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "snowflake":
+            from vecten_shared.osi.generate import dataset_database
 
-    return dataset_database(config), adapter.names.database
+            return dataset_database(config), adapter.names.database
+        case "postgres":
+            return None
+        case "bigquery":
+            raise not_on_bigquery("the MCP's semantic model")
+        case unreachable:
+            assert_never(unreachable)
 
 
 def build_watch(config):
     """What tells the MCP a dbt build replaced relations, or None where it need not know.
 
     Postgres has no equivalent of Snowflake's COPY GRANTS, so a rebuilt relation drops its
-    per-relation grants until the next reconciliation.
+    per-relation grants until the next reconciliation. BigQuery keeps access on the dataset
+    and a table's own access through a rebuild.
     """
-    if config.warehouse.kind != "postgres" or not config.has("platform"):
-        return None
-    from vecten_shared.osi.revision import read_build_finished
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "postgres":
+            if not config.has("platform"):
+                return None
+            from vecten_shared.osi.revision import read_build_finished
 
-    return lambda: read_build_finished(os.environ)
+            return lambda: read_build_finished(os.environ)
+        case "snowflake" | "bigquery":
+            return None
+        case unreachable:
+            assert_never(unreachable)
 
 
 def built_reader(config, environ):
@@ -292,36 +309,42 @@ def configured_runtime(root, config, extensions):
         backend = extensions.identity_backend(selected)(
             config=config, state=state, provider=secrets
         )
-    if config.warehouse.kind == "postgres":
-        spec = provider.connection(env, "warehouse")
-        host = config.warehouse.host if config.warehouse.existing else spec.host
-        port = config.warehouse.port if config.warehouse.existing else spec.port
-        database = config.warehouse.database if config.warehouse.existing else spec.database
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "postgres":
+            spec = provider.connection(env, "warehouse")
+            host = config.warehouse.host if config.warehouse.existing else spec.host
+            port = config.warehouse.port if config.warehouse.existing else spec.port
+            database = config.warehouse.database if config.warehouse.existing else spec.database
 
-        def connect_password(role, password):
-            return psycopg.connect(
-                host=host,
-                port=port or 5432,
-                dbname=database,
-                user=role,
-                password=password,
-                autocommit=True,
-                connect_timeout=10,
-                **postgres_options(spec, cloud),
+            def connect_password(role, password):
+                return psycopg.connect(
+                    host=host,
+                    port=port or 5432,
+                    dbname=database,
+                    user=role,
+                    password=password,
+                    autocommit=True,
+                    connect_timeout=10,
+                    **postgres_options(spec, cloud),
+                )
+
+            def connect(role, name):
+                from vecten_shared.credentials import password_candidates
+
+                candidates = password_candidates(secrets.get_secret(name))
+                return connect_role(role, candidates, connect_password)
+
+            adapter = PostgresAdapter(
+                lambda: connect("provisioner", "MCP_PROVISIONER_PASSWORD"),
+                lambda: connect("impersonator", "MCP_IMPERSONATOR_PASSWORD"),
             )
-
-        def connect(role, name):
-            from vecten_shared.credentials import password_candidates
-
-            candidates = password_candidates(secrets.get_secret(name))
-            return connect_role(role, candidates, connect_password)
-
-        adapter = PostgresAdapter(
-            lambda: connect("provisioner", "MCP_PROVISIONER_PASSWORD"),
-            lambda: connect("impersonator", "MCP_IMPERSONATOR_PASSWORD"),
-        )
-    else:
-        adapter = snowflake_adapter(config, env, secrets, keys)
+        case "snowflake":
+            adapter = snowflake_adapter(config, env, secrets, keys)
+        case "bigquery":
+            raise not_on_bigquery("the MCP")
+        case unreachable:
+            assert_never(unreachable)
     pools = PrincipalPools(adapter, max_connections=int(os.environ.get("VECTEN_MCP_POOL_CAP", "2")))
     access = AccessService(
         state,
@@ -356,13 +379,18 @@ def configured_runtime(root, config, extensions):
     runtime.audit = AuditService(state, start=False, sink=extensions.emit_audit)
     from vecten_mcp.queries import QueryService
 
-    runtime.queries = QueryService(state, pools, kind=config.warehouse.kind)
-    if config.warehouse.kind == "postgres":
-        from vecten_mcp.rotation import PasswordRotation
+    runtime.queries = QueryService(state, pools, kind=kind)
+    match kind:
+        case "postgres":
+            from vecten_mcp.rotation import PasswordRotation
 
-        runtime.password_rotation = PasswordRotation(
-            state, secrets, lambda password: connect_password("impersonator", password)
-        )
+            runtime.password_rotation = PasswordRotation(
+                state, secrets, lambda password: connect_password("impersonator", password)
+            )
+        case "snowflake" | "bigquery":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     from vecten_mcp.apps import AppScopes, read_bound_apps
 
     # Built with no bound apps too, so a principal marked for an app that a ship unbound

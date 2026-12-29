@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+# Sets what dlt reads at its first import: no telemetry, and the JSON parser.
+import vecten_platform.sync  # noqa: F401
 from vecten.cli.injection import load_runner
 from vecten_shared.output import ExitCode, Failure
 

@@ -6,19 +6,15 @@ import pytest
 
 from vecten_shared.config import VectenConfig, save_config, stack_project_name
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import ConnectionSpec, Provider, get_provider
+from vecten_shared.provider import ConnectionSpec, Provider, SecretNotSet, get_provider
 from vecten_shared.provider.local import LOCAL_PG_PORT_ENV, LocalProvider
 
 
-def test_get_provider_lists_the_three_names(tmp_path):
+def test_get_provider_names_every_known_provider(tmp_path):
     with pytest.raises(Failure) as exc:
-        get_provider("gcp", tmp_path)
+        get_provider("nosuch", tmp_path)
     assert exc.value.code == ExitCode.USAGE
-    assert (
-        "aws" in exc.value.message
-        and "scaleway" in exc.value.message
-        and "local" in exc.value.message
-    )
+    assert "aws, scaleway, azure, gcp, local" in exc.value.message
     assert isinstance(get_provider("local", tmp_path), LocalProvider)
 
 
@@ -151,11 +147,12 @@ def test_empty_secret_is_reported_as_empty(tmp_path):
         LocalProvider(tmp_path, inside_compose=False).get_secret("E")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert exc.value.message == "secret E is empty in .env; run `vecten secret set E`"
+    assert not isinstance(exc.value, SecretNotSet)
 
 
 def test_missing_secret_message(tmp_path):
     (tmp_path / ".env").write_text("E=1\n")
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         LocalProvider(tmp_path, inside_compose=False).get_secret("M")
     assert exc.value.message == "secret M is not set; run `vecten secret set M`"
 

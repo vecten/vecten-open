@@ -50,9 +50,10 @@ resource "terraform_data" "admin_instance" {
 }
 
 locals {
-  # The names the VMs write. Each gets a placeholder secret here, because a role assignment on
-  # one secret needs that secret to exist; the same rule as the other clouds' modules decides
-  # which exist. The VM agent reads the placeholder's content type as "not yet generated".
+  # The names the VMs and vecten ship write. Each gets a placeholder secret here, because a role
+  # assignment on one secret needs that secret to exist; the same rule as the other clouds'
+  # modules decides which exist. A reader takes the placeholder's content type as "not yet
+  # generated".
   generated_secrets = concat(
     local.has_platform ? ["platform/AIRFLOW_DB_PASSWORD"] : [],
     local.managed_warehouse ? ["platform/LOADER_PASSWORD"] : [],

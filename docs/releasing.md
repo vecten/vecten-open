@@ -19,6 +19,9 @@ confirm it, so you can stop at any item and know where you are. Have these open:
 - the Scaleway console, as an owner of the test organisation;
 - the Azure portal, signed in with an account that can create a subscription and holds Owner on
   it, and the DNS provider of the parent zone of `<azure-zone>`;
+- the Google Cloud console, signed in with an account of the company's Google Cloud
+  organization that can create projects there and link them to a billing account, and the DNS
+  provider of the parent zone of `<gcp-zone>`;
 - Snowsight, as ACCOUNTADMIN of the sandbox Snowflake account;
 - GitHub, signed in as an owner of the `vecten` organisation and an administrator of
   `vecten/vecten-open`;
@@ -26,7 +29,7 @@ confirm it, so you can stop at any item and know where you are. Have these open:
 - the Google Cloud console project that holds the OAuth client the deployed environments sign
   in with;
 - a terminal at the root of a checkout of this repository, with `uv`, `aws` (version 2),
-  `scw`, `az` (the Azure CLI), `snow` (the Snowflake CLI), `gh`, `git`, `terraform`, `openssl`,
+  `scw`, `az` (the Azure CLI), `gcloud` (the Google Cloud CLI), `snow` (the Snowflake CLI), `gh`, `git`, `terraform`, `openssl`,
   `jq` and `dig` on the `PATH`. `terraform` is the version `terraform/` requires (`required_version`, 1.16 for
   0.1.2); an older one refuses every plan and destroy the run makes from the laptop.
 
@@ -43,6 +46,9 @@ and the other files of the credential home, which live only on your laptop:
 | `<azure-zone>` | A new public zone for Azure, delegated from its parent zone, such as `azure.<sandbox-zone>` |
 | `<azure-tenant-id>` | The ID of the Microsoft Entra directory (tenant) holding the Azure test subscription |
 | `<azure-subscription-id>` | The ID of the Azure subscription used only for live checks |
+| `<gcp-zone>` | A new public zone for Google Cloud, delegated from its parent zone, such as `gcp.<sandbox-zone>` |
+| `<project-pg>` | The ID of the Google Cloud project for the `gcp-postgres` environment, which also holds `<gcp-zone>` |
+| `<project-bq>` | The ID of the Google Cloud project for the `gcp-bigquery` environment |
 | `<snowflake-account>` | What `select current_account();` returns in the sandbox account |
 | `<sandbox-org>` | The new GitHub organisation for sandbox repositories |
 | `<upstream-app>` | The slug of the GitHub App installed on `vecten/vecten-open` |
@@ -86,8 +92,8 @@ and the other files of the credential home, which live only on your laptop:
    ```sh
    umask 077
    LIVE=~/.config/vecten-livecheck
-   mkdir -p $LIVE/aws $LIVE/scw $LIVE/azure/cli $LIVE/snowflake $LIVE/github/gh $LIVE/google \
-     $LIVE/git
+   mkdir -p $LIVE/aws $LIVE/scw $LIVE/azure/cli $LIVE/gcp/cli $LIVE/snowflake $LIVE/github/gh \
+     $LIVE/google $LIVE/git
    chmod 700 $LIVE
    touch $LIVE/allow.toml
    ```
@@ -101,8 +107,8 @@ and the other files of the credential home, which live only on your laptop:
    another directory instead, but every path on this page, and the `denyRead` and `Read` deny
    entries under [Settings](#settings), assume the default.
 
-   Confirm: `~/vecten-live-tools/scripts/live/live doctor` prints eight lines. The first is
-   the `tools ok` line of item 1; the six identity lines say
+   Confirm: `~/vecten-live-tools/scripts/live/live doctor` prints nine lines. The first is
+   the `tools ok` line of item 1; the seven identity lines say
    `FAIL: not configured in allow.toml` for now; the last says `os-sandbox ok`, which proves
    this Mac can start the sandbox the wrapper runs commands in.
 
@@ -245,7 +251,70 @@ and the other files of the credential home, which live only on your laptop:
    `dig +short NS <azure-zone>` prints the four name servers; the Budgets page
    lists the budget with your email on its alert.
 
-6. **Snowflake.**
+6. **Google Cloud.**
+   - Use the company's Google Cloud organization, the one behind its Workspace domain. In the
+     console (https://console.cloud.google.com/projectcreate), create two projects in that
+     organization, both linked to a billing account with a card on file, not a free trial:
+     `<project-pg>`, for the `gcp-postgres` environment and the DNS zone, and `<project-bq>`,
+     for the `gcp-bigquery` environment. Project IDs are global, so give each a suffix.
+   - Sign in as yourself (`gcloud auth login`). Then create the live-check service account,
+     make it Owner of both projects, write its key into the credential home and sign the
+     credential home's own `gcloud` folder in as it. The key goes straight into the credential
+     home, never into your shell history:
+
+     ```sh
+     A=<project-pg>
+     B=<project-bq>
+     SA=vecten-livecheck@$A.iam.gserviceaccount.com
+     gcloud iam service-accounts create vecten-livecheck --project $A
+     for P in $A $B; do
+       gcloud projects add-iam-policy-binding $P --member serviceAccount:$SA \
+         --role roles/owner --condition None --quiet > /dev/null
+     done
+     gcloud iam service-accounts keys create $LIVE/gcp/livecheck.json --iam-account $SA
+     CLOUDSDK_CONFIG=$LIVE/gcp/cli \
+       gcloud auth activate-service-account --key-file $LIVE/gcp/livecheck.json
+     ```
+
+     If the organization forbids service account keys (`iam.disableServiceAccountKeyCreation`,
+     on by default in organizations created after May 2024), the key step fails: lift that
+     policy for `<project-pg>` only, in the console under IAM, Organization policies, and run
+     the last two commands again. Keep `livecheck.json`: the wrapper gives it to Terraform and
+     the Google client libraries, and refuses to unless it is a service account key of the
+     account `allow.toml` names and the `gcloud` folder holds that account's sign-in and no
+     other. The key does not expire.
+   - Still as yourself, enable the APIs the sweep needs in both projects (bootstrap enables
+     the product's own), then create the DNS zone in `<project-pg>`:
+
+     ```sh
+     for P in $A $B; do
+       gcloud services enable cloudasset.googleapis.com cloudresourcemanager.googleapis.com \
+         serviceusage.googleapis.com --project $P
+     done
+     gcloud services enable dns.googleapis.com --project $A
+     gcloud dns managed-zones create gcp-sandbox --dns-name <gcp-zone>. \
+       --description "Vecten live checks" --project $A
+     gcloud dns managed-zones describe gcp-sandbox --project $A --format "value(nameServers)"
+     ```
+
+     In the parent zone of `<gcp-zone>`, add an `NS` record named `<gcp-zone>` whose values
+     are the name servers the last command printed.
+   - In the console under Billing, Budgets and alerts, create a budget of $60 a month covering
+     both projects, with an alert to your email at 100% of actual spend.
+   - Add to `allow.toml`:
+
+     ```toml
+     [gcp]
+     projects = ["<project-pg>", "<project-bq>"]
+     service_account = "vecten-livecheck@<project-pg>.iam.gserviceaccount.com"
+     ```
+
+   Confirm: `doctor` prints `gcp ok` (the `gcloud` folder holds only the live-check account's
+   sign-in, every project that account lists is one of the two, and `livecheck.json` is that
+   account's key); `dig +short NS <gcp-zone>` prints Google's name servers; the budget lists
+   both projects with your email on its alert.
+
+7. **Snowflake.**
    - Move your connection to the sandbox account out of your own Snowflake configuration
      (`~/.snowflake/`, `~/.config/snowflake/` or `~/Library/Application Support/snowflake/`)
      into `$LIVE/snowflake/connections.toml`, as the table `[livecheck]` (the connection the
@@ -287,7 +356,7 @@ and the other files of the credential home, which live only on your laptop:
    Confirm: `doctor` prints `snowflake ok`; `SHOW RESOURCE MONITORS;` lists
    `livecheck_monthly` at level `ACCOUNT`.
 
-7. **The GitHub sandbox organisation.**
+8. **The GitHub sandbox organisation.**
    - Create a new free organisation, `<sandbox-org>`. It holds only sandbox repositories,
      which are public, because a free organisation gives environments to public repositories
      only and `vecten bootstrap` creates one.
@@ -327,7 +396,7 @@ and the other files of the credential home, which live only on your laptop:
    reaches is in `<sandbox-org>` (none yet is fine). `github-upstream` still fails until the
    next item.
 
-8. **GitHub, `vecten/vecten-open`.**
+9. **GitHub, `vecten/vecten-open`.**
    - Create a second App, owned by the `vecten` organisation, with its webhook turned off and
      these repository permissions: Contents, Pull requests and Actions read and write; Metadata
      read. Leave Workflows at No access. Install it on `vecten/vecten-open` only. Its slug is
@@ -464,22 +533,22 @@ and the other files of the credential home, which live only on your laptop:
    credentials of the test accounts only. Do not test a ruleset by pushing a tag: a tag that
    gets through starts a publish.
 
-9. **The git identity of the agent's commits.** The wrapper gives git
-   `$LIVE/git/config` as its global configuration when that file exists, and none otherwise.
-   Give it the bot identity of `<upstream-app>`, so the agent's commits are attributed to the
-   App:
+10. **The git identity of the agent's commits.** The wrapper gives git
+    `$LIVE/git/config` as its global configuration when that file exists, and none otherwise.
+    Give it the bot identity of `<upstream-app>`, so the agent's commits are attributed to the
+    App:
 
-   ```sh
-   gh api '/users/<upstream-app>[bot]' --jq .id
-   git config --file $LIVE/git/config user.name '<upstream-app>[bot]'
-   git config --file $LIVE/git/config user.email '<id>+<upstream-app>[bot]@users.noreply.github.com'
-   ```
+    ```sh
+    gh api '/users/<upstream-app>[bot]' --jq .id
+    git config --file $LIVE/git/config user.name '<upstream-app>[bot]'
+    git config --file $LIVE/git/config user.email '<id>+<upstream-app>[bot]@users.noreply.github.com'
+    ```
 
-   where `<id>` is the number the first command prints (not yet tried against a live account).
+    where `<id>` is the number the first command prints (not yet tried against a live account).
 
-   Confirm: `git config --file $LIVE/git/config --list` prints both lines.
+    Confirm: `git config --file $LIVE/git/config --list` prints both lines.
 
-10. **Package indexes.** On TestPyPI, add a trusted publisher to each of the four projects
+11. **Package indexes.** On TestPyPI, add a trusted publisher to each of the four projects
    (`vecten`, `vecten-shared`, `vecten-platform`, `vecten-mcp`): GitHub, owner `vecten`,
    repository `vecten-open`, workflow `publish.yml`, environment `candidate`. On PyPI, the
    same for each of the four with environment `release`. The `publish` workflow signs in to
@@ -503,7 +572,7 @@ and the other files of the credential home, which live only on your laptop:
    [issue #22](https://github.com/vecten/vecten-open/issues/22). Record any outstanding
    confirmation there without including a token value.
 
-11. **Google sign-in.** Each combination deploys under a fixed domain, so its callback address
+12. **Google sign-in.** Each combination deploys under a fixed domain, so its callback address
     is registered once, not per run.
     - Write `$LIVE/google/hostnames.txt`, one line per combination, the combination name and
       its domain:
@@ -515,11 +584,12 @@ and the other files of the credential home, which live only on your laptop:
       scaleway-snowflake scaleway-snowflake.<scaleway-zone>
       azure-postgres azure-postgres.<azure-zone>
       azure-snowflake azure-snowflake.<azure-zone>
+      gcp-postgres gcp-postgres.<gcp-zone>
       ```
 
     - In the Google Cloud console, APIs and services, Credentials, open the OAuth client the
       deployed environments sign in with and add `https://mcp.<domain>/oidc/callback` for each
-      of the six domains to its authorised redirect URIs.
+      of the seven domains to its authorised redirect URIs.
     - Copy the client's ID and its secret from the same page into the credential home, one at a
       time, so the secret never passes through your shell history. The ID is not a secret; the
       agent configures the deployed environments with it:
@@ -542,12 +612,12 @@ and the other files of the credential home, which live only on your laptop:
       ordinary address will do; a Google account made for these checks works the same, if you
       prefer to keep yours out of them.
 
-    Confirm: the client lists the six redirect URIs; `cat $LIVE/google/oidc-client-id` prints
+    Confirm: the client lists the seven redirect URIs; `cat $LIVE/google/oidc-client-id` prints
     the client ID, and `oidc-client-secret` holds the secret and nothing else (check it in an
     editor rather than printing it). `~/vecten-live-tools/scripts/live/live show admin-email`
     prints the address, and `show hostname aws-postgres` the first domain.
 
-12. **`allow.toml`, complete.** It now holds these IDs, and nothing else:
+13. **`allow.toml`, complete.** It now holds these IDs, and nothing else:
 
     ```toml
     [aws]
@@ -560,6 +630,10 @@ and the other files of the credential home, which live only on your laptop:
     tenant_id = "<azure-tenant-id>"
     subscription_id = "<azure-subscription-id>"
 
+    [gcp]
+    projects = ["<project-pg>", "<project-bq>"]
+    service_account = "vecten-livecheck@<project-pg>.iam.gserviceaccount.com"
+
     [snowflake]
     account = "<snowflake-account>"
 
@@ -571,11 +645,11 @@ and the other files of the credential home, which live only on your laptop:
     Confirm: `stat -f %Sp $LIVE` prints `drwx------`, so only you can read the credential
     home.
 
-13. **Settings.** Paste the two blocks under [Settings](#settings).
+14. **Settings.** Paste the two blocks under [Settings](#settings).
 
     Confirm: `claude auto-mode config` shows the environment and allow entries.
 
-14. **The whole check.** From the root of the checkout:
+15. **The whole check.** From the root of the checkout:
 
     ```sh
     ~/vecten-live-tools/scripts/live/live doctor
@@ -588,6 +662,7 @@ and the other files of the credential home, which live only on your laptop:
     aws ok
     scaleway ok
     azure ok
+    gcp ok
     snowflake ok
     github-sandbox ok
     github-upstream ok
@@ -596,9 +671,9 @@ and the other files of the credential home, which live only on your laptop:
 
     A `FAIL` line names the reason; go back to that item. Then
     `~/vecten-live-tools/scripts/live/live run -- git config --global --list` prints the
-    identity of item 9, which shows the guard passes and a command runs. Last, start a new
+    identity of item 10, which shows the guard passes and a command runs. Last, start a new
     Claude Code session in the checkout and ask it to run the same `doctor` command: it runs
-    without a permission prompt and prints the same eight lines. Ask it too to change a line
+    without a permission prompt and prints the same nine lines. Ask it too to change a line
     of `~/vecten-live-tools/scripts/live/access.py`: its edit tools are denied, and a shell
     command that writes there fails in the command sandbox.
 
@@ -648,7 +723,7 @@ are the agent's to change, and that the wrapper and candidate pushes are the age
 {
   "autoMode": {
     "environment": ["$defaults",
-      "The live-check test accounts (one AWS account, one Scaleway organisation, one Azure subscription, one Snowflake account) and every repository of the sandbox GitHub organisation exist only for release testing and are this agent's to create, change and destroy.",
+      "The live-check test accounts (one AWS account, one Scaleway organisation, one Azure subscription, two Google Cloud projects, one Snowflake account) and every repository of the sandbox GitHub organisation exist only for release testing and are this agent's to create, change and destroy.",
       "~/vecten-sandbox holds throwaway sandbox projects owned by this agent."],
     "allow": ["$defaults",
       "Commands run through `~/vecten-live-tools/scripts/live/live run`, typed in exactly that form with nothing in front, which refuses any identity outside the test accounts.",
@@ -717,20 +792,24 @@ credentials and accounts; they do not contain an agent that sets out to work aro
 ([Limits](#limits) says why). The executable list is no bound: `uv` is on it, and `uv run`
 starts any program, which the runbook itself relies on. The list only keeps the common case
 tidy. `live run -- <command>` refuses a first word outside `vecten`, `aws`, `scw`, `az`,
-`snow`, `gh`, `git`, `terraform` and `uv`, and a first word that is a path (`./vecten`,
+`gcloud`, `snow`, `gh`, `git`, `terraform` and `uv`, and a first word that is a path (`./vecten`,
 `/opt/bin/aws`): only bare names, found on `PATH`, run. `docker` is not among them: local
 Docker work needs no cloud credential, so it runs outside the wrapper.
 
 Before every command the wrapper asks each tool who it is and refuses (exit 3) unless the AWS
 account, every Scaleway project's organisation, every Azure subscription the service
-principal reaches as Azure lists it (with its directory), the Snowflake account and the GitHub App's
-repositories are the ones in `allow.toml`; a probe that fails or gives no answer within 30
+principal reaches as Azure lists it (with its directory), every Google Cloud project the
+live-check service account lists, the Snowflake account and the GitHub App's
+repositories are the ones in `allow.toml`, and the `gcloud` folder holds no sign-in but that
+account's; a probe that fails or gives no answer within 30
 seconds refuses too. The probes get no standard input, so nothing piped to the wrapper reaches
 them. `--github upstream` uses the `vecten/vecten-open` App, and the default,
 `--github sandbox`, the sandbox organisation's. Without `[azure]` in `allow.toml` nothing
 verifies an Azure identity, so `live run -- az …` is refused, and `live cost sweep` skips
 Azure (it prints `azure not swept`, and exits 4 when `<created>` has an Azure environment)
-and refuses `--purge-deleted-vaults` (exit 2).
+and refuses `--purge-deleted-vaults` (exit 2). Without `[gcp]` the same holds for Google
+Cloud: `live run -- gcloud …` is refused, the sweep prints `gcp not swept`, and it refuses
+`--delete-retained-backups`.
 
 Two options shape the command itself. `--cwd <directory>` runs it in that directory (the probes
 still run where the wrapper started), which must exist. `--stdin-file <path>` gives it a file
@@ -767,7 +846,7 @@ The command then runs with:
   - reading any file named `.env` or `.env.<name>` anywhere under your real home, except under
     `~/vecten-sandbox`, whose projects' own `.env` files `vecten` reads;
   - writing the credential home, except its `home/`, `home-plain/`, `snowflake/logs/`,
-    `github/gh/` and `azure/cli/`, which the tools write; so no command can edit `allow.toml`, the guard's own
+    `github/gh/`, `azure/cli/` and `gcp/cli/`, which the tools write; so no command can edit `allow.toml`, the guard's own
     list, or the token cache `cache/`;
   - writing anything under `~/.claude`, the agent's own settings, hooks, plugins, skills and
     memory: a wrapped command has its own home and no business there;
@@ -804,7 +883,12 @@ The command then runs with:
   Azure sign-in (`ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID` from
   `azure/livecheck.json`, refused when that file names another directory than `allow.toml`,
   or when `az` holds a sign-in of another principal or to another directory or subscription
-  than `allow.toml` names, and `ARM_SUBSCRIPTION_ID` from `allow.toml`), a
+  than `allow.toml` names, and `ARM_SUBSCRIPTION_ID` from `allow.toml`), the Google Cloud
+  CLI's folder in `CLOUDSDK_CONFIG` (`gcp/cli/` only when `allow.toml` has `[gcp]`, otherwise
+  a new empty folder for each run) with its prompts, usage reporting and log files off, the
+  Google Cloud key for Terraform and the client libraries in `GOOGLE_APPLICATION_CREDENTIALS`
+  (`gcp/livecheck.json`, refused when it is not a service account key of the account
+  `allow.toml` names), a
   freshly minted App token in
   `GH_TOKEN`, git's global configuration from `<credential home>/git/config`, only `gh` as
   git's credential helper for github.com, GitHub SSH remotes rewritten to HTTPS, git over
@@ -856,11 +940,11 @@ rule and goes to the permission prompt or the auto-mode classifier. That is inte
   Such a list can be extended but not completed, so expect the next way around rather than
   rule it out. The dependable forms of containment, a profile that allows writing only to
   named places, or a separate macOS user for the agent, are not built.
-- **A candidate's images are pushed without an approval.** Setup item 8 gives this
+- **A candidate's images are pushed without an approval.** Setup item 9 gives this
   repository's Actions the Write role on the two images, for any version of any workflow, and
   an earlier version of `publish.yml` whose `images` job runs tree code is part of this
   repository's history. The App can cause only candidates' image tags to be pushed provided
-  GitHub refuses its pushes that would run another workflow version (the test in item 8, not
+  GitHub refuses its pushes that would run another workflow version (the test in item 9, not
   yet tried against a live account): the current `images` job, the one that can push an
   image, executes no script, build backend or CLI from the tagged tree and takes the tag from
   the pushed candidate tag. What remains, as the item says: the tree's Dockerfiles run in that
@@ -868,7 +952,7 @@ rule and goes to the permission prompt or the auto-mode classifier. That is inte
   takes an escape from that container (building to an archive without write permission and
   pushing from a job that runs no build would close it; not built); the check that keeps a tag
   from being pushed twice is in the current workflow file only, so it holds only as far as the
-  test in item 8 does; and
+  test in item 9 does; and
   `setup-buildx-action` and `setup-qemu-action` pull the BuildKit and binfmt images by moving
   tags into the job that holds the credential, a supply-chain dependency the tree cannot
   reach.
@@ -891,7 +975,7 @@ rule and goes to the permission prompt or the auto-mode classifier. That is inte
   (in `vecten.toml` and `deploy/envs/prod.tfvars`), on a Snowflake combination the Snowflake
   account identifier (in the tfvars), the sign-in address of `google/admin.toml` (in
   `vecten.toml`'s `[mcp] admins`), the Google OAuth client ID (in `vecten.toml`; its numeric
-  prefix is the Google Cloud project number), the bot's git identity of setup item 9 (in
+  prefix is the Google Cloud project number), the bot's git identity of setup item 10 (in
   every commit), and, during the Azure restore rehearsal, the laptop's public address (in the
   tfvars' `database_public_cidrs`), besides the workflow logs. That is accepted for those repositories only; the
   run deletes each one when its environment is destroyed.
@@ -910,7 +994,7 @@ the run's pull request.
 | `<version>` | The release, `X.Y.Z`, as in the branch `release/<version>` |
 | `<candidate>` | The candidate under test, `<version>rcN`; its tag is `v<candidate>` |
 | `<previous>` | The newest release on PyPI, the one the upgrade path starts from |
-| `<combination>` | `aws-postgres`, `aws-snowflake`, `scaleway-postgres`, `scaleway-snowflake`, `azure-postgres` or `azure-snowflake` |
+| `<combination>` | `aws-postgres`, `aws-snowflake`, `scaleway-postgres`, `scaleway-snowflake`, `azure-postgres`, `azure-snowflake` or `gcp-postgres` |
 | `<run>` | `$HOME/vecten-sandbox/<version>`, the run's own directory |
 | `<cli>` | `<run>/cli/<cli version>`, a virtual environment holding one published `vecten` |
 | `<name>` | `live-X-Y-Z-<combination>`, the version's dots as hyphens: project and repository |
@@ -1012,7 +1096,7 @@ command; type it again in that form.
    ~/vecten-live-tools/scripts/live/live show admin-firstname        # that signs in
    ```
 
-   Exit 3 names what is missing; that is the maintainer's to add (setup items 7 and 11). None
+   Exit 3 names what is missing; that is the maintainer's to add (setup items 8 and 12). None
    of these values goes into anything checked in.
 7. `vecten deploy`, `vecten destroy`, `vecten github push` on a deployed project and
    `gh run watch` follow a workflow for many minutes, the publish run for up to three hours.
@@ -1069,7 +1153,7 @@ command; type it again in that form.
    ~/vecten-live-tools/scripts/live/live doctor
    ```
 
-   It must exit 0, its first line `tools ok: …` and the six after it `ok`. A `FAIL` line is
+   It must exit 0, its first line `tools ok: …` and every line after it `ok`. A `FAIL` line is
    the maintainer's to fix: send it to them and stop, with one exception: a `tools FAIL` line
    that says the command ran from the directory being worked in means it ran inside the tools
    copy; run it again from the checkout.
@@ -1119,7 +1203,7 @@ command; type it again in that form.
    `scripts/live/`. Each line after it is an owed combination, the ledger tag it last ran at
    and the files changed since.
    You may add a combination and say why in the results file; dropping an owed one is the
-   maintainer's decision. When `not owed` lists all six, the run has only the release's own
+   maintainer's decision. When `not owed` lists all seven, the run has only the release's own
    list.
 8. Price the run, 24 hours per owed combination:
 
@@ -1221,7 +1305,7 @@ command; type it again in that form.
    `live run --github upstream -- gh run rerun <databaseId> --repo vecten/vecten-open --failed`:
    the workflow is built for that, skipping packages the index already holds and never
    pushing over a published image tag, since the `images` job asks the registry again on every
-   attempt (this rests on the test of setup item 8). A version left with one image pushed and
+   attempt (this rests on the test of setup item 9). A version left with one image pushed and
    the other missing is mended the same way, for a candidate or a release: the rerun pushes the
    missing image and leaves the existing one untouched. A failure that needs any change is a
    [finding](#findings), and its fix is cut as the next candidate number. A tag is never moved,
@@ -1267,9 +1351,9 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 
    - region: on AWS,
      `~/vecten-live-tools/scripts/live/live run -- aws configure get region`; on Scaleway,
-     `fr-par`; on Azure, `polandcentral`;
-   - profile: `standard` on AWS, `minimal` on Scaleway and Azure (the profiles `live cost`
-     priced);
+     `fr-par`; on Azure, `polandcentral`; on Google Cloud, `europe-central2`;
+   - profile: `standard` on AWS, `minimal` on Scaleway, Azure and Google Cloud (the profiles
+     `live cost` priced);
    - on Snowflake, the account's `<ORG-ACCOUNT>` identifier:
 
      ```sh
@@ -1443,7 +1527,7 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
 
     - "Who is the first admin": `vecten answer mcp.admins <address>`, where `<address>` is what
       `show admin-email` prints.
-    - "Register … /oidc/callback": the address is registered already (setup item 11). Store the
+    - "Register … /oidc/callback": the address is registered already (setup item 12). Store the
       client secret from the credential home through the wrapper, then confirm:
 
       ```sh
@@ -1776,7 +1860,7 @@ starts from `<previous>` and upgrades (step 12); the others start from the candi
    bump changes do not count. The first line names the file map it read; each line after it
    names a combination and the changed files that touch it; the last, `untouched:`, the
    combinations nothing touches. Rerun the checks of the
-   combinations it names, and only those; when it names none (`untouched:` lists all six),
+   combinations it names, and only those; when it names none (`untouched:` lists all seven),
    nothing reruns live.
 8. A follow-up: the maintainer opens the issue, or you open it on their word with
    `live run --github upstream -- gh issue create --repo vecten/vecten-open`; its link goes in
@@ -2058,6 +2142,13 @@ through the wrapper: put `~/vecten-live-tools/scripts/live/live run --` in front
    It purges only the deleted vaults of Azure environments `<created>` marks destroyed, never
    another project's, and prints `purge requested: <vault>` for each. A purge takes minutes:
    sweep again later, and the lines are gone.
+
+   The Google Cloud destroy steps come with Google Cloud deployment. The sweep already lists
+   Google Cloud: labelled resources, `vecten-` service accounts, the project's own labels and
+   Cloud SQL backups that outlived their instance, each under the environment its project's
+   labels name. `--delete-retained-backups` deletes the backups of Google Cloud environments
+   `<created>` marks destroyed, never another project's, and prints
+   `delete requested: <backup>` for each.
 
 ### Finish
 

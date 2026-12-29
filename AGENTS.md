@@ -28,8 +28,8 @@ jobs before a push.
   packages/vecten-shared/src/vecten_shared/versions.toml; `vecten dev bump-version`
   changes them.
 - packages/vecten/src/vecten/deploy/vm/apply.py runs on the VM's system Python 3.9 with
-  the standard library only; terraform/scaleway/modules/host/agent/apply.py is its
-  byte-identical copy.
+  the standard library only; terraform/scaleway/modules/host/agent/apply.py and
+  terraform/gcp/modules/host/agent/apply.py are its byte-identical copies.
 - Requirements live in .ai/openspec/specs/ (one folder per capability); a behaviour
   change starts there. The pull request that ticks a change's last task archives it, as
   CONTRIBUTING.md describes. The glossary is docs/GLOSSARY.md.

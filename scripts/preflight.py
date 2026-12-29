@@ -9,7 +9,8 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -196,14 +197,16 @@ class MakeTargetRunner:
         with log.open("w") as out:
             # Its own session, so a timeout or Ctrl-C stops uv, pytest and the xdist workers
             # under make too, not only make.
-            process = subprocess.Popen(
-                [self._make, "--no-print-directory", step.target],
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            process: subprocess.Popen[bytes] | None = None
             try:
+                with _signals_held():
+                    process = subprocess.Popen(
+                        [self._make, "--no-print-directory", step.target],
+                        stdin=subprocess.DEVNULL,
+                        stdout=out,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
                 while process.poll() is None:
                     elapsed = time.monotonic() - started
                     if elapsed > self._timeout_seconds:
@@ -216,9 +219,31 @@ class MakeTargetRunner:
                         tick(elapsed)
                     time.sleep(POLL_SECONDS)
             except BaseException:
-                _stop_tree(process)
+                if process is not None:
+                    _stop_tree(process)
                 raise
         return StepRun(process.returncode, time.monotonic() - started, read_tail(log))
+
+
+@contextmanager
+def _signals_held() -> Generator[None]:
+    """Deliver Ctrl-C and the stop signals on exit, once the caller can stop what it started."""
+    held: list[int] = []
+    # An ignored signal stays ignored: exec resets a handler to the default, not to ignore.
+    previous = {
+        signum: handler
+        for signum in (signal.SIGINT, *STOP_SIGNALS)
+        if (handler := signal.getsignal(signum)) is not signal.SIG_IGN
+    }
+    for signum in previous:
+        signal.signal(signum, lambda received, _frame: held.append(received))
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    for signum in held:
+        signal.raise_signal(signum)
 
 
 def _stop_tree(process: subprocess.Popen[bytes]) -> None:

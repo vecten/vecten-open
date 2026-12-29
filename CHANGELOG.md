@@ -5,14 +5,52 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ## [Unreleased]
 
+### Added
+
+- The platform and MCP runtimes can read secrets from Google Secret Manager and keep build
+  records in Cloud Storage, a first part of Google Cloud support; `init` does not offer it yet.
+- The configuration knows BigQuery as a warehouse: its project and location per environment, and
+  the Google credentials that reach it. It is a first part of BigQuery support, refused until the
+  rest is there.
+- `terraform/gcp` is the Terraform module for a Google Cloud environment.
+- The Google Cloud part of `vecten bootstrap`: the project's APIs, state bucket, GitHub sign-in,
+  service accounts and their roles.
+- The Google Cloud parts of `deploy`, `user add-admin` and `destroy`, which backs every database
+  up before it removes anything. `init` does not offer Google Cloud yet and `ship` refuses it.
+- The agent on the VMs knows Google Cloud: it reads secrets and releases with the VM's own
+  accounts, and keeps every container off the address that hands out the VM's credentials.
+
+### Changed
+
+- `GOOGLE_CREDENTIALS_JSON`, `MCP_GOOGLE_CREDENTIALS_JSON` and `DEPLOY_GOOGLE_CREDENTIALS` are now
+  reserved secret names, whatever the warehouse. Before upgrading a project that declares a secret
+  under one of them, rename it in the declaration and the code that reads it, and store its value
+  again with `vecten secret set`; otherwise its configuration no longer loads.
+- Syncs read and write JSON with `simplejson` instead of `orjson`, which has known security
+  advisories (one critical) and no fixed release. Loaded values stay the same. `orjson` still gets
+  installed with `dlt` but is not used; setting `DLT_USE_JSON=orjson` brings it back.
+
 ### Fixed
 
+- On Azure and Scaleway, DAG code could replace Airflow's encryption and sign-in keys, because the
+  platform VM was allowed to write them. `vecten ship` now generates them. In an existing
+  environment, the next `vecten deploy` takes that right from the VM on Azure, and on Scaleway
+  `vecten bootstrap --env <env>` does, run once. Existing keys stay as they are.
+- `vecten destroy` refuses, before it takes a snapshot, when the Terraform state holds a database
+  the stored outputs do not name, as after an apply that stopped partway. On every cloud it
+  deleted that database without a final snapshot.
+- `database_public_cidrs` refuses `/0` however it is written (`0.0.0.0/00` was accepted), and
+  refuses IPv6 ranges, on AWS, Azure and Scaleway.
+- Two MCP servers running at once no longer rotate the `impersonator` password together,
+  which could leave the stored password different from the database's.
 - Claude Code can sign in to the MCP: a client metadata document that registers an
   `http://localhost` redirect may now use the port it picks at sign-in, as one that registers
   `127.0.0.1` already could ([#288](https://github.com/vecten/vecten-open/issues/288)).
 - On the laptop stack, MCP clients reach the server at `https://mcp.localhost:8443/mcp`: NGINX
   now forwards the host with its port, which the server's host check requires, where every MCP
   request was refused with 421 after sign-in ([#290](https://github.com/vecten/vecten-open/issues/290)).
+- Airflow's sign-in page answers 503 when the OpenID Connect provider's metadata names another
+  issuer, under authlib 1.10 as before; it answered 500.
 
 ## [0.2.1] - 2026-12-09
 

@@ -197,8 +197,13 @@ variable "database_public_cidrs" {
   nullable    = false
 
   validation {
-    condition     = alltrue([for c in var.database_public_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
-    error_message = "database_public_cidrs holds IPv4 CIDRs narrower than /0."
+    # cidrhost also takes IPv6, which the rules built from this list do not, and a prefix
+    # written as /00.
+    condition = alltrue([
+      for c in var.database_public_cidrs :
+      can(regex("^[0-9.]+/[0-9]+$", c)) && can(cidrhost(c, 0)) && try(tonumber(split("/", c)[1]) > 0, false)
+    ])
+    error_message = "database_public_cidrs holds IPv4 CIDRs narrower than /0, such as 203.0.113.0/24."
   }
 }
 

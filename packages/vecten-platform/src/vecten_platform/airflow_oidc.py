@@ -13,6 +13,7 @@ from airflow.api_fastapi.auth.managers.simple.simple_auth_manager import SimpleA
 from airflow.api_fastapi.auth.managers.simple.user import SimpleAuthManagerUser
 from airflow.configuration import conf
 from authlib.common.errors import AuthlibBaseError
+from authlib.integrations.base_client import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from authlib.oidc.core import UserInfo
 from fastapi import FastAPI, HTTPException, Request
@@ -116,7 +117,8 @@ class OidcAuthManager(SimpleAuthManager):
                 ]
                 if not metadata["id_token_signing_alg_values_supported"]:
                     raise ValueError("no supported signing algorithm")
-            except (httpx2.HTTPError, TypeError, ValueError) as exc:
+            # authlib from 1.10 checks the metadata's issuer itself and raises OAuthError.
+            except (httpx2.HTTPError, OAuthError, TypeError, ValueError) as exc:
                 raise HTTPException(503, "OpenID Connect provider unavailable") from exc
 
         @app.get("/login")

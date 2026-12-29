@@ -10,6 +10,7 @@ import pwd
 import re
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -21,9 +22,9 @@ from pathlib import Path
 from typing import NoReturn
 
 ALLOWED_EXECUTABLES = frozenset(
-    {"vecten", "aws", "scw", "az", "snow", "gh", "git", "terraform", "uv"}
+    {"vecten", "aws", "scw", "az", "gcloud", "snow", "gh", "git", "terraform", "uv"}
 )
-IDENTITIES = ("aws", "scaleway", "azure", "snowflake", "github")
+IDENTITIES = ("aws", "scaleway", "azure", "gcp", "snowflake", "github")
 GITHUB_MODES = ("sandbox", "upstream")
 # The AWS profile and the Snowflake connection the credential home defines.
 LIVECHECK = "livecheck"
@@ -31,6 +32,12 @@ LIVECHECK = "livecheck"
 # principal's own credentials as `az ad sp create-for-rbac` printed them.
 AZURE_CLI = "azure/cli"
 AZURE_LOGIN = "azure/livecheck.json"
+# The `gcloud` configuration folder, signed in as the live-check service account, and that
+# account's key file, which Terraform and the Google client libraries read.
+GCP_CLI = "gcp/cli"
+GCP_KEY = "gcp/livecheck.json"
+# (identity, the variable naming its CLI's folder, that folder's name in a run's TMPDIR)
+UNVERIFIED_FOLDERS = (("azure", "AZURE_CONFIG_DIR", "azure"), ("gcp", "CLOUDSDK_CONFIG", "gcloud"))
 PROBE_TIMEOUT = 30.0
 TOKEN_COMMAND = [sys.executable, "-I", str(Path(__file__).with_name("github_app.py")), "token"]
 PROBES = {
@@ -42,6 +49,7 @@ PROBES = {
         # exits 0 when the sign-in fails.
         "azure": "az rest --method get"
         ' --url "https://management.azure.com/subscriptions?api-version=2022-12-01"',
+        "gcp": "gcloud projects list --format=json",
         "snowflake": f'snow sql -c {LIVECHECK} -q "select current_account()" --format json',
         "github": 'gh api /installation/repositories --paginate --jq ".repositories[].full_name"',
     }.items()
@@ -111,7 +119,7 @@ ENV_FILES = r"^{home}/(.*/)?\.env(\.[^/]+)?$"
 REGEX_SPECIAL = frozenset(".^$|?*+()[]{}")
 # What the wrapped tools write in the credential home; the rest of it, `allow.toml` and the
 # token cache above all, is the guard's own and stays unwritable.
-LIVE_WRITABLE = ("home", "home-plain", "snowflake/logs", "github/gh", "azure/cli")
+LIVE_WRITABLE = ("home", "home-plain", "snowflake/logs", "github/gh", "azure/cli", "gcp/cli")
 # Files that steer every later shell or git under the real home, and the trees of the agent's
 # own settings, hooks, plugins and memory.
 HOME_UNWRITABLE = (
@@ -136,13 +144,21 @@ TMP_KEPT = 86400
 NOT_SECRET = (
     ("allow.toml",), ("google", "hostnames.txt"), ("google", "oidc-client-id"),
     ("snowflake", "logs"), ("github", "gh"), ("git", "config"), ("home",), ("home-plain",),
-    ("google", "admin.toml"), ("azure", "cli"),
+    ("google", "admin.toml"), ("azure", "cli"), ("gcp", "cli", "logs"),
+    ("gcp", "cli", "configurations"), ("gcp", "cli", "credentials.db"),
+    ("gcp", "cli", "access_tokens.db"),
 )  # fmt: skip
 # The `az` folder holds logs, command history and a profile of IDs, which would read as secrets;
 # its secrets are in these two files, the token cache and the service principal's own secret.
 TOKEN_FILES = (
     ("azure", "cli", "msal_token_cache.json"), ("azure", "cli", "service_principal_entries.json"),
 )  # fmt: skip
+# Likewise the `gcloud` folder's secrets: its stored key and its minted tokens, in SQLite.
+SQLITE_TOKEN_STORES = (("gcp", "cli", "credentials.db"), ("gcp", "cli", "access_tokens.db"))
+# A cell of a token store that names an account or a time, and grants no access.
+NOT_A_TOKEN = re.compile(
+    r"[\w.+-]+@[\w-]+(\.[\w-]+)+|\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?"
+)
 SSH_REFUSED = "sh -c 'echo \"access: git over SSH is refused; use https://\" >&2; exit 1'"
 MIN_SECRET = 16
 MIN_REDACTED = 8
@@ -152,7 +168,8 @@ IDENTIFIER_KEYS = frozenset(
     "account accountname user username role warehouse database schema host region default_region"
     " default_zone default_organization_id default_project_id authenticator private_key_file"
     " private_key_path expires_at app_id installation_id output appid displayname tenant client_id"
-    " environment realm target".split()
+    " environment realm target client_email private_key_id project_id token_uri auth_uri"
+    " auth_provider_x509_cert_url client_x509_cert_url universe_domain type".split()
 )
 QUOTED = re.compile(r"""(["'])(.*?)\1""")
 ASSIGNED = re.compile(r"^([\w.-]+)\s*[=:]\s*([^=\s].*)$")
@@ -202,6 +219,7 @@ def tool_env(
     github_token: str,
     credentials: bool = True,
     azure: bool = False,
+    gcp: bool = False,
 ) -> dict[str, str]:
     # Any variable a tool reads that the wrapper did not set is a way around the credential
     # home, so only identity-free variables pass, and HOME moves so default lookups miss.
@@ -259,6 +277,15 @@ def tool_env(
     if credentials and azure:
         env["AZURE_CONFIG_DIR"] = str(home / AZURE_CLI)
         env["VECTEN_LIVE_AZURE"] = "1"
+    if credentials and gcp:
+        env |= {
+            "CLOUDSDK_CONFIG": str(home / GCP_CLI),
+            "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+            "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
+            # The log files would hold every command line.
+            "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
+            "VECTEN_LIVE_GCP": "1",
+        }
     for index, (key, value) in enumerate(git):
         env[f"GIT_CONFIG_KEY_{index}"] = key
         env[f"GIT_CONFIG_VALUE_{index}"] = value
@@ -311,6 +338,34 @@ def azure_env(home: Path, allow: dict) -> dict[str, str]:
         "ARM_TENANT_ID": tenant,
         "ARM_SUBSCRIPTION_ID": subscription,
     }
+
+
+def gcp_env(home: Path, allow: dict) -> dict[str, str]:
+    """Terraform's and the Google client libraries' login to the test projects: the key file
+    of the account the probe verified `gcloud` is signed in as.
+
+    Only a service account key is accepted: other credential files can name a program that
+    prints a token, or an account to act as.
+    """
+    if "gcp" not in allow:
+        return {}
+    text = _read_regular(home / GCP_KEY)
+    if text is None:
+        raise Refused(f"no {GCP_KEY} in the credential home")
+    try:
+        key = json.loads(text)
+    except ValueError:
+        key = None
+    if not isinstance(key, dict):
+        raise Refused(f"{GCP_KEY} is not JSON")
+    if key.get("type") != "service_account":
+        raise Refused(f"{GCP_KEY} is not a service account key")
+    for field in ("private_key", "client_email"):
+        if not isinstance(key.get(field), str) or not key[field]:
+            raise Refused(f"{GCP_KEY} has no {field}")
+    if key["client_email"] != allow["gcp"].get("service_account"):
+        raise Refused(f"{GCP_KEY} is for another account than allow.toml names")
+    return {"GOOGLE_APPLICATION_CREDENTIALS": str(home / GCP_KEY)}
 
 
 def _az_profile(home: Path) -> set[tuple[str, str, str, str]]:
@@ -489,6 +544,17 @@ def _problem(name: str, allowed: dict, value: str | list[str], github: str) -> s
         others = sorted(set(value) - {expected})
         if others:
             return f"subscription {', '.join(others)} is not the live-check subscription"
+    if name == "gcp":
+        projects = allowed.get("projects")
+        if (
+            not isinstance(projects, list)
+            or not projects
+            or not all(isinstance(project, str) and project.strip() for project in projects)
+        ):
+            return "[gcp] projects must list the live-check project IDs"
+        others = sorted(set(value) - set(projects))
+        if others:
+            return f"project {', '.join(others)} is not a live-check project"
     # Snowflake account locators are case-insensitive.
     # A list answer cannot be the one account, so it is refused rather than compared.
     if name == "snowflake" and (
@@ -537,6 +603,11 @@ def _skipped(home: Path, path: Path) -> bool:
 
 def _read_regular(path: Path) -> str | None:
     """The text of `path` when it is a regular file itself; wrapped commands can plant links."""
+    data = _read_bytes(path)
+    return None if data is None else data.decode(errors="ignore")
+
+
+def _read_bytes(path: Path) -> bytes | None:
     try:
         # Non-blocking, so a planted pipe cannot hold the open.
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -545,7 +616,7 @@ def _read_regular(path: Path) -> str | None:
     with os.fdopen(descriptor, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             return None
-        return handle.read().decode(errors="ignore")
+        return handle.read()
 
 
 def secret_values(home: Path) -> set[str]:
@@ -559,6 +630,48 @@ def secret_values(home: Path) -> set[str]:
                 values |= _secrets_in(path)
     for relative in TOKEN_FILES:
         values |= _secrets_in(home.joinpath(*relative))
+    for relative in SQLITE_TOKEN_STORES:
+        values |= _secrets_in_store(home.joinpath(*relative))
+    return values
+
+
+def _secrets_in_store(path: Path) -> set[str]:
+    """Every value in a SQLite token store but account names and times; a store that is not a
+    database is read as text.
+
+    The bytes are read as any credential file is, without following a link, and the database
+    is opened from them in memory, so SQLite never opens the path.
+    """
+    data = _read_bytes(path)
+    if not data:
+        return set()
+    db = sqlite3.connect(":memory:")
+    try:
+        db.deserialize(data)
+        tables = [row[0] for row in db.execute("select name from sqlite_master where type='table'")]
+        cells = [
+            cell
+            for table in tables
+            for row in db.execute(f'select * from "{table.replace('"', '""')}"')
+            for cell in row
+        ]
+    except sqlite3.DatabaseError:
+        return _secrets_in(path)
+    finally:
+        db.close()
+    values = set()
+    for cell in cells:
+        text = cell.decode(errors="ignore") if isinstance(cell, bytes) else cell
+        if not isinstance(text, str) or NOT_A_TOKEN.fullmatch(text.strip()):
+            continue
+        try:
+            data_in_cell = json.loads(text)
+        except ValueError:
+            data_in_cell = None
+        if isinstance(data_in_cell, dict | list):
+            values |= _secrets_in_json(data_in_cell)
+        elif len(text) >= MIN_SECRET:
+            values.add(text)
     return values
 
 
@@ -625,6 +738,39 @@ def _subscriptions(out: str) -> list[str]:
     return pairs
 
 
+def _projects(out: str) -> list[str]:
+    rows = json.loads(out)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("expected projects")
+    projects = set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(project := row.get("projectId"), str):
+            raise ValueError("missing project ID")
+        projects.add(_text(project))
+    return sorted(projects)
+
+
+def _check_gcloud_login(
+    env: dict[str, str], allowed: dict, sandbox: list[str], secrets: set[str]
+) -> None:
+    """Refuse a `gcloud` folder holding any sign-in but the live-check account's, since the
+    project list reports only what the active one reaches."""
+    account = allowed.get("service_account")
+    if not isinstance(account, str) or not account.strip():
+        raise ProbeFailed("[gcp] service_account must name the live-check account")
+    accounts = _probe(
+        "gcloud", [*sandbox, "gcloud", "auth", "list", "--format=json"], env, json.loads, secrets
+    )
+    if not (
+        isinstance(accounts, list)
+        and len(accounts) == 1
+        and isinstance(accounts[0], dict)
+        and accounts[0].get("account") == account
+        and accounts[0].get("status") == "ACTIVE"
+    ):
+        raise ProbeFailed(f"{GCP_CLI} must hold only the active live-check account")
+
+
 def _snowflake_account(out: str) -> str:
     rows = json.loads(out)
     if rows and isinstance(rows[0], list):
@@ -640,6 +786,7 @@ PARSERS: dict[str, Callable[[str], str | list[str]]] = {
     "aws": _text,
     "scaleway": _organizations,
     "azure": _subscriptions,
+    "gcp": _projects,
     "snowflake": _snowflake_account,
     "github": _repositories,
 }
@@ -698,11 +845,13 @@ def _examine(
             found["github"], reasons["github"] = None, str(failed)
         else:
             secrets.add(token)
-    env = tool_env(home, os.environ, token, azure="azure" in allow)
+    env = tool_env(home, os.environ, token, azure="azure" in allow, gcp="gcp" in allow)
     for name in names:
         if name in allow and name not in found:
             argv = PROBES[name]
             try:
+                if name == "gcp":
+                    _check_gcloud_login(env, allow[name], sandbox, secrets)
                 found[name] = _probe(argv[0], [*sandbox, *argv], env, PARSERS[name], secrets)
             except ProbeFailed as failed:
                 found[name], reasons[name] = None, str(failed)
@@ -747,8 +896,11 @@ def _run(
         raise Refused(f"--cwd {cwd} is not a directory")
     if command[0] == "az" and "azure" not in allow:
         raise Refused("az needs [azure] in allow.toml, so that its identity is verified")
+    if command[0] == "gcloud" and "gcp" not in allow:
+        raise Refused("gcloud needs [gcp] in allow.toml, so that its identity is verified")
     source = _stdin_file(home, stdin_file) if stdin_file is not None else None
     terraform_azure = azure_env(home, allow)
+    terraform_gcp = gcp_env(home, allow)
     secrets = secret_values(home)
     private = _private_tmp(home)
     sandbox = _os_sandbox(private)
@@ -758,13 +910,15 @@ def _run(
         lines = [*problems, *(f"{name}: {reason}" for name, reason in reasons.items())]
         raise Refused(redact("refused:\n  " + "\n  ".join(lines), secrets))
     env["TMPDIR"] = str(private)
-    if "azure" not in allow:
-        # A sign-in a tool leaves in a folder that outlives the run would answer the next run's
-        # `az` unverified, so this run's folder is new and empty.
-        unverified = private / "azure"
-        unverified.mkdir(mode=0o700)
-        env["AZURE_CONFIG_DIR"] = str(unverified)
-    env |= terraform_azure
+    # A sign-in a tool leaves in a folder that outlives the run would answer the next run's
+    # `az` or `gcloud` unverified, so a run that does not verify that identity gets a new,
+    # empty folder.
+    for name, variable, folder in UNVERIFIED_FOLDERS:
+        if name not in allow:
+            unverified = private / folder
+            unverified.mkdir(mode=0o700)
+            env[variable] = str(unverified)
+    env |= terraform_azure | terraform_gcp
     command = [*sandbox, *command]
     try:
         if source is not None:
@@ -816,7 +970,7 @@ def _doctor() -> int:
     allow = _load_allow(home)
     secrets = secret_values(home)
     sandbox = _os_sandbox()
-    checks = [(name, "sandbox", name) for name in ("aws", "scaleway", "azure", "snowflake")]
+    checks = [(name, "sandbox", name) for name in IDENTITIES if name != "github"]
     checks += [("github", mode, f"github-{mode}") for mode in GITHUB_MODES]
     failed = not tools.startswith("tools ok: ")
     for name, github, title in checks:
@@ -829,9 +983,9 @@ def _doctor() -> int:
             if problems:
                 reason = reasons.get(name) or problems[0].partition(": ")[2]
                 line = f"FAIL: {redact(reason, secrets)}"
-            elif name == "azure":
+            elif name in ("azure", "gcp"):
                 try:
-                    azure_env(home, allow)
+                    (azure_env if name == "azure" else gcp_env)(home, allow)
                 except Refused as refused:
                     line = f"FAIL: {refused}"
         failed |= line != "ok"

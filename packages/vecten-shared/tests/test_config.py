@@ -123,7 +123,7 @@ def test_warehouse_url_password_forms_refused(url):
 
 def test_unsupported_locator_scheme():
     with pytest.raises(Failure) as exc:
-        parse_warehouse_locator("bigquery://proj/ds")
+        parse_warehouse_locator("redshift://proj/ds")
     assert "postgres" in exc.value.message and "snowflake" in exc.value.message
 
 
