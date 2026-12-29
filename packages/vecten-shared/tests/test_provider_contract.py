@@ -21,6 +21,7 @@ from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import LogTarget, Provider, scope_for, secret_id
 from vecten_shared.provider.aws import AwsRuntimeProvider
 from vecten_shared.provider.azure import AzureRuntimeProvider
+from vecten_shared.provider.gcp import GcpRuntimeProvider
 from vecten_shared.provider.local import LocalProvider
 from vecten_shared.provider.scaleway import ScalewayRuntimeProvider, scaleway_resource_name
 
@@ -117,7 +118,34 @@ def _load_azure_fakes():
     return sys.modules[name]
 
 
-MAKERS = {"local": make_local, "aws": make_aws, "scaleway": make_scaleway, "azure": make_azure}
+def make_gcp(root: Path, monkeypatch: pytest.MonkeyPatch) -> Made:
+    fixtures.write_gcp_project(root)
+    store = _load_google_fakes().FakeGoogle(fixtures.GCP_PROJECT_ID).install(monkeypatch)
+    # Terraform creates every secret a VM writes; the VM only adds versions.
+    store.secrets["vecten-acme-prod-mcp-MCP_IMPERSONATOR_PASSWORD"] = []
+    return Made(GcpRuntimeProvider(root, "prod"), "prod", "MCP_IMPERSONATOR_PASSWORD")
+
+
+def _load_google_fakes():
+    name = "vecten_shared_tests_google_fakes"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("google_fakes.py")
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+MAKERS = {
+    "local": make_local,
+    "aws": make_aws,
+    "scaleway": make_scaleway,
+    "azure": make_azure,
+    "gcp": make_gcp,
+}
 
 
 @pytest.fixture(params=sorted(MAKERS))

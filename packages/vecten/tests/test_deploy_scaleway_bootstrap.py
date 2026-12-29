@@ -122,21 +122,9 @@ def _by_sets(rules: list[dict]) -> dict[tuple[str, ...], dict]:
     return {tuple(r["permission_set_names"]): r for r in rules}
 
 
-def test_the_platform_host_policy_reads_its_scope_and_creates_only_airflow_keys():
+def test_the_platform_host_policy_reads_its_scope_and_writes_no_secret():
     rules = host_rules(STANDARD, "acme", "prod", RESOURCES, "platform")
     platform = f'resource.name.startsWith("{ROOT}/platform/")'
-    airflow = "resource.name in [{}]".format(
-        ", ".join(
-            f'"{ROOT}/platform/{n}"'
-            for n in (
-                "AIRFLOW_FERNET_KEY",
-                "AIRFLOW_API_SECRET_KEY",
-                "AIRFLOW_JWT_SECRET",
-                "AIRFLOW_ADMIN_PASSWORD",
-                "AIRFLOW_BASIC_AUTH_PASSWORD",
-            )
-        )
-    )
     assert rules == [
         {
             "permission_set_names": ["SecretManagerSecretAccess"],
@@ -147,11 +135,6 @@ def test_the_platform_host_policy_reads_its_scope_and_creates_only_airflow_keys(
             "permission_set_names": ["SecretManagerReadOnly"],
             "project_ids": [RESOURCES],
             "condition": f"{platform} || !has(resource.id)",
-        },
-        {
-            "permission_set_names": ["SecretManagerSecretCreate"],
-            "project_ids": [RESOURCES],
-            "condition": airflow,
         },
         {
             "permission_set_names": ["ObjectStorageObjectsRead", "ObjectStorageObjectsWrite"],
@@ -198,7 +181,9 @@ def test_the_minimal_host_reads_both_scopes_and_setup():
         f'resource.name.startsWith("{ROOT}/setup/")'
     )
     create = rules[("SecretManagerSecretCreate",)]["condition"]
-    assert f'"{ROOT}/platform/AIRFLOW_FERNET_KEY"' in create
+    assert f'"{ROOT}/platform/AIRFLOW_DB_PASSWORD"' in create
+    for name in ("FERNET_KEY", "API_SECRET_KEY", "JWT_SECRET", "ADMIN_PASSWORD"):
+        assert f"AIRFLOW_{name}" not in create
     assert f'"{ROOT}/mcp/MCP_IMPERSONATOR_PASSWORD"' in create
     assert "startsWith" not in create
 

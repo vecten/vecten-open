@@ -15,6 +15,7 @@ from dlt.common.schema import Schema
 from dlt.extract.hints import HintsMeta
 from dlt.extract.items import TableNameMeta
 
+from vecten_platform.sync import dlt_json as dlt_json
 from vecten_platform.sync.fixture_schema import read_fixture_schema, recorded_schema
 from vecten_platform.sync.fixtures import fixture_files
 from vecten_shared.records import write_text_atomic

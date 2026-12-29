@@ -17,6 +17,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ from vecten.deploy.outputs import (
     save_outputs,
     write_outputs,
 )
-from vecten.deploy.shipping import ship_order
+from vecten.deploy.shipping import ensure_airflow_secrets, ship_order
 from vecten.deploy.snowflake import snowflake_root
 from vecten.deploy.terraform import TerraformRoot, state_key
 from vecten.deploy.tfvars import check_tfvars, root_var_file
@@ -586,8 +587,15 @@ class AzureControlPlane(AzureRuntimeProvider):
                     sources=sources,
                     host_extra={"client_id": client_id},
                 )
+                runs_airflow = "platform" in outputs.hosts[host].components
                 self.orphaned_volumes[host] = ship_mod.ship_host(
-                    outputs, host, bundle, commit, client_id
+                    outputs,
+                    host,
+                    bundle,
+                    commit,
+                    client_id,
+                    # Under the host's lock, so two ships cannot each generate a set.
+                    prepare=partial(ensure_airflow_secrets, self) if runs_airflow else lambda: None,
                 )
                 shipped.append(host)
         return shipped

@@ -27,7 +27,7 @@ from urllib.parse import quote, urlencode
 
 from vecten_shared.names import check_secret_name
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import SCOPES, scope_for
+from vecten_shared.provider import SCOPES, SecretNotSet, scope_for
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE, OutputsRuntimeProvider
 
 __all__ = [
@@ -225,9 +225,7 @@ class ScalewayRuntimeProvider(OutputsRuntimeProvider):
 
     def get_secret(self, name: str) -> str:
         set_hint = f"run `vecten secret set {name} --env {self.env}`"
-        missing = Failure(
-            ExitCode.PREREQUISITE, f"secret {name} is not set in {self.env}; {set_hint}"
-        )
+        missing = SecretNotSet(f"secret {name} is not set in {self.env}; {set_hint}")
         sid = self._secret_id(name)
         if sid is None:
             raise missing

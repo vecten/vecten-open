@@ -677,7 +677,7 @@ def test_local_is_not_a_deploy_environment(invoke, no_cloud):
 
 def test_unsupported_cloud_lists_the_supported_ones(invoke, no_cloud, monkeypatch):
     path = no_cloud / "vecten.toml"
-    path.write_text(path.read_text().replace('cloud = "aws"', 'cloud = "gcp"'))
+    path.write_text(path.read_text().replace('cloud = "aws"', 'cloud = "oracle"'))
     actions_without_cloud(monkeypatch)
     r = invoke("deploy", "--env", "prod", "--json")
     assert r.exit_code == 6

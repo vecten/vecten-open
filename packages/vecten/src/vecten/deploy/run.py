@@ -266,6 +266,7 @@ def bootstrap_env(project_root: Path, env: str, *, gh: ToolRunner) -> dict:
     if prepared.cloud_ids is not None:
         facts.cloud_ids = dict(prepared.cloud_ids)
     save_config(project_root, config)
+    warnings = list(prepared.report.get("warnings", []))
     data = {
         "env": env,
         "repository": repository,
@@ -281,11 +282,13 @@ def bootstrap_env(project_root: Path, env: str, *, gh: ToolRunner) -> dict:
         "changes an existing environment",
     }
     if branch_policy in unprotected:
-        data["warnings"] = [
+        warnings.append(
             f"GitHub environment {env} accepts deployments from any branch: "
             f"{unprotected[branch_policy]}. Protect it by hand; see "
             f"{RUNBOOK} ({RUNBOOK_PROTECT_SECTION})"
-        ]
+        )
+    if warnings:
+        data["warnings"] = warnings
     if repository != configured and prepared.repository_use:
         data["repository_note"] = (
             f"GitHub spells the repository {repository!r}; vecten.toml says {configured!r}. "

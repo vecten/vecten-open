@@ -42,8 +42,10 @@ def metadata_redirect_matches(requested, registered):
         return False
     if requested in registered:
         return True
-    # RFC 8252 allows the native app to choose its listener port at runtime.
-    loopback = re.compile(r"(http://(?:127\.0\.0\.1|\[::1\]))(?::[0-9]+)?([/?].*|)")
+    # RFC 8252 allows the native app to choose its listener port at runtime. localhost is
+    # included because MCP clients, Claude Code among them, register it rather than an IP
+    # literal; the host must still match, so a localhost registration never admits 127.0.0.1.
+    loopback = re.compile(r"(http://(?:127\.0\.0\.1|\[::1\]|localhost))(?::[0-9]+)?([/?].*|)")
     match = loopback.fullmatch(requested)
     if match:
         for uri in registered:

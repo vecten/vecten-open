@@ -1,6 +1,7 @@
 locals {
-  # The names the VMs write. Each gets an empty secret here, so a VM key only ever adds a
-  # version to a secret that exists, and the same rule as the AWS module decides which exist.
+  # The names the VMs and vecten ship write. Each gets an empty secret here, so a VM key only
+  # ever adds a version to a secret that exists, and the same rule as the AWS module decides
+  # which exist.
   generated_secrets = concat(
     local.has_platform ? ["platform/AIRFLOW_DB_PASSWORD"] : [],
     local.managed_warehouse ? ["platform/LOADER_PASSWORD"] : [],

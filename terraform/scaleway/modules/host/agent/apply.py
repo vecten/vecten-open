@@ -1,9 +1,9 @@
 """The VM agent: `ship` installs a release, `boot` restarts it after a reboot, `watch` pulls one.
 
 On AWS, `vecten ship` runs `ship` on every VM through SSM, and on Azure through Run Command,
-which also runs `dump` on the setup host before a destroy. Scaleway has no run-command API,
-so a timer runs `watch`, which pulls the release a pointer object names and runs the
-release's own `ship`.
+which also runs `dump` on the setup host before a destroy. Scaleway and Google Cloud have no
+run-command API, so a timer runs `watch`, which pulls the release a pointer object names and
+runs the release's own `ship`.
 
 Runs on the image's system python3 (3.9 on Amazon Linux 2023, 3.12 on Ubuntu 24.04) with the
 stdlib only. Every external command goes through `run()` and every HTTP request through
@@ -59,12 +59,12 @@ RECREATE_NAME = "recreate-pending"
 WATCH_CONFIG = Path("/etc/vecten/watch.json")
 AGENT_COPY = Path("/opt/vecten/agent/apply.py")
 # Amazon Linux's docker package reads plugins from libexec; Ubuntu's docker.io does not ship
-# the Compose and buildx plugins there, so the Scaleway and Azure user data install them under
-# local.
+# the Compose and buildx plugins there, so the other clouds' user data installs them under local.
 PLUGIN_DIRS = {
     "aws": "/usr/libexec/docker/cli-plugins",
     "scaleway": "/usr/local/lib/docker/cli-plugins",
     "azure": "/usr/local/lib/docker/cli-plugins",
+    "gcp": "/usr/local/lib/docker/cli-plugins",
 }
 COMPOSE_PLUGIN = "docker-compose"
 BUILDX_PLUGIN = "docker-buildx"
@@ -118,6 +118,8 @@ OPTIONAL_HOST_KEYS = {
     "airflow_api_accounts": {},
     # The identity an Azure host signs with; no other cloud records one.
     "client_id": "",
+    # The account a Google Cloud host's containers run as; no other cloud records one.
+    "runtime_account": "",
 }
 _AREA = re.compile(r"[a-z][a-z0-9]{0,56}")
 # What the watcher needs before any release exists on the host; user data writes it.
@@ -128,7 +130,11 @@ METADATA_ADDRESSES = {
     "aws": "169.254.169.254",
     "scaleway": "169.254.42.42",
     "azure": "169.254.169.254",
+    "gcp": "169.254.169.254",
 }
+# Where the metadata address serves the root agent's own identity, no container may reach it,
+# whatever its bridge. On Google Cloud the same address is the resolver, so DNS stays open.
+GUARDED_ON_EVERY_BRIDGE = ("gcp",)
 # Azure's host endpoint serves its VM agent on these ports and DNS, which containers need, on 53.
 HOST_ENDPOINTS = {"azure": (("168.63.129.16", "80,32526"),)}
 # A Linux interface name; it is an iptables argument, so it may not start with `-`.
@@ -139,15 +145,14 @@ XTABLES_WAIT_SECONDS = "30"
 SERVICE_PREFIX = "svc-"
 # After a reboot dockerd restarts services before any unit ordered after it, and keeps a
 # DOCKER-USER chain it finds, so the rule goes in before Docker starts. `RequiredBy` with
-# `Before` keeps Docker down when the guard fails; a skipped condition counts as success.
+# `Before` keeps Docker down when the guard fails; `guard` succeeds where no rule applies.
 # The guard runs a copy of the agent that ships it, since the current release may predate it.
 SYSTEMD_DIR = Path("/etc/systemd/system")
 GUARD_UNIT = "vecten-services-guard.service"
 GUARD_AGENT = Path("/opt/vecten/guard/apply.py")
 GUARD_UNIT_TEXT = f"""[Unit]
-Description=Vecten: keep extension services off the instance metadata address
+Description=Vecten: keep containers off the instance metadata address
 Before=docker.service
-ConditionPathExists={RELEASES}/current
 
 [Service]
 Type=oneshot
@@ -172,6 +177,22 @@ AZURE_TOKEN_MARGIN_SECONDS = 300
 AZURE_STORAGE_VERSION = "2023-11-03"
 # The content type Terraform gives a secret it creates for a VM to fill.
 AZURE_UNSET = "vecten/unset"
+GOOGLE_METADATA_TOKEN = (
+    "http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token"
+)
+# Terraform keeps the watcher's settings in this metadata entry current.
+GOOGLE_METADATA_WATCH = "http://169.254.169.254/computeMetadata/v1/instance/attributes/vecten-watch"
+GOOGLE_CREDENTIALS_API = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts"
+GOOGLE_SECRETS_API = "https://secretmanager.googleapis.com/v1"
+GOOGLE_STORAGE = "https://storage.googleapis.com"
+GOOGLE_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+# The metadata server hands out one cached token until about four minutes before it expires.
+GOOGLE_TOKEN_MARGIN_SECONDS = 225
+GOOGLE_TOKEN_LIFETIME_SECONDS = 3600
+# Google can serve an older version as `latest` for a while, and one answer proves one replica.
+GOOGLE_VISIBLE_READS = 3
+GOOGLE_VISIBLE_ATTEMPTS = 60
+GOOGLE_VISIBLE_SECONDS = 1
 DOCKER = "docker"
 # Attempts for one request that Azure documents as safe to repeat after a server error.
 REQUEST_ATTEMPTS = 4
@@ -966,6 +987,218 @@ class AzureBackend(Backend):
             raise AgentError(f"writing {self.bucket}/{key} answered HTTP {status}")
 
 
+def _google_error(raw: bytes) -> str:
+    """Google's error `status`, never its message, which can quote the request."""
+    try:
+        doc = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    error = doc.get("error") if isinstance(doc, dict) else None
+    status = error.get("status") if isinstance(error, dict) else None
+    return f" {status}" if isinstance(status, str) and _PLAIN_TYPE.fullmatch(status) else ""
+
+
+_GOOGLE_TIMESTAMP = re.compile(
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d{1,9})?(Z|[+-]\d\d:\d\d)", re.ASCII
+)
+
+
+def _google_timestamp(text: str) -> float:
+    """The whole second of a protobuf Timestamp, which may carry up to nine fractional digits
+    and an offset. Python 3.9's fromisoformat takes neither a Z nor every such fraction."""
+    found = _GOOGLE_TIMESTAMP.fullmatch(text)
+    if found is None:
+        raise ValueError("no timestamp")
+    offset = "+00:00" if found[2] == "Z" else found[2]
+    return datetime.datetime.fromisoformat(found[1] + offset).timestamp()
+
+
+class GcpBackend(Backend):
+    """Secret Manager and Cloud Storage over REST, as one of the host's two service accounts.
+
+    The metadata server gives the host account's token. That account reads the bundles and the
+    `setup` scope, writes the generated credentials, and mints tokens for the runtime account,
+    which alone holds the scopes and folders of the host's components. A logical name `NAME`
+    of scope `s` is the secret `<prefix>-<s>-<NAME>`. Terraform creates each secret a VM writes
+    without a version, because a right on one secret needs the secret to exist.
+    """
+
+    def __init__(self, host: dict, http: Http | None = None):
+        bucket = host["bucket"]
+        self.bucket_name = bucket[len("gs://") :]
+        if not bucket.startswith("gs://") or not self.bucket_name or "/" in self.bucket_name:
+            raise AgentError(f"bucket {bucket!r} is not gs://<bucket>")
+        for key in ("runtime_account", "project_id"):
+            if not host.get(key):
+                raise AgentError(f"the host's settings name no {key}, which Google Cloud needs")
+        self.bucket = bucket
+        self.project_id = host["project_id"]
+        self.secret_prefix = host["secret_prefix"]
+        self.components = host["components"]
+        self.runtime_account = host["runtime_account"]
+        self._http = http
+        self._tokens: dict[str, tuple[str, float]] = {}
+        # name -> the version this process wrote and its value
+        self._written: dict[str, tuple[int, str]] = {}
+
+    def _send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None = None
+    ) -> tuple[int, bytes]:
+        send = self._http if self._http is not None else _module_http
+        return send(method, url, headers, body)
+
+    def _token(self, account: str, fetch: Callable[[], tuple[int, bytes]], read) -> str:
+        cached = self._tokens.get(account)
+        if cached is not None and time.time() < cached[1] - GOOGLE_TOKEN_MARGIN_SECONDS:
+            return cached[0]
+        status, raw = _retried(fetch)
+        try:
+            doc = json.loads(raw) if status == 200 else None
+            if not isinstance(doc, dict):
+                raise TypeError("no JSON object")
+            token, expires = read(doc)
+        except (ValueError, TypeError, KeyError, UnicodeDecodeError):
+            raise AgentError(
+                f"Google gave no token for the {account} account "
+                f"(HTTP {status}{_google_error(raw)})"
+            ) from None
+        self._tokens[account] = (token, expires)
+        return token
+
+    def host_token(self) -> str:
+        return self._token(
+            "host",
+            lambda: self._send("GET", GOOGLE_METADATA_TOKEN, {"Metadata-Flavor": "Google"}),
+            lambda doc: (doc["access_token"], time.time() + float(doc["expires_in"])),
+        )
+
+    def runtime_token(self) -> str:
+        account = urllib.parse.quote(self.runtime_account, safe="@")
+        body = {"scope": [GOOGLE_SCOPE], "lifetime": f"{GOOGLE_TOKEN_LIFETIME_SECONDS}s"}
+
+        def read(doc: dict) -> tuple[str, float]:
+            return doc["accessToken"], _google_timestamp(doc["expireTime"])
+
+        return self._token(
+            "runtime",
+            lambda: self._send(
+                "POST",
+                f"{GOOGLE_CREDENTIALS_API}/{account}:generateAccessToken",
+                {
+                    "Authorization": f"Bearer {self.host_token()}",
+                    "Content-Type": "application/json",
+                },
+                json.dumps(body).encode(),
+            ),
+            read,
+        )
+
+    def _secret_url(self, name: str) -> str:
+        project = urllib.parse.quote(self.project_id, safe="")
+        stored = urllib.parse.quote(self.describe(name), safe="")
+        return f"{GOOGLE_SECRETS_API}/projects/{project}/secrets/{stored}"
+
+    def describe(self, name: str) -> str:
+        return f"{self.secret_prefix}-{scope_for(name)}-{name}"
+
+    def grant_steps(self, env: str) -> str:
+        # Terraform creates the secret and the host account's right on it.
+        return f"run `vecten deploy --env {env}`"
+
+    def _failure(self, operation: str, subject: str, status: int, raw: bytes) -> AgentError:
+        message = (
+            f"Secret Manager {operation} for {subject} answered HTTP {status}{_google_error(raw)}"
+        )
+        return UngrantedSecretError(message) if status == 403 else AgentError(message)
+
+    def _latest(self, name: str, token: str) -> tuple[int, str] | None:
+        url = f"{self._secret_url(name)}/versions/latest:access"
+        headers = {"Authorization": f"Bearer {token}"}
+        status, raw = _retried(lambda: self._send("GET", url, headers))
+        # A secret without a version answers 404 as well.
+        if status == 404:
+            return None
+        if status != 200:
+            raise self._failure("AccessSecretVersion", self.describe(name), status, raw)
+        try:
+            doc = json.loads(raw)
+            version = int(doc["name"].rpartition("/")[2])
+            data = base64.b64decode(doc["payload"]["data"], validate=True)
+            return version, data.decode("utf-8")
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise AgentError(f"{self.describe(name)} holds no text value") from None
+
+    def read_secret(self, name: str) -> str | None:
+        # The setup host also reads names of a component it does not run, which only its host
+        # account may do; every other scope but `setup` is the runtime account's.
+        runtime = scope_for(name) in self.components
+        found = self._latest(name, self.runtime_token() if runtime else self.host_token())
+        written = self._written.get(name)
+        if written is not None and (found is None or found[0] < written[0]):
+            return written[1]
+        return found[1] if found is not None else None
+
+    def read_reference(self, reference: str) -> str | None:
+        # The outputs name an admin secret by its logical name.
+        return self.read_secret(reference)
+
+    def add_secret_version(self, name: str, value: str) -> None:
+        headers = {
+            "Authorization": f"Bearer {self.host_token()}",
+            "Content-Type": "application/json",
+        }
+        data = base64.b64encode(value.encode("utf-8")).decode("ascii")
+        body = json.dumps({"payload": {"data": data}}).encode()
+        status, raw = self._send("POST", f"{self._secret_url(name)}:addVersion", headers, body)
+        if status != 200:
+            failure = self._failure("AddSecretVersion", self.describe(name), status, raw)
+            # A secret Terraform has not created yet needs the same `deploy` as a missing right.
+            raise UngrantedSecretError(str(failure)) if status == 404 else failure
+        try:
+            version = int(json.loads(raw)["name"].rpartition("/")[2])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise AgentError(f"Secret Manager named no version for {self.describe(name)}") from None
+        self._written[name] = (version, value)
+        self._await_visible(name, version)
+
+    def _await_visible(self, name: str, version: int) -> None:
+        """Return once other readers get `version`: the platform host reads what this one wrote."""
+        seen = 0
+        for attempt in range(GOOGLE_VISIBLE_ATTEMPTS):
+            if attempt:
+                time.sleep(GOOGLE_VISIBLE_SECONDS)
+            found = self._latest(name, self.host_token())
+            seen = seen + 1 if found is not None and found[0] >= version else 0
+            if seen == GOOGLE_VISIBLE_READS:
+                return
+        raise AgentError(f"Secret Manager does not serve the new version of {self.describe(name)}")
+
+    def _object_token(self, key: str) -> str:
+        return self.host_token() if key.startswith("bundles/") else self.runtime_token()
+
+    def get_object(self, key: str) -> bytes | None:
+        quoted = urllib.parse.quote(key, safe="")
+        url = f"{GOOGLE_STORAGE}/storage/v1/b/{self.bucket_name}/o/{quoted}?alt=media"
+        headers = {"Authorization": f"Bearer {self._object_token(key)}"}
+        status, raw = _retried(lambda: self._send("GET", url, headers))
+        if status == 200:
+            return raw
+        if status == 404:
+            return None
+        raise AgentError(f"reading {self.bucket}/{key} answered HTTP {status}")
+
+    def put_object(self, key: str, data: bytes) -> None:
+        query = urllib.parse.urlencode({"uploadType": "media", "name": key})
+        url = f"{GOOGLE_STORAGE}/upload/storage/v1/b/{self.bucket_name}/o?{query}"
+        headers = {
+            "Authorization": f"Bearer {self._object_token(key)}",
+            "Content-Type": "application/octet-stream",
+        }
+        status, _ = self._send("POST", url, headers, data)
+        if status != 200:
+            raise AgentError(f"writing {self.bucket}/{key} answered HTTP {status}")
+
+
 def parse_key(text: str, source: str) -> tuple[str, str]:
     """`<access key>:<secret key>`; a malformed value is named by `source`, never quoted."""
     access, _, secret = text.strip().partition(":")
@@ -1005,6 +1238,8 @@ def backend_for(host: dict, run: Run, http: Http | None = None) -> Backend:
         if not client_id:
             raise AgentError("host.json names no client_id, the identity an Azure host signs with")
         return AzureBackend(host["secret_prefix"], host["bucket"], client_id, http)
+    if cloud == "gcp":
+        return GcpBackend(host, http)
     raise AgentError(f"host.json names cloud {cloud!r}, which this agent has no backend for")
 
 
@@ -1152,6 +1387,14 @@ def stack_env(host: dict, key: tuple[str, str] | None = None) -> dict[str, str]:
                 "AIRFLOW_CONN_WASB_DEFAULT": json.dumps(connection),
             }
         )
+    if host["cloud"] == "gcp":
+        env.update(
+            {
+                "VECTEN_ARTIFACT_URL": f"{bucket}/platform/",
+                "AIRFLOW_REMOTE_BASE_LOG_FOLDER": f"{bucket}/platform/logs",
+                "GOOGLE_CLOUD_PROJECT": host["project_id"],
+            }
+        )
     if host["cloud"] == "scaleway":
         if key is None:
             raise AgentError("a Scaleway stack needs the VM's key")
@@ -1178,38 +1421,66 @@ def stack_env(host: dict, key: tuple[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _insert_rule(rule: list[str], run: Run) -> None:
+    result = run(["iptables", "-w", XTABLES_WAIT_SECONDS, "-I", *rule])
+    if result.returncode != 0:
+        raise AgentError(
+            f"inserting a DOCKER-USER rule for {rule[rule.index('-d') + 1]} failed "
+            f"(exit {result.returncode})"
+        )
+
+
+def _has_rule(rule: list[str], run: Run) -> bool:
+    return run(["iptables", "-w", XTABLES_WAIT_SECONDS, "-C", *rule]).returncode == 0
+
+
+def _guard_every_bridge(address: str, run: Run) -> None:
+    """Drop all forwarded traffic to `address` but DNS.
+
+    A rule goes in at the top of the chain, so the drop goes in first and the DNS rules above
+    it. `-C` tells no order: after a new drop the DNS rules go in again, even where they exist.
+    """
+    drop = ["DOCKER-USER", "-d", address, "-j", "DROP"]
+    dropped = _has_rule(drop, run)
+    if not dropped:
+        _insert_rule(drop, run)
+    for protocol in ("udp", "tcp"):
+        dns = ["DOCKER-USER", "-d", address, "-p", protocol, "--dport", "53", "-j", "RETURN"]
+        if not dropped or not _has_rule(dns, run):
+            _insert_rule(dns, run)
+
+
 def isolate_services(host: dict, run: Run, create_chain: bool = False) -> None:
-    """Keep containers on the services bridge off the metadata address, before they start.
+    """Keep containers on the services bridge off the metadata address, before they start; on a
+    cloud in `GUARDED_ON_EVERY_BRIDGE`, containers on any bridge.
 
     A reboot clears the rule, so the guard and boot insert it again; `-C` first keeps one rule
     however often this runs. Only before dockerd starts may the chain be created here: while
     it runs, a missing chain means nothing jumps to it, and the step must fail.
     """
     bridge = host["service_network"]
-    if not bridge:
+    every = host["cloud"] in GUARDED_ON_EVERY_BRIDGE
+    if not bridge and not every:
         return
     # Only the reserved service prefix may match more than one bridge. Older releases
     # provide their exact interface name in the same field.
-    if bridge != "vecten-+" and not _INTERFACE.fullmatch(bridge):
+    if bridge and bridge != "vecten-+" and not _INTERFACE.fullmatch(bridge):
         raise AgentError(f"service_network {bridge!r} is no interface name")
     address = METADATA_ADDRESSES.get(host["cloud"])
     if address is None:
         raise AgentError(f"no metadata address known for cloud {host['cloud']!r}")
-    iptables = ["iptables", "-w", XTABLES_WAIT_SECONDS]
     if create_chain:
         # Fails harmlessly when the chain exists.
-        run([*iptables, "-N", "DOCKER-USER"])
+        run(["iptables", "-w", XTABLES_WAIT_SECONDS, "-N", "DOCKER-USER"])
+    if every:
+        _guard_every_bridge(address, run)
+        return
     targets = [(address, None), *HOST_ENDPOINTS.get(host["cloud"], ())]
     for target, ports in targets:
         match = ["-p", "tcp", "-m", "multiport", "--dports", ports] if ports else []
         rule = ["DOCKER-USER", "-i", bridge, "-d", target, *match, "-j", "DROP"]
-        if run([*iptables, "-C", *rule]).returncode == 0:
-            continue
-        result = run([*iptables, "-I", *rule])
-        if result.returncode != 0:
-            raise AgentError(
-                f"inserting the DOCKER-USER rule for {bridge} failed (exit {result.returncode})"
-            )
+        if not _has_rule(rule, run):
+            _insert_rule(rule, run)
 
 
 def _replace_file(path: Path, data: bytes, mode: int) -> None:
@@ -1241,22 +1512,33 @@ def install_guard(run: Run) -> None:
 
 
 def guard(releases: Path, run: Run) -> None:
-    """Before Docker starts at boot: the current release's rule, with no secret read."""
+    """Before Docker starts at boot: the host's rule, with no secret read.
+
+    A host with no release yet can run a container too, the certificate renewal, so there the
+    watcher's settings name the cloud.
+    """
     current = releases / "current"
-    if not current.is_dir():
+    if current.is_dir():
+        host = load_host(_real(current))
+    elif WATCH_CONFIG.is_file():
+        host = {**load_watch_config(WATCH_CONFIG), "service_network": ""}
+    else:
         return
-    isolate_services(load_host(_real(current)), run, create_chain=True)
+    isolate_services(host, run, create_chain=True)
 
 
 def stop_services(host: dict, run: Run) -> None:
-    """Stop the project's service containers; never raises, the failure that called it does."""
+    """Stop the containers that may not run without their rule: the project's services, or all
+    of its containers in `GUARDED_ON_EVERY_BRIDGE`. Never raises, the failure that called it
+    does."""
     try:
         listing = run(
             ["docker", "ps", "--format", '{{.ID}}\t{{.Label "com.docker.compose.service"}}']
             + ["--filter", f"label=com.docker.compose.project={host['compose_project']}"]
         )
         rows = [row.split("\t") for row in listing.stdout.splitlines()]
-        ids = [r[0] for r in rows if len(r) > 1 and r[1].startswith(SERVICE_PREFIX)]
+        prefix = "" if host.get("cloud") in GUARDED_ON_EVERY_BRIDGE else SERVICE_PREFIX
+        ids = [r[0] for r in rows if len(r) > 1 and r[1].startswith(prefix)]
         if ids:
             run(["docker", "stop", *ids])
     except Exception:
@@ -1480,7 +1762,14 @@ def run_setup(
             if flags[flag] == "true":
                 for sql_name, cloud_name in pairs:
                     env[sql_name] = scram_verifier(_required(backend, cloud_name))
-        args = ["docker", "run", "--rm", "--network", "host"]
+        # The instance's name resolves nowhere on Google Cloud; libpq checks the certificate
+        # against the name and connects to the address.
+        if instance.get("address"):
+            env["PGHOSTADDR"] = instance["address"]
+        args = ["docker", "run", "--rm"]
+        # Traffic of a container on the host's network does not pass the metadata rule.
+        if host["cloud"] not in GUARDED_ON_EVERY_BRIDGE:
+            args += ["--network", "host"]
         for name in env:
             args += ["-e", name]
         args += ["-v", f"{sql_dir}:/sql:ro", host["postgres_image"], "psql"]
@@ -1895,6 +2184,11 @@ def ship(
     with step("release"):
         host = load_host(release)
         outputs = load_outputs(release, host["env"])
+    if host["cloud"] in GUARDED_ON_EVERY_BRIDGE:
+        # The setup SQL and the certificates run containers before the release's own start.
+        with step("service isolation"):
+            isolate_services(host, run)
+            install_guard(run)
     with step("compose plugin"):
         ensure_compose_plugin(host, run)
     with step("buildx plugin"):
@@ -2024,17 +2318,49 @@ def boot(
 
 def load_watch_config(path: Path) -> dict:
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
+        raise AgentError(f"cannot read {path}: {type(exc).__name__}") from None
+    return _parse_watch_config(text, str(path))
+
+
+def _parse_watch_config(text: str, path: str) -> dict:
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
         raise AgentError(f"cannot read {path}: {type(exc).__name__}") from None
     if not isinstance(doc, dict):
         raise AgentError(f"{path} is not a JSON object")
+    # Scaleway's user data names no cloud.
+    doc.setdefault("cloud", "scaleway")
     missing = [k for k in WATCH_KEYS if k not in doc]
     if missing:
         raise AgentError(f"{path} lacks {', '.join(missing)}")
     if not isinstance(doc["components"], list) or not doc["components"]:
         raise AgentError(f"{path} names no components")
     return doc
+
+
+def _current_watch_config(config: dict, send: Http) -> dict:
+    """The settings Terraform last applied, or a failed run that the timer repeats.
+
+    User data writes the file at first boot only, and a later apply can change this host's
+    components. A ship on outdated settings reports where CI does not look and marks the
+    pointer handled, so the file never stands in for an answer.
+    """
+    status, raw = _retried(
+        lambda: send("GET", GOOGLE_METADATA_WATCH, {"Metadata-Flavor": "Google"})
+    )
+    if status != 200:
+        raise AgentError(f"the vecten-watch metadata entry answered HTTP {status}")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise AgentError("the vecten-watch metadata entry is not text") from None
+    latest = _parse_watch_config(text, "the vecten-watch metadata entry")
+    if latest != config:
+        _replace_file(WATCH_CONFIG, text.encode("utf-8"), 0o644)
+    return latest
 
 
 def _read_text(path: Path) -> str | None:
@@ -2306,13 +2632,20 @@ def watch(
             return "another watch run holds the lock"
         with step("watch config"):
             config = load_watch_config(WATCH_CONFIG)
-        with step("key"):
-            key = ensure_key(send, config, STATE_DIR)
-        if key is None:
-            return "waiting for key: deploy has not placed vecten-key in this server's user data"
+            if config["cloud"] == "gcp":
+                config = _current_watch_config(config, send)
+        if config["cloud"] == "scaleway":
+            with step("key"):
+                key = ensure_key(send, config, STATE_DIR)
+            if key is None:
+                return (
+                    "waiting for key: deploy has not placed vecten-key in this server's user data"
+                )
+            store: Backend = _watch_backend(config, key, send)
+        else:
+            store = backend_for(config, run, send)
         current = releases / "current"
         pending = STATE_DIR / RECREATE_NAME
-        store = _watch_backend(config, key, send)
         with step("pointer"):
             wanted = read_pointer(store, config["host"])
         handled_file = STATE_DIR / HANDLED_NAME
@@ -2378,7 +2711,8 @@ def main(argv: list[str] | None = None, run: Run = run) -> int:
     commands.add_parser("rollback", help="start the previous release again")
     commands.add_parser("boot", help="rebuild the run files and start the current release")
     commands.add_parser("watch", help="ship the release this host's pointer object names")
-    commands.add_parser("guard", help="before Docker starts: keep services off the metadata")
+    commands.add_parser("guard", help="before Docker starts: keep containers off the metadata")
+    commands.add_parser("install-guard", help="run `guard` now and before Docker at every boot")
     commands.add_parser("dump", help="stream pg_dump of every database into VECTEN_DUMP_URL")
     args = parser.parse_args(argv)
     try:
@@ -2391,6 +2725,9 @@ def main(argv: list[str] | None = None, run: Run = run) -> int:
         elif args.command == "watch":
             print(f"vecten agent watch: {watch(RELEASES, run)}")
         elif args.command == "guard":
+            guard(RELEASES, run)
+        elif args.command == "install-guard":
+            install_guard(run)
             guard(RELEASES, run)
         elif args.command == "dump":
             for line in dump_current(RELEASES, run):

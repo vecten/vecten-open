@@ -258,3 +258,22 @@ def azure_outputs() -> dict:
 def write_azure_project(root: Path, outputs: dict | None = None) -> None:
     write_config(root)
     write_outputs(root, azure_outputs() if outputs is None else outputs)
+
+
+GCP_REGION = "europe-west3"
+GCP_PROJECT_ID = "acme-data-prod"
+GCP_BUCKET = "gs://vecten-acme-prod-0123456789ab"
+
+
+def gcp_outputs() -> dict:
+    outputs = copy.deepcopy(STANDARD_OUTPUTS)
+    outputs["region"] = GCP_REGION
+    outputs["bucket"] = GCP_BUCKET
+    outputs["secret_prefix"] = "vecten-acme-prod-"
+    return outputs
+
+
+def write_gcp_project(root: Path, project_id: str | None = GCP_PROJECT_ID) -> None:
+    cloud_ids = {"project": project_id} if project_id else {}
+    write_config(root, environments={"prod": {"cloud_ids": cloud_ids}})
+    write_outputs(root, gcp_outputs())

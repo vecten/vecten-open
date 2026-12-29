@@ -44,10 +44,12 @@ locals {
   container_id = azurerm_storage_container.env.id
   shell_ids    = { for n, s in azurerm_key_vault_secret.shell : n => s.resource_versionless_id }
 
+  # Containers sign in as the VM's identity, and Key Vault has no role that only creates a
+  # secret, so DAG code could write whatever its host may. The Airflow secrets are left out:
+  # vecten ship generates them under the deploy identity.
   officer_secrets = {
     for h, cs in local.host_components : h => distinct(concat(
       h == local.setup_host ? local.generated_secrets : [],
-      contains(cs, "platform") ? local.airflow_app_secrets : [],
       contains(cs, "mcp") ? local.rotated_secrets : [],
     ))
   }

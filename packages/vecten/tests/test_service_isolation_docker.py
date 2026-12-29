@@ -240,6 +240,9 @@ def test_services_the_rule_cannot_cover_are_stopped_and_the_stack_kept(vm):
     agent.stop_services({"compose_project": PROJECT}, in_vm(vm, []))
     assert state(vm, "svc") == "false"
     assert state(vm, "dag") == "true"
+    # On Google Cloud no container of the project may run without the rule.
+    agent.stop_services({"cloud": "gcp", "compose_project": PROJECT}, in_vm(vm, []))
+    assert state(vm, "dag") == "false"
 
 
 def test_the_guard_before_dockerd_starts_covers_the_services_the_daemon_restarts(vm):
