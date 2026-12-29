@@ -43,7 +43,6 @@ from vecten.deploy.pull_ship import FIRST_SHIP_WINDOW
 from vecten.deploy.pull_ship import SHIP_WINDOW as SHIP_WINDOW
 from vecten.deploy.pull_ship import STATUS_POLL_SECONDS as STATUS_POLL_SECONDS
 from vecten.deploy.pull_ship import pointer_key as pointer_key
-from vecten.deploy.pull_ship import status_key as status_key
 from vecten.deploy.scaleway import clients
 from vecten.deploy.scaleway.bootstrap import (
     HOST_KEY_SCOPE,
@@ -126,6 +125,10 @@ def ensure_airflow_secrets(plane: ScalewayProvider, s3: Any, bucket: str) -> Non
     if shipping.unset_airflow_secrets(plane):
         with secrets_lock(s3, bucket):
             shipping.ensure_airflow_secrets(plane)
+
+
+def status_key(component: str, commit: str) -> str:
+    return f"{component}/ship-status/{commit}.json"
 
 
 @dataclass(frozen=True)
@@ -250,6 +253,7 @@ def ship_host(
     return pull_ship.PullShip(
         store=S3Bucket(s3, outputs.bucket),
         outputs=outputs,
+        status_key=lambda host, commit: status_key(outputs.hosts[host].components[0], commit),
         known_values=plane.known_values,
         no_answer=no_answer,
         prepare=prepare,

@@ -29,8 +29,8 @@ run "each_binding_names_only_its_hosts_prefix" {
   command = plan
 
   assert {
-    condition     = (toset(keys(google_storage_bucket_iam_member.host)) == toset(["platform/bundles", "platform/prefix/platform", "mcp/bundles", "mcp/prefix/mcp", "mcp/dbt-records"]))
-    error_message = "a host reads its bundles and uses its own prefix; the MCP host also reads the dbt records"
+    condition     = (toset(keys(google_storage_bucket_iam_member.host)) == toset(["platform/bundles", "platform/ship-status", "platform/prefix/platform", "mcp/bundles", "mcp/ship-status", "mcp/prefix/mcp", "mcp/dbt-records"]))
+    error_message = "a host reads its bundles, writes its ship status and uses its own prefix; the MCP host also reads the dbt records"
   }
 
   assert {
@@ -41,6 +41,11 @@ run "each_binding_names_only_its_hosts_prefix" {
   assert {
     condition     = (google_storage_bucket_iam_member.host["mcp/bundles"].condition[0].expression == "resource.name.startsWith('projects/_/buckets/${local.artifacts_bucket}/objects/bundles/mcp/')" && google_storage_bucket_iam_member.host["mcp/bundles"].role == "roles/storage.objectViewer")
     error_message = "the MCP's host account reads its own bundles only"
+  }
+
+  assert {
+    condition     = (alltrue([for h in ["platform", "mcp"] : google_storage_bucket_iam_member.host["${h}/ship-status"].condition[0].expression == "resource.name.startsWith('projects/_/buckets/${local.artifacts_bucket}/objects/ship-status/${h}/')" && google_storage_bucket_iam_member.host["${h}/ship-status"].role == "roles/storage.objectUser"]))
+    error_message = "a host account writes its own ship status only"
   }
 
   assert {
@@ -65,8 +70,8 @@ run "host_and_runtime_accounts_are_kept_apart" {
   command = plan
 
   assert {
-    condition     = (alltrue([for k, b in google_storage_bucket_iam_member.host : b.member == (endswith(k, "/bundles") ? "serviceAccount:vecten-host-${split("/", k)[0]}@example-project.iam.gserviceaccount.com" : "serviceAccount:vecten-run-${split("/", k)[0]}@example-project.iam.gserviceaccount.com")]))
-    error_message = "bundles go to the host account, everything else in the bucket to the runtime account"
+    condition     = (alltrue([for k, b in google_storage_bucket_iam_member.host : b.member == (endswith(k, "/bundles") || endswith(k, "/ship-status") ? "serviceAccount:vecten-host-${split("/", k)[0]}@example-project.iam.gserviceaccount.com" : "serviceAccount:vecten-run-${split("/", k)[0]}@example-project.iam.gserviceaccount.com")]))
+    error_message = "bundles and ship status go to the host account, everything else in the bucket to the runtime account"
   }
 
   assert {
@@ -134,7 +139,7 @@ run "minimal_binds_both_prefixes_to_the_one_host" {
   }
 
   assert {
-    condition     = (toset(keys(google_storage_bucket_iam_member.host)) == toset(["main/bundles", "main/prefix/platform", "main/prefix/mcp", "main/dbt-records"]))
+    condition     = (toset(keys(google_storage_bucket_iam_member.host)) == toset(["main/bundles", "main/ship-status", "main/prefix/platform", "main/prefix/mcp", "main/dbt-records"]))
     error_message = "the one VM holds both components' prefixes"
   }
 }

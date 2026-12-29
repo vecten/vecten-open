@@ -27,6 +27,12 @@ def postgres_authorities(outputs: EnvironmentOutputs) -> dict[str, bytes]:
     return dict.fromkeys(outputs.postgres, bundle)
 
 
+def status_key(host: str, commit: str) -> str:
+    """Under a folder only the host's own account writes: containers run as another one, and
+    could otherwise answer for the agent."""
+    return f"ship-status/{host}/{commit}.json"
+
+
 def _no_answer(window: int) -> str:
     return "the VM may still be booting, or its vecten-watch.timer may not be running"
 
@@ -48,6 +54,7 @@ def ship_host(
     return pull_ship.PullShip(
         store=store,
         outputs=outputs,
+        status_key=status_key,
         known_values=known_values,
         no_answer=_no_answer,
         prepare=lambda: None,

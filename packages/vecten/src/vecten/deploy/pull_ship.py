@@ -2,11 +2,10 @@
 
 CI never reaches into a VM. It uploads `bundles/<host>/<commit>.tar.gz` to the artifacts bucket
 and rewrites `bundles/<host>/pointer.json`; the host's `vecten-watch.timer` reads the pointer,
-ships the bundle with the release's own agent and writes
-`<first component>/ship-status/<commit>.json` (`{ok, line, requested_at, running}`, `running`
-naming the commit the host runs once the agent is done, after any rollback of its own). A status
-counts only when its `requested_at` is the one CI wrote, since an earlier ship of the same commit
-left a status of its own.
+ships the bundle with the release's own agent and writes a status object, whose key depends on
+the cloud (`{ok, line, requested_at, running}`, `running` naming the commit the host runs once
+the agent is done, after any rollback of its own). A status counts only when its `requested_at`
+is the one CI wrote, since an earlier ship of the same commit left a status of its own.
 
 The pointer names the host's last good release between ships, because the next ship rolls back
 to whatever it names: a rejected commit is replaced by the one the host reports running, and a
@@ -48,10 +47,6 @@ class Bucket(ObjectStore, Protocol):
 
 def pointer_key(host: str) -> str:
     return f"bundles/{host}/pointer.json"
-
-
-def status_key(component: str, commit: str) -> str:
-    return f"{component}/ship-status/{commit}.json"
 
 
 def read_json(store: Bucket, key: str) -> Any:
@@ -128,12 +123,14 @@ def reported_line(status: dict[str, Any], known: set[str]) -> str:
 class PullShip:
     """Ships to the hosts of one environment.
 
-    `no_answer` says why a watcher may not have answered within the window it is given, and
-    `prepare` runs before a host's pointer moves.
+    `status_key` gives the key of a host's status for a commit, `no_answer` says why a watcher
+    may not have answered within the window it is given, and `prepare` runs before a host's
+    pointer moves.
     """
 
     store: Bucket
     outputs: EnvironmentOutputs
+    status_key: Callable[[str, str], str]
     known_values: Callable[[], set[str]]
     no_answer: Callable[[int], str]
     prepare: Callable[[], None]
@@ -142,12 +139,12 @@ class PullShip:
     poll: Callable[..., bool]
 
     def wait_status(
-        self, component: str, commit: str, requested: str, window: int
+        self, host: str, commit: str, requested: str, window: int
     ) -> dict[str, Any] | None:
         """The status the watcher wrote for the pointer `requested`; None after `window` s."""
         deadline = self.clock() + window
         while True:
-            doc = read_json(self.store, status_key(component, commit))
+            doc = read_json(self.store, self.status_key(host, commit))
             if (
                 isinstance(doc, dict)
                 and doc.get("requested_at") == requested
@@ -175,7 +172,6 @@ class PullShip:
         """
         store = self.store
         target = self.outputs.hosts[host]
-        component = target.components[0]
         previous = read_pointer(store, host)
         window = SHIP_WINDOW if previous and not first else FIRST_SHIP_WINDOW
         store.put_file(bundle_key(host, commit), bundle)
@@ -184,7 +180,7 @@ class PullShip:
         force = previous is None or previous["commit"] == commit
         self.prepare()
         requested = write_pointer(store, host, commit, force=force)
-        status = self.wait_status(component, commit, requested, window)
+        status = self.wait_status(host, commit, requested, window)
         if status is None:
             restore_pointer(store, host, previous, new_server=new_server)
             if previous is None:
@@ -217,7 +213,7 @@ class PullShip:
                 write_pointer(store, host, good, force=False)
             else:
                 # The host does not run `good`, so this pointer makes its watcher ship it.
-                rolled_back, outcome = self._point_back(host, component, good, False)
+                rolled_back, outcome = self._point_back(host, good, False)
                 message += f"; {outcome}"
             raise Failure(
                 ExitCode.TOOL_FAILED,
@@ -237,7 +233,7 @@ class PullShip:
                 back = str(previous["commit"])
                 # The rollback ships a release the watcher may already run: the one that failed
                 # its poll, when this ship re-shipped it.
-                rolled_back, outcome = self._point_back(host, component, back, back == commit)
+                rolled_back, outcome = self._point_back(host, back, back == commit)
                 message += outcome
             raise Failure(
                 ExitCode.TOOL_FAILED,
@@ -248,13 +244,13 @@ class PullShip:
         volumes = status.get("volumes")
         return shipping.volume_names(volumes) if isinstance(volumes, list) else []
 
-    def _point_back(self, host: str, component: str, back: str, force: bool) -> tuple[bool, str]:
+    def _point_back(self, host: str, back: str, force: bool) -> tuple[bool, str]:
         """Point `host` at `back`, wait for its watcher, and say whether it is back on it.
 
         A rollback that fails leaves the pointer on `back`: no release is known to work there.
         """
         requested = write_pointer(self.store, host, back, force=force)
-        undone = self.wait_status(component, back, requested, SHIP_WINDOW)
+        undone = self.wait_status(host, back, requested, SHIP_WINDOW)
         if undone is None:
             return False, (
                 f"the watcher on host {host} did not pick up the rollback to {back} "

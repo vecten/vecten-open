@@ -94,7 +94,7 @@ class FakeGoogle:
     def _may_use(self, key, who, write):
         folder = key.split("/")[0]
         if who == "host":
-            return folder == "bundles" and not write
+            return folder == "ship-status" or (folder == "bundles" and not write)
         return folder in self.components
 
     def _secret(self, method, path, who, body):
@@ -258,13 +258,16 @@ def test_a_refused_token_names_the_account_and_no_detail(agent, fake):
         agent.GcpBackend(settings(), refusing).read_secret("MCP_SIGNING_KEY")
 
 
-def test_bundles_are_read_as_the_host_and_status_is_written_as_the_runtime_account(agent, fake):
+def test_bundles_and_status_are_the_hosts_and_the_rest_the_runtime_accounts(agent, fake):
     fake.objects["bundles/mcp/pointer.json"] = b"{}"
     store = backend(agent, fake)
     assert store.get_object("bundles/mcp/pointer.json") == b"{}"
     assert store.get_object("bundles/mcp/none.tar.gz") is None
-    store.put_object("mcp/ship-status/c 1.json", b"{}")
-    assert fake.objects["mcp/ship-status/c 1.json"] == b"{}"
+    store.put_object(store.status_key("mcp", "mcp", "c 1"), b"{}")
+    assert fake.objects["ship-status/mcp/c 1.json"] == b"{}"
+    assert fake.issued == {"host": 1, "runtime": 0}
+    store.put_object("mcp/x", b"{}")
+    assert fake.issued == {"host": 1, "runtime": 1}
     with pytest.raises(agent.AgentError, match="HTTP 403"):
         store.put_object("platform/x", b"")
 
@@ -458,7 +461,7 @@ def test_the_watcher_ships_the_pointed_release_once_and_reports_it(agent, fake, 
     fake.objects["bundles/mcp/pointer.json"] = json.dumps(pointer).encode()
     fake.objects[f"bundles/mcp/{COMMIT}.tar.gz"] = b"bundle"
     assert watch() == f"shipped {COMMIT}"
-    status = json.loads(fake.objects[f"mcp/ship-status/{COMMIT}.json"])
+    status = json.loads(fake.objects[f"ship-status/mcp/{COMMIT}.json"])
     assert status["ok"] and status["running"] == COMMIT
     assert status["requested_at"] == pointer["requested_at"]
     assert "was handled" in watch() and run.ships == 1
@@ -475,7 +478,7 @@ def test_the_watcher_follows_a_component_that_moved_to_another_host(agent, fake,
         return agent.watch(releases, FakeRun(), http=fake, sleep=lambda s: None)
 
     assert "is missing" in watch()
-    assert f"mcp/ship-status/{COMMIT}.json" in fake.objects
+    assert f"ship-status/mcp/{COMMIT}.json" in fake.objects
     assert agent.load_watch_config(agent.WATCH_CONFIG) == settings()
 
 
@@ -496,7 +499,7 @@ def test_a_pointer_waits_until_the_current_settings_can_be_read(agent, fake, tmp
     assert set(fake.objects) == {"bundles/mcp/pointer.json"}
     fake.watch_status = 200
     assert "is missing" in watch()
-    assert f"platform/ship-status/{COMMIT}.json" in fake.objects
+    assert f"ship-status/mcp/{COMMIT}.json" in fake.objects
 
 
 def test_unusable_watch_settings_fail_the_run_and_keep_the_file(agent, fake, tmp_path):

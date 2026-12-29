@@ -54,14 +54,18 @@ class Bucket:
 
 
 class WatchedStorage:
-    """The bucket as the fake watcher writes to it, so `Bucket.written` lists the CLI's alone."""
+    """The bucket as the fake watcher writes to it, so `Bucket.written` lists the CLI's alone.
+
+    Each host here runs the one component it is named after, which the fake files a status by.
+    """
 
     def __init__(self, bucket):
         self.bucket = bucket
         self.on_put = bucket.on_put
 
     def put(self, _name, key, body):
-        self.bucket.objects[key] = body
+        component, _, commit = key.split("/")
+        self.bucket.objects[f"ship-status/{component}/{commit}"] = body
 
 
 @pytest.fixture
@@ -161,11 +165,24 @@ def test_no_authorities_send_nothing(env, monkeypatch):
     assert env.bucket.written == []
 
 
+def test_a_status_in_a_folder_containers_write_is_not_read(env):
+    env.watcher.silent.add("mcp")
+
+    def forge(_bucket, key, body):
+        if key == "bundles/mcp/pointer.json":
+            doc = {"ok": True, "requested_at": json.loads(body)["requested_at"]}
+            env.bucket.objects[f"mcp/ship-status/{COMMIT}.json"] = json.dumps(doc).encode()
+
+    env.bucket.on_put.append(forge)
+    with pytest.raises(Failure, match="did not pick up"):
+        env.ship()
+
+
 def test_an_earlier_status_of_the_same_commit_is_not_this_ships_answer(env):
     env.watcher.silent.add("mcp")
     _shipped_before(env, "mcp", COMMIT)
     stale = {"ok": True, "line": "shipped", "requested_at": "2026-10-01T00:00:00.000000Z"}
-    env.bucket.objects[f"mcp/ship-status/{COMMIT}.json"] = json.dumps(stale).encode()
+    env.bucket.objects[f"ship-status/mcp/{COMMIT}.json"] = json.dumps(stale).encode()
     with pytest.raises(Failure) as caught:
         env.ship()
     message = caught.value.message

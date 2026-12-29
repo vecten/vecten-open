@@ -32,7 +32,7 @@ Bootstrap runs under the operator's login and creates everything that carries a 
 | --- | --- | --- |
 | `vecten-deploy` | The apply and ship workflows | Compute, Cloud SQL, Secret Manager, Storage and Service Networking Admin on the project; Service Account User on the host accounts; the custom DNS role on the zone |
 | `vecten-plan` | Pull requests and pushes to main | [Viewer roles, reading the state, writing the lock object](spikes/G6.md) |
-| Host account, one per host | The root-owned agent | Reading its bundles; the `setup` scope on the setup host; minting tokens for its runtime account |
+| Host account, one per host | The root-owned agent | Reading its bundles; writing its ship status; the `setup` scope on the setup host; minting tokens for its runtime account |
 | Runtime account, one per host | The containers | Its components' secret scopes and bucket folders; on the MCP host, three build records |
 
 The setup host stores the credentials it generates in secrets that Terraform creates empty. It gets the right to add and read versions on exactly those.
@@ -58,9 +58,9 @@ The rule goes in before the VM's first container, not with its first release: th
 
 On 28 December 2026 a throwaway VM ran the module's user data, with two containers that kept asking for a token across a reboot. The guard was done 6.6 seconds before Docker was up, neither container got a token, and names always resolved. A container on the host's network did get one.
 
-The agent works as the runtime account wherever the host account holds no right: it reads the component's secrets and writes the ship status with a token it mints. The host account reads the bundles and the `setup` scope and writes the generated credentials.
+The agent works as the runtime account wherever the host account holds no right: it reads the component's secrets with a token it mints. The host account reads the bundles and the `setup` scope and writes the generated credentials and the ship status. The status has a folder of its own, because DAG code can write the component's folder, and CI rolls a host back to the release its status names.
 
-Which components a host runs can change after its first boot, and its runtime account's rights change with them. User data runs once, so Terraform also keeps the watcher's settings in a metadata entry, `vecten-watch`, which the watcher reads on every run. A run that cannot read it stops before the pointer and the timer repeats it, because a ship on outdated settings would report to a folder CI does not watch.
+Which components a host runs can change after its first boot, and its runtime account's rights change with them. User data runs once, so Terraform also keeps the watcher's settings in a metadata entry, `vecten-watch`, which the watcher reads on every run. A run that cannot read it stops before the pointer and the timer repeats it, because a ship on outdated settings would read secrets as the wrong account.
 
 The VM agent stays on the standard library of Python 3.9. Its copy in `terraform/gcp` is byte-identical, as Scaleway's is.
 
