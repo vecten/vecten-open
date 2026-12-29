@@ -1023,8 +1023,9 @@ class GcpBackend(Backend):
     The metadata server gives the host account's token. That account reads the bundles and the
     `setup` scope, writes the ship status and the generated credentials, and mints tokens for
     the runtime account, which alone holds the scopes and folders of the host's components. A
-    logical name `NAME` of scope `s` is the secret `<prefix>-<s>-<NAME>`. Terraform creates each secret a VM writes
-    without a version, because a right on one secret needs the secret to exist.
+    logical name `NAME` of scope `s` is the secret `<prefix>-<s>-<NAME>`. Terraform creates each
+    secret a VM writes without a version, because a right on one secret needs the secret to
+    exist.
     """
 
     def __init__(self, host: dict, http: Http | None = None):
