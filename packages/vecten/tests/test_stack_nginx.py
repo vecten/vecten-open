@@ -191,16 +191,17 @@ def test_any_dns_name_fits_the_server_name_bucket(mode):
     assert len(found) == 1 and int(found[0]) >= slot + 8
 
 
-@pytest.mark.parametrize("mode", ["local", "vm"])
-def test_mcp_receives_the_host_the_client_sent_port_included(mode):
-    # The MCP accepts only requests addressed to its issuer's host and port; on the laptop the
-    # issuer is https://mcp.localhost:8443, and $host would drop the :8443 and get a 421.
-    hosts = {"airflow": "airflow.localhost:8443", "mcp": "mcp.localhost:8443"}
-    conf = generate_nginx_conf(["platform", "mcp"], hosts, mode)
-    mcp = next(b for b in servers(conf) if "server_name mcp.localhost" in b and "listen 443" in b)
-    locations = _locations(mcp)
-    assert locations
-    for body in locations.values():
-        if "set $upstream http://mcp-server:8001;" in body:
-            assert "proxy_set_header Host $http_host;" in body
-            assert "proxy_set_header Host $host;" not in body
+@pytest.mark.parametrize(
+    ("mode", "host"), [("local", "mcp.localhost:8443"), ("vm", "mcp.data.acme.com")]
+)
+def test_mcp_receives_its_configured_host_whatever_the_client_sent(mode, host):
+    # The MCP compares Host with its issuer's host and port byte for byte, so a client's
+    # `:443` or uppercase letters, or a port NGINX's $host dropped, would get a 421.
+    conf = generate_nginx_conf(["mcp"], {"mcp": host}, mode, admin_allow=["203.0.113.0/24"])
+    server = next(b for b in servers(conf) if "listen 443 ssl;" in b and "/etc/" in b)
+    proxied = {
+        path: re.findall(r"proxy_set_header Host (.+);", body)
+        for path, body in _locations(server).items()
+        if "set $upstream http://mcp-server:8001;" in body
+    }
+    assert proxied == {"/admin": [host], "/": [host]}

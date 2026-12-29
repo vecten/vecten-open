@@ -72,10 +72,10 @@ NGINX SHALL route the Airflow hostname to Airflow and the MCP hostname to the MC
 - **WHEN** a client requests `https://mcp.<domain>/`
 - **THEN** the MCP server answers, with the MCP endpoint, login and consent pages and the panel under it
 
-#### Scenario: MCP host on a non-default port
+#### Scenario: Host the MCP receives
 
-- **WHEN** a client requests `https://mcp.localhost:8443/mcp` on the laptop
-- **THEN** NGINX forwards the `Host` the client sent, port included, so the MCP server, which accepts only requests addressed to its issuer's host and port, answers rather than refusing with 421
+- **WHEN** a client requests the MCP hostname, on the laptop's `mcp.localhost:8443` or a deployed `mcp.<domain>`, whatever port or letter case its `Host` header carries
+- **THEN** NGINX sends the MCP server the configured host, with the port when it is not 443, so the server, which accepts only its issuer's exact host and port, answers rather than refusing with 421
 
 #### Scenario: Service host
 

@@ -46,9 +46,10 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - Claude Code can sign in to the MCP: a client metadata document that registers an
   `http://localhost` redirect may now use the port it picks at sign-in, as one that registers
   `127.0.0.1` already could ([#288](https://github.com/vecten/vecten-open/issues/288)).
-- On the laptop stack, MCP clients reach the server at `https://mcp.localhost:8443/mcp`: NGINX
-  now forwards the host with its port, which the server's host check requires, where every MCP
-  request was refused with 421 after sign-in ([#290](https://github.com/vecten/vecten-open/issues/290)).
+- On the laptop stack, MCP clients reach the server at `https://mcp.localhost:8443/mcp`: every
+  request after sign-in was refused with 421, because NGINX dropped the port the server's host
+  check requires. NGINX now sends the configured host, port included, whatever form of it the
+  client wrote ([#290](https://github.com/vecten/vecten-open/issues/290)).
 - Airflow's sign-in page answers 503 when the OpenID Connect provider's metadata names another
   issuer, under authlib 1.10 as before; it answered 500.
 
