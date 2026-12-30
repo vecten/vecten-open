@@ -45,6 +45,13 @@ are out of sync.
 `make setup` installs the packages, enables the pre-commit hook and reports which tools each
 test tier below still needs; `make setup BROWSERS=1` also installs Playwright's browsers.
 
+The dev container in `.devcontainer/` has the pinned Python and Terraform, and installs the
+packages when it is created. It keeps its virtual environment outside the checkout, so it never
+replaces yours, and it leaves Git hooks alone: run `make hooks` to enable the pre-commit hook. Open
+it from a full clone; in a Git worktree the packages install but Git does not work. Choose "vecten
+with Docker" for the Docker tests and image builds. That one runs privileged, so do not treat it
+as a sandbox for code you do not trust.
+
 `make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, ty, the comment
 lint on what your branch adds, the wheel and versions checks, and the unit suite. It first
 checks that your branch has every commit of the open release branch (`main` for a hotfix), since
@@ -157,8 +164,8 @@ urgent bug that is not a vulnerability goes to the release branch. A maintainer 
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`fix(mcp): …`, `docs: …`). The template asks what changed, why, which tests ran and whether a
-spec or a doc moved. A change a user would notice adds a line under `[Unreleased]` in the
-[changelog](CHANGELOG.md), in the same pull request.
+spec or a doc moved. A change a user would notice adds a changelog fragment, one file under
+[changes/](changes/README.md), in the same pull request.
 Name the issue a pull request fixes with a closing keyword at the start of a line or sentence
 (`Fixes #123.`); the issue closes when the pull request merges into the release branch, not
 when the release reaches `main`. A keyword in inline code, a code block or a quote closes nothing.
@@ -168,8 +175,9 @@ when the release reaches `main`. A keyword in inline code, a code block or a quo
 For maintainers. Versions follow [Semantic Versioning](https://semver.org/), the four
 distributions share one, and the tag is `v<version>`.
 
-1. As the last commit on the release branch: move the `[Unreleased]` entries of the changelog
-   under `## [<version>] - <date>`, update the compare links at its foot, run
+1. As the last commit on the release branch: run `make changelog VERSION=<version>`, which
+   moves the fragments in `changes/` and any `[Unreleased]` entries under
+   `## [<version>] - <date>` and updates the compare links (`DRY_RUN=1` shows it first), run
    `uv run vecten dev bump-version <version>` and confirm the lock with
    `uv sync --locked --all-packages`. Until this commit the branch reports the released
    version.
@@ -209,4 +217,5 @@ history, and the next release would conflict in every file the bump edits.
 ## What to expect
 
 We read every new issue and pull request within five working days. Releases are cut by the
-maintainers; the [changelog](CHANGELOG.md) says what shipped.
+maintainers; the [changelog](CHANGELOG.md) says what shipped, and [changes/](changes/) holds
+what has merged for the next release.

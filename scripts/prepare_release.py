@@ -35,9 +35,18 @@ ROOT_FILES = {
     "scripts/check_tools.py",
     "scripts/base_check.py",
     "scripts/comment_lint.py",
+    "scripts/collect_changes.py",
     "scripts/preflight.py",
 }
-PUBLIC_DIRS = {"packages", "terraform", "images", "plugins", ".claude-plugin", ".github"}
+PUBLIC_DIRS = {
+    "packages",
+    "terraform",
+    "images",
+    "plugins",
+    ".claude-plugin",
+    ".github",
+    "changes",
+}
 # Listed one by one, so a doc added under docs/ stays internal until it is named here.
 PUBLIC_DOCS = {
     "docs/GLOSSARY.md",

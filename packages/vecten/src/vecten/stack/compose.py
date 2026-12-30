@@ -25,6 +25,7 @@ from vecten_shared.config import (
 )
 from vecten_shared.declarations import component_for, secret_problem
 from vecten_shared.extension_record import RECORD_FILE, Extension, read_record
+from vecten_shared.local_front_door import LOCAL_HTTPS_PORT
 from vecten_shared.names import SECRET_NAME, SECRET_RULE
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import (
@@ -46,11 +47,10 @@ STACK_DIR = Path(".vecten") / "stack"
 # from the stack directory, so the mount source is relative to it.
 LOCAL_ARTIFACTS = Path(".vecten") / "artifacts"
 LOCAL_ARTIFACTS_SOURCE = "../artifacts"
-LOCAL_HTTPS_PORT = 8443
 # Not 8080: that is Airflow's own default host port, so another local Airflow likely holds it.
 LOCAL_HTTP_PORT = 8480
 # Plain HTTP on loopback: the Airflow MCP server signs in to Airflow's own auth manager here,
-# which the self-signed certificate in front of 8443 would block.
+# which the self-signed certificate in front of LOCAL_HTTPS_PORT would block.
 LOCAL_AIRFLOW_API_PORT = 8482
 # On a VM the secret files live on tmpfs, rebuilt by the agent on every ship and at boot.
 VM_RUN_DIR = "/run/vecten"

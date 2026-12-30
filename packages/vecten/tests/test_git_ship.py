@@ -623,7 +623,7 @@ def test_only_a_git_sources_files_keep_their_executable_bit():
 # Every tar byte is pinned with fixed agent/SQL inputs. Gzip bytes depend on the zlib build.
 UNCHANGED_BUNDLES = {
     "platform": "4265f8a180e238d6cbfa1366fe699f96315c6f5ffda4b6443c9c096cc8529def",
-    "mcp": "2450f4ab4215e2e2f4d6145ef764651edea4da9956f9bca66f968bcfdf62646f",
+    "mcp": "e8642f0caf0af3dd5d904f71733bf8e1b8f26a4b089b6c4feba51c38e4ed3836",
 }
 
 
