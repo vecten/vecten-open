@@ -20,6 +20,13 @@ locals {
       role       = "roles/storage.objectViewer"
       expression = "resource.name.startsWith('${local.objects}bundles/${h}/')"
     } },
+    # Outside the components' folders, where DAG code could write a status of its own. A second
+    # ship of one commit replaces the status, which takes the right to delete.
+    { "${h}/ship-status" = {
+      member     = var.host_accounts[h].host
+      role       = "roles/storage.objectUser"
+      expression = "resource.name.startsWith('${local.objects}ship-status/${h}/')"
+    } },
     { for c in cs : "${h}/prefix/${c}" => {
       member     = var.host_accounts[h].runtime
       role       = "roles/storage.objectUser"

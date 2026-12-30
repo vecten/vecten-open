@@ -606,11 +606,3 @@ def test_protection_is_lifted_only_on_what_still_exists(plane, cloud, monkeypatc
 def test_the_bucket_address_is_the_modules():
     text = (ROOT / "terraform/gcp/bucket.tf").read_text()
     assert 'resource "google_storage_bucket" "artifacts"' in text
-
-
-def test_shipping_is_refused(plane):
-    with pytest.raises(Failure) as exc:
-        plane.ship_hosts(
-            plane.project_root, plane.config(), "prod", plane.store_outputs(OUTPUTS), "a" * 40
-        )
-    assert exc.value.code == ExitCode.CONFIG and "cannot ship" in exc.value.message

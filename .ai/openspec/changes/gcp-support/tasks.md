@@ -49,8 +49,8 @@ Each group is one pull request into `release/0.3.0`. Groups 1 to 8 add a changel
 
 ## 6. Ship
 
-- [ ] Scaleway's pointer and status protocol in a shared module; Scaleway's tests stay as they are.
-- [ ] Google Cloud's ship on it; a status counts only for the request it answers.
+- [x] Scaleway's pointer and status protocol in a shared module; Scaleway's tests stay as they are.
+- [x] Google Cloud's ship on it; a status counts only for the request it answers.
 
 ## 7. Runtime identity
 

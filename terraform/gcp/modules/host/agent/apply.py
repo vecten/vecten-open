@@ -602,6 +602,10 @@ class Backend:
     def put_object(self, key: str, data: bytes) -> None:
         raise NotImplementedError
 
+    def status_key(self, host: str, component: str, commit: str) -> str:
+        """Where CI reads how a ship of `commit` went; `component` is the host's first."""
+        return f"{component}/ship-status/{commit}.json"
+
 
 class AwsBackend(Backend):
     """Secrets Manager through the `aws` CLI, with the instance role's credentials."""
@@ -1017,10 +1021,11 @@ class GcpBackend(Backend):
     """Secret Manager and Cloud Storage over REST, as one of the host's two service accounts.
 
     The metadata server gives the host account's token. That account reads the bundles and the
-    `setup` scope, writes the generated credentials, and mints tokens for the runtime account,
-    which alone holds the scopes and folders of the host's components. A logical name `NAME`
-    of scope `s` is the secret `<prefix>-<s>-<NAME>`. Terraform creates each secret a VM writes
-    without a version, because a right on one secret needs the secret to exist.
+    `setup` scope, writes the ship status and the generated credentials, and mints tokens for
+    the runtime account, which alone holds the scopes and folders of the host's components. A
+    logical name `NAME` of scope `s` is the secret `<prefix>-<s>-<NAME>`. Terraform creates each
+    secret a VM writes without a version, because a right on one secret needs the secret to
+    exist.
     """
 
     def __init__(self, host: dict, http: Http | None = None):
@@ -1174,7 +1179,13 @@ class GcpBackend(Backend):
         raise AgentError(f"Secret Manager does not serve the new version of {self.describe(name)}")
 
     def _object_token(self, key: str) -> str:
-        return self.host_token() if key.startswith("bundles/") else self.runtime_token()
+        as_host = key.startswith(("bundles/", "ship-status/"))
+        return self.host_token() if as_host else self.runtime_token()
+
+    def status_key(self, host: str, component: str, commit: str) -> str:
+        """Outside every component's folder: DAG code writes those, and CI points the host at
+        the release its status names."""
+        return f"ship-status/{host}/{commit}.json"
 
     def get_object(self, key: str) -> bytes | None:
         quoted = urllib.parse.quote(key, safe="")
@@ -2345,7 +2356,7 @@ def _current_watch_config(config: dict, send: Http) -> dict:
     """The settings Terraform last applied, or a failed run that the timer repeats.
 
     User data writes the file at first boot only, and a later apply can change this host's
-    components. A ship on outdated settings reports where CI does not look and marks the
+    components. A ship on outdated settings reads secrets as the wrong account and marks the
     pointer handled, so the file never stands in for an answer.
     """
     status, raw = _retried(
@@ -2565,7 +2576,7 @@ def _requested_before_key(wanted: dict, state_dir: Path) -> bool:
 
 def _report(
     store: Backend,
-    component: str,
+    key: str,
     wanted: dict,
     ok: bool,
     line: str,
@@ -2589,7 +2600,6 @@ def _report(
     if volumes:
         doc["volumes"] = list(volumes)
     body = json.dumps(doc)
-    key = f"{component}/ship-status/{wanted['commit']}.json"
     for attempt in range(1, STATUS_ATTEMPTS + 1):
         try:
             store.put_object(key, body.encode("utf-8"))
@@ -2690,7 +2700,7 @@ def watch(
         with step("status"):
             _report(
                 store,
-                config["components"][0],
+                store.status_key(config["host"], config["components"][0], wanted["commit"]),
                 wanted,
                 ok,
                 line,

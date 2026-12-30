@@ -744,9 +744,11 @@ after, and 15 minutes for every host the same `vecten deploy` handed a key to, s
 server may be new; then it polls each component's health URL. When a poll fails, CI points the
 host back at the previous commit, waits for its status, and fails naming the component. A
 failed agent run restores the previous release by itself and says so in its line; its status
-names the commit the host runs afterwards, and CI points the pointer at that commit, so the
-pointer always names the host's last good release and a later rollback never lands on a
-rejected one. A rejected first ship leaves no pointer. A ship of the commit a host already runs
+names the commit the host runs afterwards. CI points the pointer back at the last release whose
+health polls passed and, when the host runs another one, waits for it to ship that release, so a
+later rollback never lands on one that was rejected or unhealthy. A rejected first ship leaves
+no pointer. A ship of the same commit again keeps the earlier bundle and puts it back before a
+rollback. A ship of the commit a host already runs
 marks the pointer `force`, which makes the watcher ship it again and recreate its containers. A
 ship that finds no status within its window fails naming the host: the VM may still be booting,
 or may not hold its key yet, which `vecten deploy` hands it.

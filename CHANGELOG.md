@@ -16,7 +16,8 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 - The Google Cloud part of `vecten bootstrap`: the project's APIs, state bucket, GitHub sign-in,
   service accounts and their roles.
 - The Google Cloud parts of `deploy`, `user add-admin` and `destroy`, which backs every database
-  up before it removes anything. `init` does not offer Google Cloud yet and `ship` refuses it.
+  up before it removes anything. `init` does not offer Google Cloud yet.
+- `vecten ship` reaches Google Cloud: each VM pulls its release and reports back, as on Scaleway.
 - The agent on the VMs knows Google Cloud: it reads secrets and releases with the VM's own
   accounts, and keeps every container off the address that hands out the VM's credentials.
 
@@ -32,6 +33,12 @@ follow [Semantic Versioning](https://semver.org/); in the 0.x series a minor rel
 
 ### Fixed
 
+- On Scaleway, shipping a commit again replaced the bundle its rollback needs, so a ship that
+  turned out unhealthy was rolled back to itself. The earlier bundle now goes back first. A ship
+  that an error or a cancelled run ends early also puts the last good release back.
+- On Scaleway, a rejected ship took whichever release the VM went back to as the last good one,
+  even one that had failed its health check. It now returns the VM to the last release found
+  healthy.
 - On Azure and Scaleway, DAG code could replace Airflow's encryption and sign-in keys, because the
   platform VM was allowed to write them. `vecten ship` now generates them. In an existing
   environment, the next `vecten deploy` takes that right from the VM on Azure, and on Scaleway

@@ -1,5 +1,5 @@
-"""Google Cloud as `vecten.deploy.control.ControlPlane`: bootstrap, provisioning, admin access and
-destroy; shipping is refused.
+"""Google Cloud as `vecten.deploy.control.ControlPlane`: bootstrap, provisioning, admin access,
+shipping by pull and destroy.
 
 The CLI signs with Google's application default credentials: the human's login on the laptop, the
 workflow's federated identity in CI.
@@ -8,6 +8,7 @@ workflow's federated identity in CI.
 from __future__ import annotations
 
 import json
+import tempfile
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from vecten import git_extensions
+from vecten.deploy.bundle import build_host_bundle, prepare_bundle_metadata
 from vecten.deploy.control import (
     DESTROYING_VAR,
     CloudBootstrap,
@@ -23,6 +26,7 @@ from vecten.deploy.control import (
     postgres_keys,
 )
 from vecten.deploy.gcp import bootstrap, sql
+from vecten.deploy.gcp import ship as ship_mod
 from vecten.deploy.gcp.api import Api
 from vecten.deploy.guards import in_actions, require_bootstrapped
 from vecten.deploy.names import account_email, gcp_host_accounts, rds_identifier
@@ -33,6 +37,7 @@ from vecten.deploy.outputs import (
     save_outputs,
     write_outputs,
 )
+from vecten.deploy.shipping import ship_order
 from vecten.deploy.snowflake import snowflake_root
 from vecten.deploy.terraform import TerraformRoot
 from vecten.deploy.tfvars import check_tfvars, environment_projects, root_var_file
@@ -47,7 +52,7 @@ from vecten_shared.provider.environment import (
 )
 from vecten_shared.provider.gcp import GcpRuntimeProvider, gcp_secret_name
 from vecten_shared.storage import open_store
-from vecten_shared.storage.gcs import GcsStore
+from vecten_shared.storage.gcs import GcsStore, open_gcs_store
 
 CLOUD_ROOT = bootstrap.CLOUD_ROOT
 PUBLIC_CIDRS = "database_public_cidrs"
@@ -102,6 +107,16 @@ class GcpControlPlane(GcpRuntimeProvider):
     def __init__(self, project_root: Path, env: str):
         super().__init__(project_root, env)
         self.orphaned_volumes: dict[str, list[str]] = {}
+        # Values read or written in this process, so no line a VM reports can carry one.
+        self._known: set[str] = set()
+
+    def get_secret(self, name: str) -> str:
+        value = super().get_secret(name)
+        self._known.add(value)
+        return value
+
+    def known_values(self) -> set[str]:
+        return set(self._known)
 
     def may_write(self, name: str) -> bool:
         return True
@@ -413,6 +428,7 @@ class GcpControlPlane(GcpRuntimeProvider):
                 f"the admin secret {name} is not username/password JSON",
                 details={"secret": name},
             )
+        self._known.add(password)
         return user, password
 
     def after_cloud_apply(self, outputs: EnvironmentOutputs) -> None:
@@ -520,6 +536,7 @@ class GcpControlPlane(GcpRuntimeProvider):
         # Terraform makes the administrators' secrets too, one per instance.
         if name not in declared and not name.startswith("SETUP_"):
             self._ensure_secret(name)
+        self._known.add(value)
         super().put_secret(name, value)
 
     def _ensure_secret(self, name: str) -> None:
@@ -544,9 +561,40 @@ class GcpControlPlane(GcpRuntimeProvider):
         *,
         sources: Mapping[str, Path] | None = None,
     ) -> list[str]:
-        raise Failure(
-            ExitCode.CONFIG, "this version of vecten cannot ship to Google Cloud; nothing was sent"
+        """Build and ship one bundle per host, setup host first; stops at the first failure."""
+        self._check_env(env)
+        shipped: list[str] = []
+        self.orphaned_volumes = {}
+        metadata = prepare_bundle_metadata(
+            project_root,
+            config,
+            commit,
+            with_mcp=any("mcp" in host.components for host in outputs.hosts.values()),
         )
+        store = open_gcs_store(outputs.bucket)
+        with tempfile.TemporaryDirectory(prefix="vecten-bundles-") as tmp:
+            if sources is None:
+                # Every source is fetched and checked before any host changes.
+                sources = git_extensions.write_sources(project_root, config, Path(tmp) / "sources")
+            authorities = ship_mod.postgres_authorities(outputs)
+            for host in ship_order(outputs):
+                bundle = build_host_bundle(
+                    project_root,
+                    config,
+                    env,
+                    outputs,
+                    host,
+                    commit,
+                    Path(tmp),
+                    postgres_authorities=authorities,
+                    metadata=metadata,
+                    sources=sources,
+                )
+                self.orphaned_volumes[host] = ship_mod.ship_host(
+                    store, outputs, self.known_values, host, bundle, commit
+                )
+                shipped.append(host)
+        return shipped
 
     def final_snapshots(
         self,

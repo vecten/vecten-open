@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
+from vecten.deploy import pull_ship
 from vecten_shared.provider import scope_for
 from vecten_shared.provider.scaleway import scaleway_secret_path
 
@@ -1134,6 +1135,53 @@ def test_a_forced_pointer_reships_the_current_release_over_itself(agent, tmp_pat
         "running": COMMIT_A,
         "log": [],
     }
+
+
+@pytest.mark.parametrize("status_lost", [False, True])
+@pytest.mark.parametrize("before", [COMMIT_A, COMMIT_B])
+def test_a_keyed_server_is_put_back_on_the_replaced_release(agent, tmp_path, before, status_lost):
+    class Objects:
+        def __init__(self, objects):
+            self.objects = objects
+
+        def get(self, key):
+            return self.objects.get(key)
+
+        def put(self, key, data):
+            self.objects[key] = data
+
+        def put_file(self, key, path):
+            self.objects[key] = path.read_bytes()
+
+        def delete(self, key):
+            self.objects.pop(key, None)
+
+    watch_config(agent)
+    write_key(agent)
+    releases = tmp_path / "releases"
+    fake = FakeScaleway()
+    for commit in (COMMIT_A, COMMIT_B):
+        fake.objects[f"bundles/platform/{commit}.tar.gz"] = bundle_bytes()
+    run = ShipRun(ship_code=0)
+    # A first ship leaves `force` on the pointer the watcher recorded as handled.
+    pointer(fake, before, requested_at="2026-10-18T10:00:00.000000Z", force=True)
+    agent.watch(releases, run, http=fake, sleep=lambda s: None)
+    replaced = json.loads(fake.objects["bundles/platform/pointer.json"])
+    pointer(fake, COMMIT_A, requested_at="2026-10-18T11:00:00.000000Z", force=True)
+    if status_lost:
+        fake.fail("PUT", f"{S3_ROOT}platform/ship-status/", 500)
+        with pytest.raises(agent.AgentError):
+            agent.watch(releases, run, http=fake, sleep=lambda s: None)
+        fake.failures.clear()
+    else:
+        agent.watch(releases, run, http=fake, sleep=lambda s: None)
+    assert len(run.ships()) == 2
+    pull_ship.restore_pointer(
+        Objects(fake.objects), "platform", replaced, new_server=True, force=before == COMMIT_A
+    )
+    agent.watch(releases, run, http=fake, sleep=lambda s: None)
+    assert len(run.ships()) == 3
+    assert (releases / "current").resolve().name == before
 
 
 def test_a_rollback_pointer_to_the_current_release_without_force_is_not_reshipped(agent, tmp_path):
