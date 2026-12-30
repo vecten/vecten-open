@@ -24,6 +24,8 @@ browser = [
 ]
 dev = [
     "pytest>=9.1,<10",
+    "pytest-cov>=7,<8",
+    "pytest-randomly>=4,<5",
     "pytest-timeout>=2.3,<3",
     "ruff>=0.17,<0.18",
     "httpx>=0.28,<1",
@@ -59,11 +61,29 @@ markers = [
     "terraform: runs the terraform binary with providers from the registry",
     "snowflake_live: runs against a real Snowflake account (the snowflake-live workflow)",
 ]
-addopts = ["--import-mode=importlib"]
+# Installed, pytest-randomly shuffles every run; `-p randomly` (`make shuffle`) turns it back on.
+addopts = ["--import-mode=importlib", "-p", "no:randomly"]
 timeout = 600
 filterwarnings = [
     "error",
 ]
+
+[tool.coverage.run]
+source = [
+    "packages/vecten/src",
+    "packages/vecten-platform/src",
+    "packages/vecten-mcp/src",
+    "packages/vecten-shared/src",
+]
+# CI combines one data file per shard; paths must match across runners.
+relative_files = true
+
+[tool.coverage.report]
+# Catches a large untested addition. Code that only the live tiers exercise counts as uncovered,
+# so the floor sits well below the measured coverage.
+fail_under = 90.0
+precision = 1
+skip_covered = true
 
 [tool.ty.environment]
 python-version = "3.14"

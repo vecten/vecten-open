@@ -37,8 +37,10 @@ def suite(tmp_path):
 
 
 def collected(suite: Path, *args: str) -> subprocess.CompletedProcess:
+    # The suite has its own pytest.ini, so the repository's opt-out of pytest-randomly is not read.
+    plugins = ["-p", "no:cacheprovider", "-p", "no:randomly"]
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *args],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", *plugins, *args],
         cwd=suite,
         capture_output=True,
         text=True,

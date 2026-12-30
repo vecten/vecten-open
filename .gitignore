@@ -23,3 +23,7 @@ dist/
 
 # Skill-evaluation runs: projects, command logs and the person's inbox
 .eval-runs/
+
+# Coverage data from `make test` and the CI shards
+.coverage
+.coverage.*
