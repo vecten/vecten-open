@@ -196,7 +196,9 @@ def test_every_docs_page_is_exported():
 def test_every_root_file_the_tests_and_ci_need_is_exported():
     # The root conftest defines --shard, which CI passes, and closes the state stores whose
     # ResourceWarnings would otherwise fail the suite under filterwarnings = error.
-    assert {"conftest.py", "pyproject.toml", "uv.lock"} <= exporter().ROOT_FILES
+    # test_versions.py reads renovate.json.
+    needed = {"conftest.py", "pyproject.toml", "uv.lock", "renovate.json"}
+    assert needed <= exporter().ROOT_FILES
 
 
 def test_every_script_the_makefile_runs_is_exported():

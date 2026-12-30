@@ -25,6 +25,7 @@ ROOT_FILES = {
     ".terraform-version",
     "pyproject.toml",
     "uv.lock",
+    "renovate.json",
     ".python-version",
     ".gitignore",
     ".dockerignore",

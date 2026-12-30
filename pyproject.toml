@@ -8,6 +8,12 @@ description = "Workspace root for Vecten Open; not published."
 package = false
 # dlt requires orjson, whose advisories have no fixed release, and runs on simplejson without it.
 override-dependencies = ["orjson; python_version < '0'"]
+# Renovate's lock maintenance re-resolves everything; this holds every lock change to
+# releases at least 14 days old, as renovate.json's minimumReleaseAge does for single updates.
+exclude-newer = "14 days"
+# The CI browser image has no release timestamp for Renovate to age, so the two move together
+# without one; playwright is only in the browser group CI runs.
+exclude-newer-package = { playwright = false }
 
 [tool.uv.workspace]
 members = ["packages/*"]
@@ -20,7 +26,8 @@ vecten-shared = { workspace = true }
 
 [dependency-groups]
 browser = [
-    "playwright>=1.56,<2",
+    # Exact: the CI browser image (versions.toml [ci]) holds this release's browser builds.
+    "playwright==1.64.1",
 ]
 dev = [
     "pytest>=9.1,<10",

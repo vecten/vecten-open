@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROBE_TIMEOUT_SECONDS = 30
+# The first uv that parses pyproject.toml's `exclude-newer = "14 days"` and
+# `exclude-newer-package = { playwright = false }`, and the uv.lock they produce.
+MIN_UV_VERSION = (0, 9, 25)
 # The test suite isolates Git from the developer's config with GIT_CONFIG_GLOBAL, which
 # arrived in Git 2.32.
 MIN_GIT_VERSION = (2, 32)
@@ -27,7 +30,12 @@ class ToolSpec:
 
 
 TOOLS = (
-    ToolSpec("uv", True, "every target", "https://docs.astral.sh/uv/getting-started/installation/"),
+    ToolSpec(
+        "uv",
+        True,
+        "every target",
+        "install uv 0.9.25 or later, https://docs.astral.sh/uv/getting-started/installation/",
+    ),
     ToolSpec("git", True, "every target", "install Git 2.32 or later"),
     ToolSpec("docker", False, "make e2e, make images", "install Docker Desktop or Colima"),
     ToolSpec("terraform", False, "make terraform", "tenv tf install (reads .terraform-version)"),
@@ -69,10 +77,16 @@ def evaluate(
     return checks
 
 
+def _release(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
 def _problem(name: str, version: str | None, docker_running: bool, pin: str) -> str | None:
     if version is None:
         return "not found"
-    if name == "git" and tuple(int(p) for p in version.split(".")[:2]) < MIN_GIT_VERSION:
+    if name == "uv" and _release(version) < MIN_UV_VERSION:
+        return "older than 0.9.25"
+    if name == "git" and _release(version) < MIN_GIT_VERSION:
         return "older than 2.32"
     if name == "docker" and not docker_running:
         return "daemon not running"
