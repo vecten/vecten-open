@@ -53,8 +53,10 @@ with Docker" for the Docker tests and image builds. That one runs privileged, so
 as a sandbox for code you do not trust.
 
 `make preflight` runs what CI's lint and unit jobs run: the lock sync, ruff, ty, the comment
-lint on what your branch adds, the wheel and versions checks, and the unit suite. `make help`
-lists the other targets, one per command below.
+lint on what your branch adds, the wheel and versions checks, and the unit suite. It first
+checks that your branch has every commit of the open release branch (`main` for a hotfix), since
+CI checks the merge with it, and stops there if it doesn't. When it can't reach the remote or
+finds no single open release branch, it warns and runs the rest. `make help` lists the other targets, one per command below.
 
 Lint with `uv run ruff check .` and `uv run ruff format --check .`, and type check with
 `uv run ty check`, which CI runs and which must report nothing. Fix the type rather than

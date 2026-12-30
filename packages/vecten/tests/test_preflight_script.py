@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 SCRIPT = Path(__file__).parents[3] / "scripts" / "preflight.py"
+BASE_CHECK = SCRIPT.with_name("base_check.py")
 # A shell's background job starts with SIGINT ignored, the child inherits that, and Python then
 # installs no Ctrl-C handler; preflight from a terminal has SIGINT live. Restoring it in the child
 # itself avoids preexec_fn, which is unsafe in a threaded parent such as an xdist worker.
@@ -35,15 +36,18 @@ def preflight():
     del sys.modules["preflight"]
 
 
-def fake_runner(preflight, codes):
+def fake_runner(preflight, codes, tails=None):
     """Runs nothing: each target exits with its code from `codes`, after 2 s, logging one line."""
+    tails = tails or {}
     calls = []
 
     def run(step, log, tick):
         calls.append(step.target)
         tick(1.0)
         return preflight.StepRun(
-            exit_code=codes.get(step.target, 0), seconds=2.0, tail=(f"{step.target} output",)
+            exit_code=codes.get(step.target, 0),
+            seconds=2.0,
+            tail=tails.get(step.target, (f"{step.target} output",)),
         )
 
     return run, calls
@@ -62,8 +66,13 @@ def test_every_step_passing_reports_each_and_a_passing_summary(preflight, tmp_pa
     assert all(r.outcome is preflight.StepOutcome.PASSED for r in results)
     lines = stream.getvalue().splitlines()
     assert lines[0] == f"Preflight: CI's lint and unit jobs (logs in {tmp_path})"
-    assert lines[2].startswith("[1/7] Sync the lock ") and lines[2].endswith("✓ passed   2.0s")
-    assert lines[-1] == "✓ Preflight passed: 7 steps in 14.0s"
+    assert lines[2].startswith(f"[1/{len(preflight.STEPS)}] {preflight.STEPS[0].title} ")
+    assert lines[2].endswith("✓ passed   2.0s")
+    total = len(preflight.STEPS)
+    assert (
+        lines[-1]
+        == f"✓ Preflight passed: {total} steps in {preflight.format_duration(2.0 * total)}"
+    )
 
 
 def test_a_failing_step_lets_the_rest_run_and_shows_its_log_tail(preflight, tmp_path):
@@ -77,7 +86,8 @@ def test_a_failing_step_lets_the_rest_run_and_shows_its_log_tail(preflight, tmp_
     assert f"── Ruff lint and format failed: end of {tmp_path / 'lint.log'}" in out
     assert "    lint output\n" in out
     assert out.splitlines()[-1] == (
-        "✗ Preflight failed: Ruff lint and format (1 of 7 steps). Fix it and rerun make preflight."
+        f"✗ Preflight failed: Ruff lint and format (1 of {len(preflight.STEPS)} steps). "
+        "Fix it and rerun make preflight."
     )
 
 
@@ -85,10 +95,47 @@ def test_a_failed_sync_skips_every_later_step(preflight, tmp_path):
     run, calls = fake_runner(preflight, {"sync": 2})
     reporter, stream = plain(preflight)
     results = preflight.run_preflight(preflight.STEPS, run, tmp_path, reporter)
-    assert calls == ["sync"]
-    assert [r.outcome for r in results[1:]] == [preflight.StepOutcome.SKIPPED] * 6
+    assert calls == ["base", "sync"]
+    skipped = len(preflight.STEPS) - 2
+    assert [r.outcome for r in results[2:]] == [preflight.StepOutcome.SKIPPED] * skipped
     assert "– skipped" in stream.getvalue()
-    assert "6 skipped" in stream.getvalue().splitlines()[-1]
+    assert f"{skipped} skipped" in stream.getvalue().splitlines()[-1]
+
+
+def test_a_branch_behind_its_base_stops_before_any_other_step(preflight, tmp_path):
+    run, calls = fake_runner(preflight, {"base": 2})
+    reporter, stream = plain(preflight)
+    results = preflight.run_preflight(preflight.STEPS, run, tmp_path, reporter)
+    assert calls == ["base"]
+    assert preflight.exit_code(results) == 1
+    assert "    base output\n" in stream.getvalue()
+
+
+def test_a_warning_shows_in_the_step_line_and_the_summary_without_failing(preflight, tmp_path):
+    tail = ("uv run ...", f"{preflight.WARNING_PREFIX}base check skipped: no network")
+    run, calls = fake_runner(preflight, {}, {"base": tail})
+    reporter, stream = plain(preflight)
+    results = preflight.run_preflight(preflight.STEPS, run, tmp_path, reporter)
+    assert calls == [s.target for s in preflight.STEPS]
+    assert results[0].outcome is preflight.StepOutcome.WARNED
+    assert preflight.exit_code(results) == 0
+    out = stream.getvalue()
+    assert "! warning   2.0s" in out
+    assert "\n! base check skipped: no network\n" in out
+    assert out.splitlines()[-1].startswith("✓ Preflight passed with 1 warning: ")
+
+
+def test_a_warning_still_shows_when_another_step_fails(preflight, tmp_path):
+    tail = (f"{preflight.WARNING_PREFIX}base check skipped: no network",)
+    run, _ = fake_runner(preflight, {"lint": 1}, {"base": tail})
+    reporter, stream = plain(preflight)
+    results = preflight.run_preflight(preflight.STEPS, run, tmp_path, reporter)
+    assert preflight.exit_code(results) == 1
+    assert "\n! base check skipped: no network\n" in stream.getvalue()
+
+
+def test_the_base_check_marks_warnings_the_way_preflight_reads_them(preflight):
+    assert f'WARNING_PREFIX = "{preflight.WARNING_PREFIX}"' in BASE_CHECK.read_text()
 
 
 def test_a_live_terminal_redraws_the_line_with_the_elapsed_time(preflight, tmp_path):
@@ -97,7 +144,7 @@ def test_a_live_terminal_redraws_the_line_with_the_elapsed_time(preflight, tmp_p
     reporter = preflight.TerminalReporter(stream, color=True, live=True)
     preflight.run_preflight(preflight.STEPS[:1], run, tmp_path, reporter)
     out = stream.getvalue()
-    assert "\r[1/1] Sync the lock" in out and "1.0s" in out
+    assert f"\r[1/1] {preflight.STEPS[0].title}" in out and "1.0s" in out
     assert "\x1b[32m✓ passed\x1b[0m" in out
 
 
@@ -106,6 +153,11 @@ def test_a_live_terminal_redraws_the_line_with_the_elapsed_time(preflight, tmp_p
 )
 def test_durations_read_as_seconds_then_minutes(preflight, seconds, text):
     assert preflight.format_duration(seconds) == text
+
+
+def test_the_base_check_runs_first(preflight):
+    # It takes seconds and needs no synced environment, so a stale branch fails at once.
+    assert [s.target for s in preflight.STEPS[:2]] == ["base", "sync"]
 
 
 def test_the_steps_are_makefile_targets(preflight):
