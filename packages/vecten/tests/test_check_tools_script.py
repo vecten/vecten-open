@@ -6,7 +6,7 @@ import pytest
 
 SCRIPT = Path(__file__).parents[3] / "scripts" / "check_tools.py"
 ALL_GOOD = {
-    "uv": "uv 0.9.5 (Homebrew 2025-10-21)",
+    "uv": "uv 0.12.19 (Homebrew 2026-09-24 aarch64-apple-darwin)",
     "git": "git version 2.55.0",
     "docker": "Docker version 28.1.1, build 4eba377",
     "terraform": "Terraform v1.16.0\non darwin_arm64",
@@ -38,7 +38,7 @@ def by_name(checks):
 def test_every_tool_in_place_passes_with_its_version(check_tools):
     checks = evaluate(check_tools)
     assert [(c.name, c.version, c.problem) for c in checks] == [
-        ("uv", "0.9.5", None),
+        ("uv", "0.12.19", None),
         ("git", "2.55.0", None),
         ("docker", "28.1.1", None),
         ("terraform", "1.16.0", None),
@@ -50,6 +50,21 @@ def test_a_git_without_git_config_global_fails_the_setup(check_tools):
     checks = evaluate(check_tools, {"git": "git version 2.31.8"})
     assert "2.32" in by_name(checks)["git"].problem
     assert check_tools.exit_code(checks) == 1
+
+
+@pytest.mark.parametrize("version", ["0.8.15", "0.9.24"])
+def test_a_uv_that_cannot_read_the_lock_fails_the_setup(check_tools, version):
+    checks = evaluate(check_tools, {"uv": f"uv {version}"})
+    assert by_name(checks)["uv"].problem == "older than 0.9.25"
+    assert check_tools.exit_code(checks) == 1
+    line = next(line for line in check_tools.render(checks).splitlines() if " uv " in line)
+    assert line.startswith("  ✗ uv") and "install uv 0.9.25 or later" in line
+
+
+@pytest.mark.parametrize("version", ["0.9.25", "0.10.0", "1.0.0"])
+def test_a_uv_from_the_minimum_up_passes(check_tools, version):
+    checks = evaluate(check_tools, {"uv": f"uv {version}"})
+    assert by_name(checks)["uv"].problem is None
 
 
 def test_a_missing_required_tool_fails_the_setup(check_tools):
@@ -69,7 +84,7 @@ def test_the_report_marks_each_tool_and_ends_with_what_to_do(check_tools):
     checks = evaluate(check_tools, {"terraform": None})
     lines = check_tools.render(checks).splitlines()
     assert lines[0] == "Tools"
-    assert lines[1].startswith("  ✓ uv ") and lines[1].rstrip().endswith("0.9.5")
+    assert lines[1].startswith("  ✓ uv ") and lines[1].rstrip().endswith("0.12.19")
     terraform = next(line for line in lines if " terraform " in line)
     assert terraform.startswith("  ! terraform") and "not found" in terraform
     assert lines[-1] == "Ready for make preflight. Optional, for other tiers: terraform."

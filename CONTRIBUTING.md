@@ -26,7 +26,8 @@ not ask for a contributor licence agreement or a sign-off line.
 ## Running from a checkout
 
 The published package and images are the easy path (the README has it). From a checkout, build
-the images locally and run the CLI through `uv`, from the checkout's root:
+the images locally and run the CLI through `uv`, from the checkout's root. It needs uv 0.9.25
+or later: an older one fails with `Failed to parse` on `pyproject.toml` or `uv.lock`.
 
     uv sync --all-packages
     uv run vecten dev build-images
