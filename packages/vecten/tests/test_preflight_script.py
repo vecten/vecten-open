@@ -11,6 +11,15 @@ from types import SimpleNamespace
 import pytest
 
 SCRIPT = Path(__file__).parents[3] / "scripts" / "preflight.py"
+# A shell's background job starts with SIGINT ignored, the child inherits that, and Python then
+# installs no Ctrl-C handler; preflight from a terminal has SIGINT live. Restoring it in the child
+# itself avoids preexec_fn, which is unsafe in a threaded parent such as an xdist worker.
+RUN_WITH_SIGINT_LIVE = (
+    "import runpy, signal, sys; "
+    "signal.signal(signal.SIGINT, signal.default_int_handler); "
+    "sys.argv = sys.argv[1:]; "
+    "runpy.run_path(sys.argv[0], run_name='__main__')"
+)
 
 
 @pytest.fixture(scope="module")
@@ -138,7 +147,14 @@ def test_a_signal_to_preflight_takes_the_running_steps_process_tree_down(tmp_pat
     fake_make.chmod(0o755)
     env = os.environ | {"MAKE": str(fake_make), "PIDFILE": str(pidfile)}
     process = subprocess.Popen(
-        [sys.executable, str(SCRIPT), "--log-dir", str(tmp_path / "logs")],
+        [
+            sys.executable,
+            "-c",
+            RUN_WITH_SIGINT_LIVE,
+            str(SCRIPT),
+            "--log-dir",
+            str(tmp_path / "logs"),
+        ],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
