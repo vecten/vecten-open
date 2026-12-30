@@ -16,6 +16,7 @@ PREFLIGHT_LOGS := $(SCRATCH_DIR)/preflight
 BASE =
 MARKER = docker or network
 TESTS =
+SEED =
 BROWSERS =
 VERSION =
 DATE =
@@ -24,7 +25,7 @@ DRY_RUN =
 # so a dry run would start every step.
 PREFLIGHT_MAKE := $(MAKE)
 
-.PHONY: help setup sync base lint types format comments wheels versions test e2e terraform browser images plugin changelog preflight hooks
+.PHONY: help setup sync base lint types format comments wheels versions test shuffle e2e terraform browser images plugin changelog preflight hooks
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -73,14 +74,17 @@ versions: ## Versions table agrees with the image build args
 test: ## Unit tests of the working tree (no services needed)
 	uv run pytest -m "$(UNIT_MARKERS)" -q -n auto --dist loadgroup --cov --cov-report=term:skip-covered
 
+shuffle: ## Unit tests in random order (SEED=<n> replays the order a run printed)
+	uv run pytest -m "$(UNIT_MARKERS)" -q -n auto --dist loadgroup -p randomly $(if $(SEED),--randomly-seed='$(SEED)')
+
 e2e: ## Docker and network tests (make e2e TESTS=<paths> MARKER=docker)
-	uv run pytest -m "$(MARKER)" -q -x --timeout 2400 --durations=20 -p no:randomly --reruns 1 --reruns-delay 5 -rR $(TESTS)
+	uv run pytest -m "$(MARKER)" -q -x --timeout 2400 --durations=20 $(TESTS)
 
 terraform: ## Terraform module tests (needs terraform from .terraform-version)
-	uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 --durations=20 -p no:randomly
+	uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 --durations=20
 
 browser: ## Playwright auth tests (needs: uv run --group browser playwright install --with-deps chromium webkit)
-	uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q -p no:randomly
+	uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q
 
 images: ## Build the base images locally
 	uv run vecten dev build-images

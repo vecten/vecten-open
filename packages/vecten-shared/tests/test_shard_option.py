@@ -36,29 +36,19 @@ def suite(tmp_path):
     return tmp_path
 
 
-def collected(suite: Path, *args: str, random_order: bool = False) -> subprocess.CompletedProcess:
-    # The dealing order is the collection order, which pytest-randomly shuffles unless disabled.
-    order = [] if random_order else ["-p", "no:randomly"]
+def collected(suite: Path, *args: str) -> subprocess.CompletedProcess:
+    # The suite has its own pytest.ini, so the repository's opt-out of pytest-randomly is not read.
+    plugins = ["-p", "no:cacheprovider", "-p", "no:randomly"]
     return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--collect-only",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            *order,
-            *args,
-        ],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", *plugins, *args],
         cwd=suite,
         capture_output=True,
         text=True,
     )
 
 
-def names(suite: Path, *args: str, random_order: bool = False) -> list[str]:
-    done = collected(suite, *args, random_order=random_order)
+def names(suite: Path, *args: str) -> list[str]:
+    done = collected(suite, *args)
     assert done.returncode == 0, done.stdout + done.stderr
     return [line.split("::")[1] for line in done.stdout.splitlines() if "::" in line]
 
@@ -90,14 +80,3 @@ def test_a_malformed_shard_is_a_usage_error(suite, spec):
     done = collected(suite, "--shard", spec)
     assert done.returncode == pytest.ExitCode.USAGE_ERROR, done.stdout + done.stderr
     assert "--shard" in done.stderr
-
-
-def test_shards_sharing_a_random_seed_split_the_suite_exactly(suite):
-    everything = names(suite, "-p", "no:randomly")
-    shards = [
-        names(suite, "--randomly-seed=1234", "--shard", f"{i}/3", random_order=True)
-        for i in (1, 2, 3)
-    ]
-    dealt = [name for shard in shards for name in shard]
-    assert sorted(dealt) == sorted(everything)
-    assert len(dealt) == len(set(dealt))

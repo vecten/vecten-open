@@ -70,14 +70,12 @@ jobs:
       - run: uv python install 3.14
       - run: uv sync --locked --all-packages
       # --shard deals every sixth test to this job, and loadgroup keeps an xdist_group on one
-      # worker, as the shard keeps it in one job. pytest-randomly shuffles before the shard
-      # deals, so every shard of a run takes the run's seed: the six slices then partition the
-      # same order. Each shard writes its own coverage data; the coverage job combines and
-      # enforces the threshold, which a single shard cannot meet.
+      # worker, as the shard keeps it in one job. Each shard writes its own coverage data; the
+      # coverage job combines and enforces the threshold, which a single shard cannot meet.
       - run: >-
           uv run pytest -m "not docker and not network and not terraform and not browser and not snowflake_live"
           -q -n auto --dist loadgroup --shard ${{ matrix.shard }}/6
-          --randomly-seed=${{ github.run_id }} --cov --cov-report= --cov-fail-under=0
+          --cov --cov-report= --cov-fail-under=0
         env:
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -123,7 +121,7 @@ jobs:
           enable-cache: true
       - run: uv python install 3.14
       - run: uv sync --locked --all-packages --group browser
-      - run: uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q -p no:randomly
+      - run: uv run --group browser pytest packages/vecten-mcp/tests/test_oauth_browser.py packages/vecten/tests/test_eval_harness_person_tools.py -q
 
   render-matrix:
     runs-on: ubuntu-24.04
@@ -150,7 +148,7 @@ jobs:
       # The unmarked tests of these modules run in the test shards. Each terraform test inits
       # its own root and downloads its providers, so the tests wait on the network side by side.
       - run: >-
-          uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4 -p no:randomly
+          uv run pytest packages/vecten/tests/test_terraform_modules.py -m terraform -q -n 4
           --shard ${{ matrix.shard }}/2 --durations=20
 
   laptop-e2e:
@@ -266,11 +264,7 @@ jobs:
       - name: Load the systemd test image
         if: steps.systemd-image.outputs.cache-hit == 'true'
         run: docker load -i "$RUNNER_TEMP/systemd-image.tar"
-      # One rerun absorbs an infrastructure hiccup; -rR lists every rerun in the summary, so a
-      # test that needed one is visible rather than hidden.
-      - run: >-
-          uv run pytest -m "docker or network" -q -x --timeout 2400 --durations=20
-          -p no:randomly --reruns 1 --reruns-delay 5 -rR ${{ matrix.tests }}
+      - run: uv run pytest -m "docker or network" -q -x --timeout 2400 --durations=20 ${{ matrix.tests }}
       # The cache step saves the file when the job ends; only the quarter that built it has one.
       - name: Keep the systemd test image for the cache
         if: startsWith(matrix.part, 'rest-') && steps.systemd-image.outputs.cache-hit != 'true'
