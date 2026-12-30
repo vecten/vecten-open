@@ -33,10 +33,20 @@ ROOT_FILES = {
     "scripts/prepare_release.py",
     "scripts/check_extension_wheels.py",
     "scripts/check_tools.py",
+    "scripts/base_check.py",
     "scripts/comment_lint.py",
+    "scripts/collect_changes.py",
     "scripts/preflight.py",
 }
-PUBLIC_DIRS = {"packages", "terraform", "images", "plugins", ".claude-plugin", ".github"}
+PUBLIC_DIRS = {
+    "packages",
+    "terraform",
+    "images",
+    "plugins",
+    ".claude-plugin",
+    ".github",
+    "changes",
+}
 # Listed one by one, so a doc added under docs/ stays internal until it is named here.
 PUBLIC_DOCS = {
     "docs/GLOSSARY.md",
@@ -100,8 +110,8 @@ PUBLIC_AGENTS = (
     "  packages/vecten-shared/src/vecten_shared/versions.toml; `vecten dev bump-version`\n"
     "  changes them.\n"
     "- packages/vecten/src/vecten/deploy/vm/apply.py runs on the VM's system Python 3.9 with\n"
-    "  the standard library only; terraform/scaleway/modules/host/agent/apply.py is its\n"
-    "  byte-identical copy.\n"
+    "  the standard library only; terraform/scaleway/modules/host/agent/apply.py and\n"
+    "  terraform/gcp/modules/host/agent/apply.py are its byte-identical copies.\n"
     "- Requirements live in .ai/openspec/specs/ (one folder per capability); a behaviour\n"
     "  change starts there. The glossary is docs/GLOSSARY.md.\n"
     "- A code comment states the constraint that makes the code correct, never the change\n"

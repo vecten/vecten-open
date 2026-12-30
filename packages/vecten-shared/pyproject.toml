@@ -29,6 +29,8 @@ dependencies = [
     "azure-identity>=1.25,<2",
     "azure-keyvault-secrets>=4.11,<5",
     "azure-storage-blob>=12.30,<13",
+    "google-auth>=2.50,<3",
+    "google-cloud-storage>=3.10,<4",
     "certifi>=2024.2.2",
 ]
 

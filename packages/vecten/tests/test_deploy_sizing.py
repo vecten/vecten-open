@@ -26,7 +26,7 @@ RESERVED_CONNECTIONS = 20
 CONCURRENT_PEOPLE_CAP = 20
 
 
-@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure", "gcp"])
 @pytest.mark.parametrize("size", TIERS)
 def test_every_tier_has_every_field(cloud, size):
     entry = sizing.tier(cloud, size)
@@ -52,6 +52,7 @@ CLOUD_SLICES = {
     "aws": sizing.aws_slice,
     "scaleway": sizing.scaleway_slice,
     "azure": sizing.azure_slice,
+    "gcp": sizing.gcp_slice,
 }
 
 
@@ -90,7 +91,7 @@ def test_minimal_class_is_the_warehouse_class_on_aws_only(cloud):
     assert all(same) if cloud == "aws" else same == [False, True, True]
 
 
-@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure", "gcp"])
 def test_state_instance_budget(cloud):
     # Under standard the state instance holds Airflow's metadata pools and the MCP audit.
     limit = CLOUD_SLICES[cloud]()["state_max_connections"]
@@ -100,7 +101,7 @@ def test_state_instance_budget(cloud):
 
 @pytest.mark.parametrize("size", TIERS)
 @pytest.mark.parametrize("profile", sorted(WAREHOUSE_INSTANCE_DATABASES))
-@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure", "gcp"])
 def test_connection_budget(cloud, size, profile):
     t = sizing.tier(cloud, size)
     databases = WAREHOUSE_INSTANCE_DATABASES[profile]
@@ -123,6 +124,9 @@ VM_MEMORY_MB = {
     "Standard_D2als_v6": 4096,
     "Standard_D2as_v6": 8192,
     "Standard_D4as_v6": 16384,
+    "e2-medium": 4096,
+    "e2-standard-2": 8192,
+    "e2-standard-4": 16384,
 }
 # A LocalExecutor worker holds about 220 MB idle and more while a sync runs; the API server,
 # scheduler, triggerer, dag processor, log server, nginx and the OS take the rest.
@@ -130,7 +134,7 @@ WORKER_MB, AIRFLOW_BASE_MB = 300, 2560
 
 
 @pytest.mark.parametrize("size", TIERS)
-@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure"])
+@pytest.mark.parametrize("cloud", ["aws", "scaleway", "azure", "gcp"])
 def test_airflow_workers_fit_the_platform_vm(cloud, size):
     t = sizing.tier(cloud, size)
     used = t["airflow_parallelism"] * WORKER_MB + AIRFLOW_BASE_MB
@@ -172,13 +176,13 @@ def test_snowflake_warehouse_per_tier():
 
 def test_users_max_matches_the_intake_thresholds():
     for ceiling, size in THRESHOLDS:
-        for cloud in ("aws", "scaleway", "azure"):
+        for cloud in ("aws", "scaleway", "azure", "gcp"):
             assert sizing.tier(cloud, size)["users_max"] == ceiling
 
 
 def test_unknown_cloud_or_size_refused():
     with pytest.raises(Failure) as exc:
-        sizing.tier("gcp", "small")
+        sizing.tier("oracle", "small")
     assert exc.value.code == ExitCode.CONFIG and "aws" in exc.value.message
     with pytest.raises(Failure) as exc:
         sizing.tier("aws", "huge")
@@ -186,7 +190,7 @@ def test_unknown_cloud_or_size_refused():
     with pytest.raises(Failure):
         sizing.snowflake_warehouse_size("huge")
     with pytest.raises(Failure):
-        sizing.state_class("gcp")
+        sizing.state_class("oracle")
 
 
 def test_lookups_return_copies():
@@ -241,3 +245,23 @@ def test_azure_values():
 def test_terraform_slice_is_the_package_azure_slice():
     expected = json.dumps(sizing.azure_slice(), indent=2, sort_keys=True) + "\n"
     assert (REPO / "terraform" / "azure" / "sizing.json").read_bytes() == expected.encode()
+
+
+def test_gcp_values():
+    tiers = [sizing.tier("gcp", s) for s in TIERS]
+    assert [t["vm"] for t in tiers] == ["e2-medium", "e2-standard-2", "e2-standard-4"]
+    assert [t["warehouse_class"] for t in tiers] == [
+        "db-custom-1-3840",
+        "db-custom-2-8192",
+        "db-custom-4-16384",
+    ]
+    assert [t["minimal_class"] for t in tiers] == [t["warehouse_class"] for t in tiers]
+    assert [t["max_connections"] for t in tiers] == [180, 800, 1600]
+    assert [t["warehouse_storage_gb"] for t in tiers] == [50, 200, 500]
+    assert sizing.minimal_vm("gcp") == "e2-standard-2"
+    assert sizing.state_class("gcp") == "db-custom-1-3840"
+
+
+def test_terraform_slice_is_the_package_gcp_slice():
+    expected = json.dumps(sizing.gcp_slice(), indent=2, sort_keys=True) + "\n"
+    assert (REPO / "terraform" / "gcp" / "sizing.json").read_bytes() == expected.encode()

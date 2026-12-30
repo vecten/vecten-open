@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Literal
+from typing import Literal, assert_never
 
 import yaml
 
@@ -25,9 +25,17 @@ from vecten_shared.config import (
 )
 from vecten_shared.declarations import component_for, secret_problem
 from vecten_shared.extension_record import RECORD_FILE, Extension, read_record
+from vecten_shared.local_front_door import LOCAL_HTTPS_PORT
 from vecten_shared.names import SECRET_NAME, SECRET_RULE
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import POSTGRES_CA_DIR, SNOWFLAKE_ACCOUNT_VAR
+from vecten_shared.provider import (
+    BIGQUERY_JOB_PROJECT_VAR,
+    BIGQUERY_LOCATION_VAR,
+    BIGQUERY_PROJECT_VAR,
+    POSTGRES_CA_DIR,
+    SNOWFLAKE_ACCOUNT_VAR,
+    BigQuerySettings,
+)
 from vecten_shared.provider.environment import EnvironmentOutputs
 from vecten_shared.provider.local import local_pg_published_port
 from vecten_shared.services import SERVICE_COMPONENT, Bound, bound_services
@@ -39,11 +47,10 @@ STACK_DIR = Path(".vecten") / "stack"
 # from the stack directory, so the mount source is relative to it.
 LOCAL_ARTIFACTS = Path(".vecten") / "artifacts"
 LOCAL_ARTIFACTS_SOURCE = "../artifacts"
-LOCAL_HTTPS_PORT = 8443
 # Not 8080: that is Airflow's own default host port, so another local Airflow likely holds it.
 LOCAL_HTTP_PORT = 8480
 # Plain HTTP on loopback: the Airflow MCP server signs in to Airflow's own auth manager here,
-# which the self-signed certificate in front of 8443 would block.
+# which the self-signed certificate in front of LOCAL_HTTPS_PORT would block.
 LOCAL_AIRFLOW_API_PORT = 8482
 # On a VM the secret files live on tmpfs, rebuilt by the agent on every ship and at boot.
 VM_RUN_DIR = "/run/vecten"
@@ -581,20 +588,34 @@ def generate_compose(
     hosts: dict[str, str] | None = None,
     dags_paused_at_creation: bool = False,
     snowflake_account: str | None = None,
+    bigquery: BigQuerySettings | None = None,
 ) -> dict:
     """The Compose document; a vm stack passes `hosts` from `vm_hostnames(outputs)`.
 
-    `dags_paused_at_creation` and `snowflake_account` are the environment's tfvars settings;
+    `dags_paused_at_creation`, `snowflake_account` and `bigquery` are the environment's
+    tfvars settings;
     a local stack starts its DAGs paused whatever the first says, and signs in to no
     environment's account.
     """
     hosts = _hosts(mode, hosts)
-    # Each environment names its own Snowflake account in its tfvars, which the hosts lack.
-    account_env = (
-        {SNOWFLAKE_ACCOUNT_VAR: snowflake_account}
-        if mode == "vm" and config.warehouse.kind == "snowflake" and snowflake_account
-        else {}
-    )
+    # Each environment names its own Snowflake account or BigQuery project in its tfvars,
+    # which the hosts lack.
+    account_env: dict[str, str] = {}
+    match config.warehouse.kind:
+        case "snowflake":
+            if mode == "vm" and snowflake_account:
+                account_env = {SNOWFLAKE_ACCOUNT_VAR: snowflake_account}
+        case "bigquery":
+            if mode == "vm" and bigquery:
+                account_env = {
+                    BIGQUERY_PROJECT_VAR: bigquery.project,
+                    BIGQUERY_LOCATION_VAR: bigquery.location,
+                    BIGQUERY_JOB_PROJECT_VAR: bigquery.job_project,
+                }
+        case "postgres":
+            pass
+        case unreachable:
+            assert_never(unreachable)
     services: dict[str, dict] = {}
     volumes: dict[str, dict] = {}
     with_platform = "platform" in host_components

@@ -17,7 +17,7 @@ from typing import Any
 from vecten_shared import azure_clients
 from vecten_shared.names import check_secret_name
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import SCOPES, LogTarget, scope_for
+from vecten_shared.provider import SCOPES, LogTarget, SecretNotSet, scope_for
 from vecten_shared.provider.runtime import RUNTIME_WRITABLE, OutputsRuntimeProvider
 
 __all__ = [
@@ -96,9 +96,7 @@ class AzureRuntimeProvider(OutputsRuntimeProvider):
         except AzureError as exc:
             raise _store_failure("GetSecret", exc) from None
         if found is None or found.properties.content_type == PLACEHOLDER:
-            raise Failure(
-                ExitCode.PREREQUISITE, f"secret {name} is not set in {self.env}; {set_hint}"
-            )
+            raise SecretNotSet(f"secret {name} is not set in {self.env}; {set_hint}")
         value = found.value
         if not value:
             raise Failure(

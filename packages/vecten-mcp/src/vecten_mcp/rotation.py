@@ -9,6 +9,9 @@ from psycopg import sql
 
 from vecten_shared.credentials import password_candidates
 
+# Advisory locks share one number space per database; the feedback fold holds 7361616.
+ROTATION_LOCK = 7361617
+
 
 class PasswordRotation:
     def __init__(self, state, provider, connect, *, clock=time.time):
@@ -16,11 +19,17 @@ class PasswordRotation:
         self.lock = RLock()
 
     def tick(self):
-        previous = self.state.get("rotation", "impersonator")
-        if previous is None:
+        if self.state.get("rotation", "impersonator") is None:
             self.state.put("rotation", "impersonator", {"at": self.clock()})
-        elif self.clock() - previous["at"] >= 30 * 86400:
-            self.rotate()
+        elif self._due():
+            # Two servers rotating at once would each store a password and set the other's, so
+            # the next check finds the winner's rotation and the loser does nothing.
+            with self.state.try_lock(ROTATION_LOCK) as alone:
+                if alone and self._due():
+                    self.rotate()
+
+    def _due(self):
+        return self.clock() - self.state.get("rotation", "impersonator")["at"] >= 30 * 86400
 
     def rotate(self):
         with self.lock:

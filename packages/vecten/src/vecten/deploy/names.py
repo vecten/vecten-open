@@ -21,6 +21,7 @@ _SCW_PROJECT_ID = re.compile(
 )
 SCALEWAY_PROJECT_KINDS = ("resources", "state")
 SCALEWAY_BUCKET_KINDS = ("state", "artifacts")
+GCP_BUCKET_KINDS = ("state", "artifacts")
 
 
 def slug(value: str) -> str:
@@ -119,6 +120,29 @@ def scaleway_bucket_name(project: str, env: str, kind: str, project_id: str) -> 
     if not _SCW_PROJECT_ID.fullmatch(project_id):
         raise Failure(ExitCode.INTERNAL, "a Scaleway project id is a UUID")
     return _suffixed_bucket_name(project, env, kind, project_id[:8].lower())
+
+
+def gcp_bucket_name(project: str, env: str, kind: str, project_id: str) -> str:
+    """`vecten-<project>-<env>-<kind>-<8 hex>`, at most 63 characters.
+
+    Bucket names are global, so a hash of the Google Cloud project's ID keeps two organisations
+    deploying the same project name apart. The Google Cloud module computes the artifacts
+    bucket's name the same way.
+    """
+    if kind not in GCP_BUCKET_KINDS:
+        raise Failure(ExitCode.INTERNAL, f"a Google Cloud bucket kind is one of {GCP_BUCKET_KINDS}")
+    digest = hashlib.sha256(project_id.encode()).hexdigest()[:8]
+    return _suffixed_bucket_name(project, env, kind, digest)
+
+
+def gcp_host_accounts(host: str) -> tuple[str, str]:
+    """The IDs of a host's two service accounts, the agent's and the containers'. An account
+    belongs to its project, which holds one environment, so neither name carries it."""
+    return f"{PREFIX}{host}-host", f"{PREFIX}{host}-run"
+
+
+def account_email(project: str, account_id: str) -> str:
+    return f"{account_id}@{project}.iam.gserviceaccount.com"
 
 
 def deploy_role_name(project: str, env: str) -> str:

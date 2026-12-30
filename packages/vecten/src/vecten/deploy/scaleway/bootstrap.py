@@ -20,15 +20,14 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, assert_never
 from urllib.parse import quote
 
 from vecten.deploy.expiry import RENEW_WITHIN
 from vecten.deploy.names import name_prefix, scaleway_bucket_name, scaleway_project_name
 from vecten.deploy.scaleway import clients
 from vecten.deploy.scaleway.clients import LOGIN_HINT, ApiError, Credentials
-from vecten.deploy.vm.apply import AIRFLOW_APP_SECRETS
-from vecten_shared.config import CLOUD_ID_EXPIRY_PREFIX
+from vecten_shared.config import CLOUD_ID_EXPIRY_PREFIX, WarehouseKind
 from vecten_shared.output import ExitCode, Failure
 from vecten_shared.provider import scope_for
 from vecten_shared.provider.scaleway import scaleway_resource_name, scaleway_secret_path
@@ -126,7 +125,7 @@ class Layout:
 
     components: tuple[str, ...]
     profile: str
-    warehouse: str
+    warehouse: WarehouseKind
 
     @property
     def ordered(self) -> list[str]:
@@ -146,7 +145,13 @@ class Layout:
 
     def generated_names(self) -> list[str]:
         """The credentials the setup host creates; mirrors the module's `generated_secrets`."""
-        managed = "platform" in self.components and self.warehouse == "postgres"
+        match self.warehouse:
+            case "postgres":
+                managed = "platform" in self.components
+            case "snowflake" | "bigquery":
+                managed = False
+            case unreachable:
+                assert_never(unreachable)
         names = []
         if "platform" in self.components:
             names.append("AIRFLOW_DB_PASSWORD")
@@ -185,6 +190,9 @@ def host_rules(layout: Layout, project: str, env: str, project_id: str, host: st
     Secret access names whole scope paths with `startsWith` and single secrets by list.
     Listing has no single secret to evaluate, so the listing rule alone adds
     `!has(resource.id)`; it grants names and metadata, never a value.
+
+    Airflow's own secrets are readable only: every container holds the host's key, so DAG code
+    could replace whatever the host may write. `vecten ship` generates them.
     """
     components = layout.hosts[host]
     setup = host == layout.setup_host
@@ -196,8 +204,6 @@ def host_rules(layout: Layout, project: str, env: str, project_id: str, host: st
         outside = [n for n in generated if scope_for(n) not in scopes]
         readable += _named([scaleway_resource_name(project, env, n) for n in outside])
         writable += generated
-    if "platform" in components:
-        writable += AIRFLOW_APP_SECRETS
     if "mcp" in components:
         writable += ["MCP_IMPERSONATOR_PASSWORD", "MCP_SIGNING_KEY"]
     access = " || ".join(readable)

@@ -32,7 +32,9 @@ import json
 import re
 import tempfile
 import time
-from collections.abc import Mapping
+import uuid
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,7 +55,7 @@ from vecten.deploy.scaleway.bootstrap import (
     host_key_name,
     read_latest,
 )
-from vecten.deploy.scaleway.clients import ApiError, s3_errors, s3_failure, s3_missing
+from vecten.deploy.scaleway.clients import ApiError, s3_errors, s3_failure, s3_missing, s3_status
 from vecten.deploy.shipping import HEALTH, bundle_key, component_url, ship_order
 from vecten_shared.config import VectenConfig
 from vecten_shared.output import ExitCode, Failure
@@ -69,6 +71,10 @@ STATUS_POLL_SECONDS = 10
 KEY_ACK_WINDOW = 900
 KEY_POLL_SECONDS = 10
 KEY_ENTRY = "vecten-key"
+# No host may reach a `locks/` path, so only a CLI holds the lock.
+SECRETS_LOCK = "locks/airflow-secrets"
+SECRETS_LOCK_WINDOW = 120
+SECRETS_LOCK_POLL_SECONDS = 3
 SERVER_PAGE = 100
 REPORTED_LIMIT = 300
 REDACTED = "***"
@@ -191,6 +197,54 @@ def upload(s3: Any, bucket: str, host: str, commit: str, bundle: Path) -> None:
         raise s3_failure(f"PutObject of {key}", exc) from None
 
 
+def _create_lock(s3: Any, bucket: str, holder: str) -> bool:
+    """Create the lock object; False when another run's is there."""
+    body = json.dumps({"holder": holder}).encode("utf-8")
+    try:
+        s3.put_object(Bucket=bucket, Key=SECRETS_LOCK, Body=body, IfNoneMatch="*")
+    except s3_errors() as exc:
+        if s3_status(exc)[1] not in (409, 412):
+            raise s3_failure(f"PutObject of {SECRETS_LOCK}", exc) from None
+        # A retry after a lost answer is refused by the object the first try created.
+        found = _read_json(s3, bucket, SECRETS_LOCK)
+        return isinstance(found, dict) and found.get("holder") == holder
+    return True
+
+
+@contextmanager
+def secrets_lock(s3: Any, bucket: str) -> Generator[None]:
+    """Hold the one lock under which Airflow's secrets are generated.
+
+    It never lapses: a run that took over from a slow one could write a second set of keys.
+    """
+    holder = uuid.uuid4().hex
+    deadline = clock() + SECRETS_LOCK_WINDOW
+    while not _create_lock(s3, bucket, holder):
+        if clock() >= deadline:
+            raise Failure(
+                ExitCode.TOOL_FAILED,
+                f"another ship has been generating Airflow's secrets for {SECRETS_LOCK_WINDOW} s, "
+                f"or one stopped before it finished; when no other ship is running, delete "
+                f"s3://{bucket}/{SECRETS_LOCK} and ship again",
+                details={"bucket": bucket, "key": SECRETS_LOCK},
+            )
+        sleep(SECRETS_LOCK_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        try:
+            s3.delete_object(Bucket=bucket, Key=SECRETS_LOCK)
+        except s3_errors() as exc:
+            raise s3_failure(f"DeleteObject of {SECRETS_LOCK}", exc) from None
+
+
+def ensure_airflow_secrets(plane: ScalewayProvider, s3: Any, bucket: str) -> None:
+    """Generate Airflow's unset secrets, one run at a time; a run that waited finds them set."""
+    if shipping.unset_airflow_secrets(plane):
+        with secrets_lock(s3, bucket):
+            shipping.ensure_airflow_secrets(plane)
+
+
 def wait_status(
     s3: Any, bucket: str, component: str, commit: str, requested: str, window: int
 ) -> dict[str, Any] | None:
@@ -299,6 +353,9 @@ def ship_host(
     # Without a pointer the host's release is unknown: a first ship whose poll failed left
     # `commit` running, and only `force` makes the watcher ship it again.
     force = previous is None or previous["commit"] == commit
+    if "platform" in target.components:
+        # The host's key cannot write these, so they exist before its agent looks for them.
+        ensure_airflow_secrets(plane, s3, bucket)
     requested = write_pointer(s3, bucket, host, commit, force=force)
     status = wait_status(s3, bucket, component, commit, requested, window)
     if status is None:

@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -62,3 +63,94 @@ def test_interruption_after_database_change_keeps_both_candidates_recoverable():
     provider.fail_finalize = False
     rotation.rotate()
     assert provider.value == warehouse.password
+
+
+def test_a_store_that_does_not_serve_the_envelope_leaves_the_password_alone():
+    provider, warehouse, rotation = fixture()
+
+    def refuse(name, value):
+        raise OSError("stored, but not served yet")
+
+    provider.put_secret = refuse
+    with pytest.raises(OSError):
+        rotation.rotate()
+    assert warehouse.password == "old-password"
+    assert rotation.state.get("rotation", "impersonator") is None
+
+
+DUE = 31 * 86400
+
+
+class SharedLock:
+    """The Postgres lock two servers share, over one state store."""
+
+    def __init__(self, state):
+        self.state, self.held = state, False
+        self.get, self.put = state.get, state.put
+
+    @contextmanager
+    def try_lock(self, number):
+        if self.held:
+            yield False
+            return
+        self.held = True
+        try:
+            yield True
+        finally:
+            self.held = False
+
+
+def due_servers():
+    """Two servers over one secret store, one database and one state, both past the schedule."""
+    provider, warehouse, first = fixture()
+    state = SharedLock(first.state)
+    state.put("rotation", "impersonator", {"at": 0})
+    servers = [
+        PasswordRotation(state, provider, first.connect, clock=lambda: DUE) for _ in range(2)
+    ]
+    return provider, warehouse, servers
+
+
+def test_a_second_server_leaves_a_running_rotation_alone():
+    provider, warehouse, (first, second) = due_servers()
+    store, writes = provider.put_secret, []
+
+    def overtaken(name, value):
+        store(name, value)
+        writes.append(value)
+        # The other server's check comes due between this one's write and its password change.
+        second.tick()
+
+    provider.put_secret = overtaken
+    first.tick()
+    assert len(writes) == 2
+    assert provider.value == warehouse.password == writes[-1]
+
+
+def test_a_server_that_was_late_does_not_rotate_again():
+    provider, warehouse, (first, second) = due_servers()
+    first.tick()
+    rotated = provider.value
+    # It read the old schedule before the first server finished.
+    reads = iter([{"at": 0}, {"at": 0}])
+    current = second.state.get
+    second.state.get = lambda kind, key: next(reads, None) or current(kind, key)
+    second.tick()
+    assert provider.value == warehouse.password == rotated
+
+
+def test_a_failed_rotation_frees_the_lock_for_the_next_check():
+    provider, warehouse, (first, second) = due_servers()
+    provider.fail_finalize = True
+    with pytest.raises(OSError):
+        first.tick()
+    provider.fail_finalize = False
+    second.tick()
+    assert provider.value == warehouse.password
+
+
+def test_a_rotation_waits_for_its_schedule():
+    provider, warehouse, rotation = fixture()
+    rotation.tick()
+    rotation.tick()
+    assert provider.value == warehouse.password == "old-password"

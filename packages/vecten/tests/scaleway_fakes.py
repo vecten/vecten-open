@@ -628,12 +628,14 @@ class _FakeS3:
         modified = bucket.get("modified", {}).get(Key, START - timedelta(days=1))
         return {"LastModified": modified, "ContentLength": len(bucket["objects"][Key])}
 
-    def put_object(self, Bucket, Key, Body, ContentType=None):
+    def put_object(self, Bucket, Key, Body, ContentType=None, IfNoneMatch=None):
         data = Body if isinstance(Body, bytes) else Body.read()
         self._record("put_object", Bucket=Bucket, Key=Key, ContentType=ContentType)
         bucket = self.store.buckets.get(Bucket)
         if bucket is None:
             raise _client_error("NoSuchBucket", 404, "PutObject")
+        if IfNoneMatch == "*" and Key in bucket["objects"]:
+            raise _client_error("PreconditionFailed", 412, "PutObject")
         bucket["objects"][Key] = data
         bucket.setdefault("modified", {})[Key] = self.store.clock()
         for hook in self.store.on_put:

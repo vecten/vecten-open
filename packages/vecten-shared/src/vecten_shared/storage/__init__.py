@@ -2,8 +2,8 @@
 
 A URL names the bucket and, optionally, a key prefix every key is placed under:
 `s3://<bucket>[/<prefix>]` on AWS and Scaleway, `az://<account>/<container>[/<prefix>]` on
-Azure. The cloud SDKs are imported only when a store is opened, so importing this module
-loads none of them.
+Azure, `gs://<bucket>[/<prefix>]` on Google Cloud. The cloud SDKs are imported only when a
+store is used, so importing this module loads none of them.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
-SCHEMES = ("s3://", "az://")
+SCHEMES = ("s3://", "az://", "gs://")
 
 
 class ObjectStore(Protocol):
@@ -38,4 +38,8 @@ def open_store(url: str) -> ObjectStore:
         from vecten_shared.storage.azure import open_blob_store
 
         return open_blob_store(url)
-    raise ValueError(f"unsupported bucket URL {url!r}; expected {' or '.join(SCHEMES)}")
+    if url.startswith("gs://"):
+        from vecten_shared.storage.gcs import open_gcs_store
+
+        return open_gcs_store(url)
+    raise ValueError(f"unsupported bucket URL {url!r}; expected one of {', '.join(SCHEMES)}")

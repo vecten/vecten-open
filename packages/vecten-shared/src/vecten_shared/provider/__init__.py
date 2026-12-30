@@ -13,12 +13,12 @@ from vecten_shared.names import check_secret_name
 from vecten_shared.output import ExitCode, Failure
 
 if TYPE_CHECKING:
-    from vecten_shared.config import VectenConfig
+    from vecten_shared.config import VectenConfig, WarehouseKind
 
 DbName = Literal["warehouse", "airflow", "mcp_state"]
 DB_NAMES: tuple[str, ...] = ("warehouse", "airflow", "mcp_state")
 ROLE_FOR_DB = {"warehouse": "loader", "airflow": "airflow", "mcp_state": "mcp_state"}
-PROVIDER_NAMES: tuple[str, ...] = ("aws", "scaleway", "azure", "local")
+PROVIDER_NAMES: tuple[str, ...] = ("aws", "scaleway", "azure", "gcp", "local")
 
 Scope = Literal["platform", "mcp", "deploy", "admin", "setup"]
 SCOPES: tuple[str, ...] = ("platform", "mcp", "deploy", "admin", "setup")
@@ -63,15 +63,31 @@ class PostgresTLS:
 
 @dataclass(frozen=True)
 class ConnectionSpec:
-    kind: Literal["postgres", "snowflake"]
+    """On BigQuery `database` is the project holding the datasets, `job_project` the one its
+    queries run in, and `role` is empty, because the Google credentials name who connects."""
+
+    kind: WarehouseKind
     database: str
     role: str
-    auth: Literal["password", "impersonation", "external_oauth", "key_pair"]
+    auth: Literal["password", "impersonation", "external_oauth", "key_pair", "google"]
     host: str | None = None
     port: int | None = None
     account: str | None = None
     warehouse: str | None = None
     tls: PostgresTLS | None = None
+    location: str | None = None
+    job_project: str | None = None
+
+
+class SecretNotSet(Failure):
+    """What `get_secret` raises when the store holds no value under the name.
+
+    A value that cannot be read, or a store that cannot be asked, is a plain `Failure`, so a
+    caller with a default never takes it over a value someone stored.
+    """
+
+    def __init__(self, message: str):
+        super().__init__(ExitCode.PREREQUISITE, message)
 
 
 @dataclass(frozen=True)
@@ -125,6 +141,10 @@ def get_provider(name: str, project_root: Path, env: str = "local") -> Provider:
         from vecten_shared.provider.azure import AzureRuntimeProvider
 
         register_provider("azure", AzureRuntimeProvider)
+    if name == "gcp" and name not in _REGISTRY:
+        from vecten_shared.provider.gcp import GcpRuntimeProvider
+
+        register_provider("gcp", GcpRuntimeProvider)
     factory = _REGISTRY.get(name)
     if factory is None:
         raise Failure(ExitCode.PREREQUISITE, f"provider {name!r} is not installed in this release")
@@ -179,6 +199,23 @@ SNOWFLAKE_ACCOUNT_VAR = "VECTEN_SNOWFLAKE_ACCOUNT"
 def shipped_account() -> str | None:
     """The Snowflake account `ship` handed this host; None off a deployed host."""
     return os.environ.get(SNOWFLAKE_ACCOUNT_VAR) or None
+
+
+# The environment's BigQuery settings, which `ship` writes into every host's Compose
+# environment from the environment's tfvars.
+BIGQUERY_PROJECT_VAR = "VECTEN_BIGQUERY_PROJECT"
+BIGQUERY_LOCATION_VAR = "VECTEN_BIGQUERY_LOCATION"
+BIGQUERY_JOB_PROJECT_VAR = "VECTEN_BIGQUERY_JOB_PROJECT"
+
+
+@dataclass(frozen=True)
+class BigQuerySettings:
+    """One environment's data project, its datasets' location, and the project that runs and
+    pays for its queries."""
+
+    project: str
+    location: str
+    job_project: str
 
 
 ACCESS_SCHEMA = "VECTEN_ACCESS"

@@ -212,6 +212,13 @@ An admin SHALL be able to create, disable and delete a principal's warehouse use
 - **THEN** the principal is removed and the group roles the server granted are revoked
 - **AND** the warehouse user itself is not dropped, because the server did not create it
 
+The server SHALL hold a lock in its state database while it rotates the `impersonator` credential, and a server that finds the lock held, or the rotation already done, SHALL leave the credential alone.
+
+#### Scenario: Two servers reach the schedule together
+- **WHEN** two servers over the same state database find the `impersonator` rotation due at the same time
+- **THEN** one of them rotates the credential and the other changes nothing
+- **AND** the password in the secrets store is the one the warehouse accepts
+
 #### Scenario: Scheduled rotation
 - **WHEN** the rotation schedule fires
 - **THEN** the `impersonator` credential is replaced in both the warehouse and the secrets store, and a new signing key is published at the JWKS URL beside the old one until every token signed with the old one has expired

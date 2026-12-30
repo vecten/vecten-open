@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from vecten_shared.output import ExitCode, Failure
-from vecten_shared.provider import LogTarget, PostgresTLS, get_provider, scope_for
+from vecten_shared.provider import LogTarget, PostgresTLS, SecretNotSet, get_provider, scope_for
 from vecten_shared.provider import scaleway as scaleway_module
 from vecten_shared.provider.aws import AwsRuntimeProvider
 from vecten_shared.provider.scaleway import (
@@ -132,7 +132,7 @@ def test_get_secret_ignores_another_projects_secret(root, store):
 
 
 def test_missing_secret_names_secret_set_for_the_environment(root, store):
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         provider(root).get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert "vecten secret set HUBSPOT_API_KEY --env prod" in exc.value.message
@@ -140,7 +140,7 @@ def test_missing_secret_names_secret_set_for_the_environment(root, store):
 
 def test_a_secret_with_no_version_names_secret_set(root, store):
     store.add(MCP, "MCP_IMPERSONATOR_PASSWORD")
-    with pytest.raises(Failure) as exc:
+    with pytest.raises(SecretNotSet) as exc:
         provider(root).get_secret("MCP_IMPERSONATOR_PASSWORD")
     assert exc.value.code == ExitCode.PREREQUISITE
     assert "vecten secret set MCP_IMPERSONATOR_PASSWORD --env prod" in exc.value.message
@@ -276,6 +276,7 @@ def test_missing_secret_key_names_the_variable(root, store, monkeypatch):
     with pytest.raises(Failure) as exc:
         provider(root).get_secret("HUBSPOT_API_KEY")
     assert exc.value.code == ExitCode.PREREQUISITE and "SCW_SECRET_KEY" in exc.value.message
+    assert not isinstance(exc.value, SecretNotSet)
     assert store.calls == []
 
 

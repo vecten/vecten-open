@@ -81,25 +81,31 @@ def _tls(host: str, mode: str) -> str:
     )
 
 
-MCP_PROXY = (
-    _upstream("http://mcp-server:8001") + PROXY_HEADERS + "        proxy_set_header Host $host;\n"
-    "        proxy_set_header Connection '';\n        proxy_buffering off;\n"
-    "        proxy_cache off;\n"
-    "        proxy_read_timeout 86400s;\n"
-)
+def _mcp_proxy(host: str) -> str:
+    # The MCP compares Host with its issuer's host and port exactly. A client may write the same
+    # address with `:443` or in capitals, so NGINX sends the configured host, port included;
+    # server_name has already refused any other name.
+    return (
+        _upstream("http://mcp-server:8001")
+        + PROXY_HEADERS
+        + f"        proxy_set_header Host {host};\n"
+        "        proxy_set_header Connection '';\n        proxy_buffering off;\n"
+        "        proxy_cache off;\n"
+        "        proxy_read_timeout 86400s;\n"
+    )
 
 
 def _allow_rules(networks: list[str]) -> str:
     return "".join(f"        allow {network};\n" for network in networks) + "        deny all;\n"
 
 
-def _admin_location(admin_panel: str, admin_allow: list[str]) -> str:
+def _admin_location(admin_panel: str, admin_allow: list[str], proxy: str) -> str:
     # The panel is behind admin login either way; these narrow who reaches the login page.
     if admin_panel == "off":
         return "    location /admin {\n        return 404;\n    }\n"
     if not admin_allow:
         return ""
-    return "    location /admin {\n" + _allow_rules(admin_allow) + MCP_PROXY + "    }\n"
+    return "    location /admin {\n" + _allow_rules(admin_allow) + proxy + "    }\n"
 
 
 def _airflow_locations(airflow_allow: list[str]) -> str:
@@ -554,6 +560,7 @@ def generate_nginx_conf(
         )
     if "mcp" in host_components:
         host = _bare(hosts["mcp"])
+        proxy = _mcp_proxy(hosts["mcp"])
         out.append(
             f"server {{\n    listen 443 ssl;\n    server_name {host};\n"
             + _tls(host, mode)
@@ -567,9 +574,9 @@ def generate_nginx_conf(
                 if standalone_gate
                 else ""
             )
-            + _admin_location(admin_panel, list(admin_allow))
+            + _admin_location(admin_panel, list(admin_allow), proxy)
             + "    location / {\n"
-            + MCP_PROXY
+            + proxy
             + "    }\n}\n"
         )
     for index, site in enumerate(services):

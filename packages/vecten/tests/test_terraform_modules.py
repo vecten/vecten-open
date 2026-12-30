@@ -16,6 +16,7 @@ import yaml
 from vecten.deploy.outputs import OUTPUT_NAMES
 from vecten.scaffold.params import ScaffoldParams
 from vecten.scaffold.render import render_project
+from vecten_shared.provider.gcp import gcp_secret_prefix
 from vecten_shared.versions import VERSIONS
 
 from .scaffold_matrix import MATRIX, label
@@ -25,8 +26,9 @@ TERRAFORM = REPO / "terraform"
 AWS = TERRAFORM / "aws"
 SCALEWAY = TERRAFORM / "scaleway"
 AZURE = TERRAFORM / "azure"
+GCP = TERRAFORM / "gcp"
 SNOWFLAKE = TERRAFORM / "snowflake"
-MODULE_ROOTS = ["aws", "scaleway", "azure", "snowflake"]
+MODULE_ROOTS = ["aws", "scaleway", "azure", "gcp", "snowflake"]
 AGENT = REPO / "packages" / "vecten" / "src" / "vecten" / "deploy" / "vm" / "apply.py"
 OPTIONAL_VARIABLES = {
     "platform_size",
@@ -279,6 +281,8 @@ def test_module_constraints_follow_versions():
         (SCALEWAY, "hashicorp/random", VERSIONS.terraform_random_provider),
         (AZURE, "hashicorp/azurerm", VERSIONS.terraform_azurerm_provider),
         (AZURE, "hashicorp/random", VERSIONS.terraform_random_provider),
+        (GCP, "hashicorp/google", VERSIONS.terraform_google_provider),
+        (GCP, "hashicorp/random", VERSIONS.terraform_random_provider),
         (SNOWFLAKE, "snowflakedb/snowflake", VERSIONS.terraform_snowflake_provider),
     ],
 )
@@ -638,12 +642,13 @@ def test_scaleway_module_decodes_the_sizing_slice():
     assert 'jsondecode(file("${path.module}/sizing.json"))' in (SCALEWAY / "locals.tf").read_text()
 
 
-def test_bootstrap_agent_copy_is_the_package_agent():
+@pytest.mark.parametrize("module", [SCALEWAY, GCP], ids=["scaleway", "gcp"])
+def test_bootstrap_agent_copy_is_the_package_agent(module):
     # User data writes this copy so the watcher runs before the first bundle; the bundle then
     # ships the package's agent, so the two must not drift.
-    copy = SCALEWAY / "modules" / "host" / "agent" / "apply.py"
+    copy = module / "modules" / "host" / "agent" / "apply.py"
     assert copy.read_bytes() == AGENT.read_bytes()
-    main = (SCALEWAY / "modules" / "host" / "main.tf").read_text()
+    main = (module / "modules" / "host" / "main.tf").read_text()
     assert 'base64gzip(file("${path.module}/agent/apply.py"))' in main
 
 
@@ -1012,3 +1017,186 @@ def test_azure_placeholder_secrets_keep_what_vms_write():
     (body,) = _blocks(code, 'resource "azurerm_key_vault_secret" "shell"')
     assert re.search(r"ignore_changes\s*=\s*\[content_type, tags\]", body)
     assert 'content_type     = "vecten/unset"' in body
+
+
+def test_gcp_module_constraints_follow_versions():
+    engine = f'required_version = "~> {VERSIONS.terraform}.0"'
+    google = f'version = "~> {VERSIONS.terraform_google_provider}.0"'
+    root = (GCP / "versions.tf").read_text()
+    assert f'version = "~> {VERSIONS.terraform_random_provider}.0"' in root
+    assert 'source  = "hashicorp/random"' in root
+    modules = sorted((GCP / "modules").glob("*/versions.tf"))
+    assert len(modules) == 2
+    for versions in [GCP / "versions.tf", *modules]:
+        text = versions.read_text()
+        assert engine in text, versions
+        assert google in text, versions
+        assert 'source  = "hashicorp/google"' in text, versions
+
+
+def test_gcp_module_takes_the_inputs_of_the_other_clouds():
+    # Bootstrap's facts and the per-cloud extras differ; everything else a tfvars file holds
+    # means the same on every cloud.
+    declared = _declared_variables(GCP / "variables.tf")
+    assert _declared_variables(AWS / "variables.tf") <= declared
+    assert declared - _declared_variables(AWS / "variables.tf") == {
+        "gcp_project",
+        "dns_zone_name",
+        "dns_zone_project",
+        "host_accounts",
+        "state_admin_password_version",
+        "warehouse_admin_password_version",
+    }
+
+
+def test_gcp_outputs_match_the_shared_list():
+    names = re.findall(r'^output "(\w+)"', (GCP / "outputs.tf").read_text(), re.M)
+    assert names == list(OUTPUT_NAMES)
+
+
+@pytest.mark.parametrize(("output", "extra"), [("hosts", []), ("postgres", ["address"])])
+def test_gcp_outputs_carry_the_aws_fields(output, extra):
+    # The certificate's name does not resolve, so Google Cloud also gives the address to dial.
+    def fields(module: Path) -> list[str]:
+        (block,) = _blocks((module / "outputs.tf").read_text(), f'output "{output}"')
+        return re.findall(r"^\s+(\w+)\s+=", block.split("=>", 1)[1], re.M)
+
+    assert fields(GCP) == [*fields(AWS), *extra]
+
+
+def test_gcp_module_holds_no_credential():
+    forbidden = re.compile(
+        r'resource "random_password"|\b(root_)?password\s*=(?!=)|\bsecret_data\s*='
+        r'|resource "google_service_account_key"'
+    )
+    files = [p for p in _module_code(GCP) if p.suffix == ".tf"]
+    assert files
+    for path in files:
+        assert not forbidden.search(path.read_text(encoding="utf-8")), path
+    code = "\n".join(p.read_text(encoding="utf-8") for p in files)
+    (version,) = _blocks(code, 'resource "google_secret_manager_secret_version"')
+    assert "ephemeral.random_password.admin[each.key].result" in version
+    assert re.search(r"^\s*secret_data_wo\s*=", version, re.M)
+    # A replaced instance takes a fresh password at create; the version must follow it.
+    assert "terraform_data.admin_instance[each.key]" in version
+    # Without it the old version goes first, and until the new one lands there is no password.
+    assert re.search(r'^\s*deletion_policy\s*=\s*"ABANDON"$', version, re.M)
+    (user,) = _blocks(code, 'resource "google_sql_user"')
+    assert re.search(r"^\s*password_wo\s*=\s*var\.admin_password\s*$", user, re.M)
+    # It keeps its name when the instance under it is replaced, so only this recreates it.
+    assert "replace_triggered_by = [google_sql_database_instance.this.id]" in user
+    variables = (GCP / "modules" / "postgres" / "variables.tf").read_text()
+    (admin_password,) = _blocks(variables, 'variable "admin_password"')
+    assert re.search(r"ephemeral\s*=\s*true", admin_password)
+
+
+def test_gcp_module_needs_no_right_on_the_project_or_an_account():
+    # The deploy identity may set neither policy, so a binding on them fails at apply; bootstrap
+    # makes the accounts and those bindings.
+    code = "\n".join(p.read_text() for p in _module_code(GCP) if p.suffix == ".tf")
+    found = set(re.findall(r'^resource "(google_\w+)"', code, re.M))
+    assert not {r for r in found if r.startswith(("google_project", "google_service_account"))}
+    assert {r for r in found if "_iam_" in r} == {
+        "google_storage_bucket_iam_member",
+        "google_secret_manager_secret_iam_member",
+    }
+
+
+def test_gcp_disk_that_grew_is_left_alone():
+    # The provider replaces an instance asked for less storage than auto-resize gave it.
+    code = (GCP / "modules" / "postgres" / "main.tf").read_text()
+    (body,) = _blocks(code, 'resource "google_sql_database_instance" "this"')
+    assert "ignore_changes = [settings[0].disk_size]" in body
+
+
+def test_gcp_newer_image_keeps_the_boot_disk():
+    # The disk holds the named volumes, and the provider replaces it when its image changes.
+    code = (GCP / "modules" / "host" / "main.tf").read_text()
+    (body,) = _blocks(code, 'resource "google_compute_disk" "boot"')
+    assert "ignore_changes = [image]" in body
+
+
+def test_gcp_secret_prefix_is_the_runtime_providers():
+    assert gcp_secret_prefix("acme", "prod") == "vecten-acme-prod-"
+    locals_tf = (GCP / "locals.tf").read_text()
+    assert 'secret_prefix = "vecten-${var.project_name}-${var.environment}"' in locals_tf
+
+
+def test_gcp_user_data_pins_follow_versions():
+    locals_tf = (GCP / "locals.tf").read_text()
+    for name, pinned in (
+        ("compose_plugin_version", VERSIONS.docker_compose_plugin),
+        ("buildx_plugin_version", VERSIONS.docker_buildx_plugin),
+        ("certbot_image", VERSIONS.certbot_image),
+        ("postgres_major", VERSIONS.postgres_major),
+    ):
+        found = re.search(rf'{name}\s*=\s*"([^"]+)"', locals_tf)
+        assert found and found.group(1) == str(pinned), name
+
+
+def test_gcp_module_leaves_the_provider_to_the_thin_root():
+    for path in _module_code(GCP):
+        if path.suffix == ".tf":
+            assert not re.search(r'^provider "', path.read_text(), re.M), path
+
+
+GCP_APPLY_MOCKS = """mock_provider "google" {
+  mock_resource "google_compute_network" {
+    defaults = { id = "projects/example-project/global/networks/vecten-acme-prod" }
+  }
+}
+"""
+GCP_REPLACEMENT_TEST = """
+run "create" {
+  command = apply
+}
+
+run "replace" {
+  command = plan
+
+  plan_options {
+    replace = [
+      module.postgres["state"].google_sql_database_instance.this,
+      module.postgres["warehouse"].google_sql_database_instance.this,
+    ]
+  }
+}
+"""
+
+
+@pytest.mark.terraform
+def test_gcp_replaced_database_goes_before_its_successor_comes(tmp_path):
+    """An instance name is unique in its project, so creating the successor first is refused.
+    `terraform test` cannot assert on planned actions, so its verbose plan is read here."""
+    if shutil.which("terraform") is None:
+        pytest.skip("terraform is not installed")
+    module = tmp_path / "gcp"
+    shutil.copytree(GCP, module, ignore=shutil.ignore_patterns(".terraform", "tests"))
+    head, _, _ = (GCP / "tests" / "postgres.tftest.hcl").read_text().partition("\nrun ")
+    head = head.replace('mock_provider "google" {}\n', GCP_APPLY_MOCKS)
+    (module / "tests").mkdir()
+    (module / "tests" / "replace.tftest.hcl").write_text(head + GCP_REPLACEMENT_TEST)
+    env = _terraform_env()
+    for args in (["init", "-backend=false", "-input=false"], ["test", "-verbose"]):
+        done = subprocess.run(
+            ["terraform", f"-chdir={module}", *args, "-no-color"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=600,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+    order = dict(
+        re.findall(
+            r"^\s*# (\S+) (?:must be|will be) replaced.*\n(?:\s*#.*\n)*\s*(\S+) resource",
+            done.stdout,
+            re.M,
+        )
+    )
+    for key in ("state", "warehouse"):
+        for address in (
+            f'module.postgres["{key}"].google_sql_database_instance.this',
+            f'module.postgres["{key}"].google_sql_user.admin',
+            f'google_secret_manager_secret_version.admin["{key}"]',
+        ):
+            assert order.get(address) == "-/+", (address, order)

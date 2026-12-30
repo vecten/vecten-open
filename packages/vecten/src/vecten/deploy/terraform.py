@@ -37,6 +37,8 @@ _LOCK_RACES = (
         "unable to retrieve file from S3 bucket",
         "StatusCode: 404",
     ),
+    # Google Cloud: the same race as on S3, worded by its client library.
+    ("Error acquiring the state lock", "storage: object doesn't exist"),
     # Azure: `init` of a state blob that does not exist yet writes an empty one under a lease
     # it takes once, so a plan and a deploy initialising a new environment together collide.
     ("failed to lock azure state",),

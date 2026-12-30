@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, assert_never
 
+from vecten_shared.config import WarehouseKind
 from vecten_shared.osi import OSI_VERSION
 from vecten_shared.osi.extensions import vecten_extension
 from vecten_shared.osi.issues import Issue
@@ -222,13 +223,19 @@ def dataset_database(config) -> str:
     """The database every generated `source` names, shared so `import` and the build agree.
 
     It is the database the deployed MCP reads: on Snowflake the one the platform's root
-    creates, named after the project, and on Postgres the instance's `warehouse` database.
+    creates, named after the project, and on Postgres the instance's `warehouse` database. On
+    BigQuery it is a name each environment's data project stands in for.
     """
     if config.warehouse.database:
         return config.warehouse.database
-    if config.warehouse.kind == "snowflake":
-        return config.project.name.replace("-", "_")
-    return "warehouse"
+    kind: WarehouseKind = config.warehouse.kind
+    match kind:
+        case "snowflake" | "bigquery":
+            return config.project.name.replace("-", "_")
+        case "postgres":
+            return "warehouse"
+        case unreachable:
+            assert_never(unreachable)
 
 
 def _dataset(

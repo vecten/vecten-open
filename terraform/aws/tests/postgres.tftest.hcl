@@ -237,3 +237,33 @@ run "rejects_an_open_world_cidr" {
 
   expect_failures = [var.database_public_cidrs]
 }
+
+run "rejects_the_internet_with_a_padded_prefix" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["0.0.0.0/00"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}
+
+run "rejects_an_ipv6_range" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["2001:db8::/32"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}
+
+run "rejects_an_address_without_a_prefix" {
+  command = plan
+
+  variables {
+    database_public_cidrs = ["203.0.113.7"]
+  }
+
+  expect_failures = [var.database_public_cidrs]
+}

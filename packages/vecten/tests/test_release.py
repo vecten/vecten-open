@@ -199,6 +199,12 @@ def test_every_root_file_the_tests_and_ci_need_is_exported():
     assert {"conftest.py", "pyproject.toml", "uv.lock"} <= exporter().ROOT_FILES
 
 
+def test_every_script_the_makefile_runs_is_exported():
+    makefile = (REPO / "Makefile").read_text()
+    scripts = set(re.findall(r"scripts/[a-z_]+\.py", makefile))
+    assert scripts and scripts <= exporter().ROOT_FILES
+
+
 def test_public_agents_md_names_the_type_check_ci_runs():
     assert "- Types: `uv run ty check`" in exporter().PUBLIC_AGENTS
     assert "baseline" not in exporter().PUBLIC_AGENTS

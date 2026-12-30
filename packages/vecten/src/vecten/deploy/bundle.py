@@ -20,18 +20,18 @@ import tempfile
 from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 
 import certifi
 import yaml
 
 from vecten import git_extensions
 from vecten.deploy.feedback import feedback_manifest
-from vecten.deploy.names import name_prefix
+from vecten.deploy.names import account_email, gcp_host_accounts, name_prefix
 from vecten.deploy.outputs import outputs_text
 from vecten.deploy.postgres_tls import RDS_ROOTS, external_ca
 from vecten.deploy.sizing import tier
-from vecten.deploy.tfvars import DAGS_PAUSED_AT_CREATION, check_tfvars
+from vecten.deploy.tfvars import DAGS_PAUSED_AT_CREATION, bigquery_settings, check_tfvars
 from vecten.deploy.vm.apply import HOST_KEYS, OPTIONAL_HOST_KEYS, PLUGIN_DIRS
 from vecten.github.gh import ToolRunner, get_git
 from vecten.stack.compose import (
@@ -255,6 +255,7 @@ def _render_stack(
         hosts=hosts,
         dags_paused_at_creation=tfvars.get(DAGS_PAUSED_AT_CREATION, False),
         snowflake_account=tfvars.get("snowflake_account"),
+        bigquery=bigquery_settings(config, tfvars),
     )
     write_text_atomic(stack_dir / "docker-compose.yml", yaml.safe_dump(doc, sort_keys=False))
     write_nginx(
@@ -285,8 +286,8 @@ def _host_tier(host: str, cloud: str, tfvars: dict[str, Any]) -> dict[str, Any]:
 
 
 def _project_id(config: VectenConfig, env: str, cloud: str) -> str:
-    """The Scaleway resources project the VM's Secret Manager calls name; empty on AWS."""
-    if cloud != "scaleway":
+    """The project the VM's Secret Manager calls name; empty where a call needs none."""
+    if cloud not in ("scaleway", "gcp"):
         return ""
     facts = config.environments.get(env)
     project_id = facts.cloud_ids.get("project") if facts else None
@@ -311,6 +312,7 @@ def host_document(
     if config.deploy is None:
         raise Failure(ExitCode.REFUSED, "no deploy answers; run `vecten init --deploy` first")
     cloud = config.deploy.cloud
+    project_id = _project_id(config, env, cloud)
     sizing = _host_tier(host, cloud, tfvars)
     components = list(outputs.hosts[host].components)
     service_secrets, service_network = host_services(
@@ -324,7 +326,7 @@ def host_document(
         "env": env,
         "project": config.project.name,
         "region": outputs.region,
-        "project_id": _project_id(config, env, cloud),
+        "project_id": project_id,
         "bucket": outputs.bucket,
         "commit": commit,
         "setup_host": outputs.setup_host == host,
@@ -346,6 +348,8 @@ def host_document(
         "service_secrets": service_secrets,
         "service_network": service_network,
     }
+    if cloud == "gcp":
+        doc["runtime_account"] = account_email(project_id, gcp_host_accounts(host)[1])
     if "platform" in components and (
         accounts := effective_resources(config, record or {}).api_accounts
     ):
@@ -383,16 +387,27 @@ def _write_postgres_authorities(
         if key not in {"state", "warehouse"}:
             raise Failure(ExitCode.CONFIG, f"unknown managed PostgreSQL instance {key!r}")
         target = directory / f"{key}.pem"
-        if config.deploy.cloud == "scaleway":
-            if not authorities or not authorities.get(key):
-                raise Failure(ExitCode.PREREQUISITE, f"missing Scaleway CA for instance {key}")
-            target.write_bytes(authorities[key])
-        elif config.deploy.cloud == "aws":
-            shutil.copyfile(RDS_ROOTS, target)
-        else:
-            shutil.copyfile(certifi.where(), target)
-    if config.warehouse.kind == "postgres" and config.warehouse.existing:
-        shutil.copyfile(external_ca(project_root), directory / "external.pem")
+        match config.deploy.cloud:
+            case "scaleway" | "gcp" as cloud:
+                # Neither signs its databases with a public authority.
+                if not authorities or not authorities.get(key):
+                    label = {"scaleway": "Scaleway", "gcp": "Cloud SQL"}[cloud]
+                    raise Failure(ExitCode.PREREQUISITE, f"missing {label} CA for instance {key}")
+                target.write_bytes(authorities[key])
+            case "aws":
+                shutil.copyfile(RDS_ROOTS, target)
+            case "azure":
+                shutil.copyfile(certifi.where(), target)
+            case unreachable:
+                assert_never(unreachable)
+    match config.warehouse.kind:
+        case "postgres":
+            if config.warehouse.existing:
+                shutil.copyfile(external_ca(project_root), directory / "external.pem")
+        case "snowflake" | "bigquery":
+            pass
+        case unreachable:
+            assert_never(unreachable)
 
 
 def content_mtime(data: bytes) -> int:

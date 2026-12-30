@@ -224,6 +224,40 @@ def test_rotation_preserves_open_session_and_new_connections(warehouse):
         current.close()
 
 
+def test_one_server_at_a_time_holds_a_state_lock(warehouse):
+    from sqlalchemy import create_engine
+
+    from vecten_mcp.state import StateStore
+
+    def server():
+        # The lock needs no table, so the state schema is left out.
+        state = StateStore.__new__(StateStore)
+        state.engine = create_engine("postgresql+psycopg://", creator=connection)
+        return state
+
+    def connection():
+        conn = warehouse()
+        conn.autocommit = False
+        return conn
+
+    first, second = server(), server()
+    try:
+        with first.try_lock(1) as alone:
+            assert alone
+            with second.try_lock(1) as also, second.try_lock(2) as another:
+                assert not also and another
+        with second.try_lock(1) as alone:
+            assert alone
+        with pytest.raises(RuntimeError):
+            with first.try_lock(1):
+                raise RuntimeError("rotation failed")
+        with second.try_lock(1) as alone:
+            assert alone
+    finally:
+        first.close()
+        second.close()
+
+
 def test_configured_runtime_serves_principal_query_against_postgres(tmp_path, monkeypatch):
     import shutil
     import subprocess

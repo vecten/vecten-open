@@ -20,8 +20,9 @@ from vecten.stack.compose import (
     write_compose,
 )
 from vecten.stack.env import ensure_local_env
-from vecten_shared.config import ConnectorDecl, VectenConfig
+from vecten_shared.config import BIGQUERY_GATE_VAR, ConnectorDecl, VectenConfig
 from vecten_shared.output import ExitCode, Failure
+from vecten_shared.provider import BigQuerySettings
 from vecten_shared.provider.environment import EnvironmentOutputs
 from vecten_shared.provider.local import LOCAL_PG_PORT_ENV, LOCAL_PG_PUBLISHED_PORT
 from vecten_shared.versions import VERSIONS
@@ -672,3 +673,30 @@ def test_azure_vm_services_sign_with_the_host_identity(monkeypatch):
         )
         assert "AIRFLOW_CONN_AWS_DEFAULT" not in env
     assert "AIRFLOW_CONN_WASB_DEFAULT" not in doc["services"]["mcp-server"]["environment"]
+
+
+BIGQUERY = BigQuerySettings(project="acme-dev", location="EU", job_project="acme-billing")
+
+
+@pytest.mark.parametrize("hosts", [["platform", "mcp"], ["platform"], ["mcp"]])
+def test_every_vm_host_runs_with_its_environments_bigquery_project(tmp_path, monkeypatch, hosts):
+    monkeypatch.setenv(BIGQUERY_GATE_VAR, "1")
+    config = cfg(["platform", "mcp"], warehouse="bigquery", deploy=DEPLOY)
+    doc = generate_compose(config, "vm", hosts, tmp_path, hosts=VM_HOSTS, bigquery=BIGQUERY)
+    found = [name for name in (*AIRFLOW_SERVICES, "mcp-server") if name in doc["services"]]
+    assert found
+    for name in found:
+        environment = doc["services"][name]["environment"]
+        assert {k: v for k, v in environment.items() if "BIGQUERY" in k} == {
+            "VECTEN_BIGQUERY_PROJECT": "acme-dev",
+            "VECTEN_BIGQUERY_LOCATION": "EU",
+            "VECTEN_BIGQUERY_JOB_PROJECT": "acme-billing",
+        }, name
+
+
+def test_a_postgres_stack_carries_no_bigquery_project(tmp_path):
+    config = cfg(["platform", "mcp"], deploy=DEPLOY)
+    doc = generate_compose(
+        config, "vm", ["platform", "mcp"], tmp_path, hosts=VM_HOSTS, bigquery=BIGQUERY
+    )
+    assert "BIGQUERY" not in yaml.safe_dump(doc)

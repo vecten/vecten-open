@@ -32,11 +32,8 @@ run "platform_host_roles" {
   assert {
     condition = toset([for k, a in azurerm_role_assignment.host : k if startswith(k, "platform/")]) == toset([
       "platform/vault/platform", "platform/blob", "platform/read",
-      "platform/secret/platform/AIRFLOW_FERNET_KEY", "platform/secret/platform/AIRFLOW_API_SECRET_KEY",
-      "platform/secret/platform/AIRFLOW_JWT_SECRET", "platform/secret/platform/AIRFLOW_ADMIN_PASSWORD",
-      "platform/secret/platform/AIRFLOW_BASIC_AUTH_PASSWORD",
     ])
-    error_message = "the platform VM reads its vault, writes its prefix, reads its bundles and writes the Airflow secrets only"
+    error_message = "the platform VM reads its vault, writes its prefix, reads its bundles and writes no secret, since DAG code signs in as the VM"
   }
   assert {
     condition = (
@@ -85,6 +82,11 @@ run "minimal_main_holds_both" {
 
   variables {
     profile = "minimal"
+  }
+
+  assert {
+    condition     = length([for k in keys(azurerm_role_assignment.host) : k if endswith(k, "_KEY") && strcontains(k, "/AIRFLOW_")]) == 0
+    error_message = "the one VM cannot write Airflow's keys either"
   }
 
   assert {

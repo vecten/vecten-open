@@ -76,6 +76,7 @@ def test_table_has_every_governed_entry():
         "terraform_snowflake_provider",
         "terraform_scaleway_provider",
         "terraform_azurerm_provider",
+        "terraform_google_provider",
         "terraform_random_provider",
         "docker_compose_plugin",
         "docker_buildx_plugin",

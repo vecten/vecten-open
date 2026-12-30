@@ -228,7 +228,8 @@ class ScalewayProvider(ScalewayRuntimeProvider):
             layout=bootstrap.Layout(
                 components=tuple(str(c) for c in values["components"]),
                 profile=str(values["profile"]),
-                warehouse=str(values["warehouse"]),
+                # check_tfvars refuses a tfvars `warehouse` other than vecten.toml's kind.
+                warehouse=config.warehouse.kind,
             ),
             # The zone the module writes records into, which tfvars names.
             dns_zone=str(values["dns_zone"]),
@@ -662,6 +663,7 @@ class ScalewayProvider(ScalewayRuntimeProvider):
         """Add `value` as the secret's newest version, creating the secret at its scope's
         path first when Terraform has not (a connector's secret, a `--from-local` copy)."""
         check_secret_name(name)
+        self.remember(value)
         if self._secret_id(name) is None:
             path = scaleway_secret_path(self.config().project.name, self.env, scope_for(name))
             payload = {
