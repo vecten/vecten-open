@@ -1,0 +1,9 @@
+# AGSC-01-37: a credential is never tracked.
+.env
+.env.*
+!.env.example
+# made from ../docs by make-items.sh on every build
+content/
+www/
+dist/
+node_modules/
